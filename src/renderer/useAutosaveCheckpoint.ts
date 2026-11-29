@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 
-const MAX_AUTOSAVE_WAIT_MS = 1500;
+const MAX_AUTOSAVE_WAIT_MS = 1200;
 
 /** Keep the quiet-period save, with a deadline that later edits do not move. */
 export function useAutosaveCheckpoint<Key>(

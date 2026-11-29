@@ -132,12 +132,12 @@ describe('useProjectPersistence', () => {
         act(() =>
           hook.result.current.markScreenshotDirty({ ...source.project.screenshots[0]!, description }),
         );
-      for (let n = 1; n <= 5; n += 1) {
+      for (let n = 1; n <= 4; n += 1) {
         edit('Edit ' + n);
         await act(async () => vi.advanceTimersByTimeAsync(300));
       }
       expect(value.saveScreenshotContent).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ screenshot: expect.objectContaining({ description: 'Edit 5' }) }),
+        expect.objectContaining({ screenshot: expect.objectContaining({ description: 'Edit 4' }) }),
       );
       edit('Final edit');
       await act(async () => vi.advanceTimersByTimeAsync(649));

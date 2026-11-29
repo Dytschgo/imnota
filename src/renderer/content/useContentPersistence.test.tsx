@@ -50,17 +50,17 @@ it('checkpoints continuous text edits and retains a failed checkpoint for explic
   await waitFor(() => expect(hook.result.current.content?.markdown).toBe('Original'));
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
   try {
-    for (let n = 1; n <= 5; n += 1) {
+    for (let n = 1; n <= 4; n += 1) {
       act(() => hook.result.current.change({ markdown: 'Edit ' + n }));
       await act(async () => vi.advanceTimersByTimeAsync(300));
     }
-    expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ markdown: 'Edit 5' }));
+    expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ markdown: 'Edit 4' }));
     expect(hook.result.current.error).toBe('Disk full');
     expect(hook.result.current.hasUnsavedChanges).toBe(true);
     await act(async () => vi.advanceTimersByTimeAsync(2000));
     expect(save).toHaveBeenCalledOnce();
     await act(async () => hook.result.current.retry());
-    expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ markdown: 'Edit 5' }));
+    expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ markdown: 'Edit 4' }));
     expect(save).toHaveBeenCalledTimes(2);
     expect(hook.result.current.hasUnsavedChanges).toBe(false);
   } finally {

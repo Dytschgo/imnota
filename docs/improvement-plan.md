@@ -67,7 +67,7 @@ These are candidates for focused investigation, not prerequisites for releasing 
 
 The September 22 memory/data-loss audit identified three concrete stability follow-ups beyond the measured image-memory changes:
 
-- **Bound autosave postponement.** Active screenshot edits and Markdown text blocks schedule a checkpoint after at most 1.5 seconds of continued editing, with the existing debounce for quiet edits. Drawing and project metadata scheduling remain separate follow-ups if evidence warrants a change.
+- **Bound autosave postponement.** Active screenshot edits and Markdown text blocks schedule a checkpoint after at most 1.2 seconds of continued editing, with the existing debounce for quiet edits. Drawing and project metadata scheduling remain separate follow-ups if evidence warrants a change.
 - **Make import interruption recoverable.** `importOne` copies the original and sidecars before updating project metadata, without one transaction. Main-process interruption can leave files present but unlisted. Journal import and test interruption at each boundary before considering any orphan-file recovery UI. Never automatically remove unlisted files.
 - **Check source size before decoding.** Thumbnail and image loading still decode original files natively. A bounded preview/cache does not protect against a single oversized compressed image. Validate supported-format dimensions before native allocation, preserving originals and reporting an actionable limit; cover malformed headers and supported OS decoders.
 
