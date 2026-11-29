@@ -112,6 +112,50 @@ beforeEach(() => {
 });
 
 describe('useProjectPersistence', () => {
+  it('checkpoints continuous screenshot edits and saves the next quiet edit on the normal delay', async () => {
+    const source = snapshot();
+    const { value } = bridge();
+    window.imnota = value as never;
+    const hook = renderHook(() =>
+      useProjectPersistence({
+        snapshot: source,
+        activeScreenshot: source.project.screenshots[0]!,
+        onProject: vi.fn(),
+        onSnapshot: vi.fn(),
+        onSelectScreenshot: vi.fn(),
+      }),
+    );
+    await waitFor(() => expect(hook.result.current.loadedScreenshotId).toBe('one'));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    try {
+      const edit = (description: string) =>
+        act(() =>
+          hook.result.current.markScreenshotDirty({ ...source.project.screenshots[0]!, description }),
+        );
+      for (let n = 1; n <= 5; n += 1) {
+        edit('Edit ' + n);
+        await act(async () => vi.advanceTimersByTimeAsync(300));
+      }
+      expect(value.saveScreenshotContent).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ screenshot: expect.objectContaining({ description: 'Edit 5' }) }),
+      );
+      edit('Final edit');
+      await act(async () => vi.advanceTimersByTimeAsync(649));
+      expect(value.saveScreenshotContent).toHaveBeenCalledTimes(1);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(value.saveScreenshotContent).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          screenshot: expect.objectContaining({ description: 'Final edit' }),
+          contentRevision: 'content-next',
+        }),
+      );
+      expect(hook.result.current.hasUnsavedChanges).toBe(false);
+    } finally {
+      hook.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     { description: 'Early edit' },
     { description: 'Original' },

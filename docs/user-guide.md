@@ -139,6 +139,8 @@ Capture is always available on Windows and macOS; Linux stays Import or Paste. I
 
 Text blocks contain Markdown and can be edited or previewed. Drawings use the embedded Excalidraw editor and save an editable local JSON source together with a rendered PNG used by exports. A drawing also has an optional Description that is written into prompt Markdown under that drawing. Both item types can be reordered with screenshots, included or excluded, duplicated, deleted with Undo and autosaved.
 
+Imnota periodically saves active screenshot edits and Markdown text blocks during continuous editing. After an interruption, reopening loads the last completed save. If a save fails, the editor keeps the open draft for retry.
+
 The mixed collection order is authoritative for Markdown and visual export. Text blocks do not create image assets; included screenshots and drawings do. The current drawing editor intentionally supports a focused toolset. Full `.excalidraw` import/export compatibility is planned separately.
 
 ## Annotate
