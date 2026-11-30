@@ -62,7 +62,9 @@ is_app_running() { return 0; }
 /usr/bin/osascript() { exec /bin/sleep 120; }
 # Only this test substitutes osascript with sleep; model its verified snapshot.
 /bin/ps() { printf 'S %s /usr/bin/osascript' "$$"; }
-/bin/sleep() { SECONDS=$((SECONDS + $1)); command /bin/sleep 0.01; }
+# Visit the wait path once, then advance the test clock to the production deadline.
+# Keep a real blocked child without launching one external sleep per virtual second.
+/bin/sleep() { SECONDS=$((SECONDS + 60)); command /bin/sleep 0.01; }
 type bounded_quit_request >/dev/null || exit 1
 wait_for_app_to_quit
 `,
