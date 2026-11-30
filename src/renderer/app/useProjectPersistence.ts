@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { COMMITTED_WRITE_WARNING } from '../../shared/write-outcome';
+import { useAutosaveCheckpoint } from '../useAutosaveCheckpoint';
 import type { ProjectWatchEvent } from '../../shared/workflow-bridge';
 import type {
   Annotation,
@@ -845,11 +846,12 @@ export function useProjectPersistence({
     }
   }, [saveKey]);
 
-  useEffect(() => {
-    if (!draft || draft.editRevision === draft.savedRevision) return;
-    const timer = window.setTimeout(() => void saveKey(draft.key), 650);
-    return () => window.clearTimeout(timer);
-  }, [draft, saveKey]);
+  useAutosaveCheckpoint(
+    draft && draft.editRevision !== draft.savedRevision ? draft.key : null,
+    draft?.editRevision ?? 0,
+    650,
+    saveKey,
+  );
 
   const handleWatchEvent = useCallback(
     (event: ProjectWatchEvent) => {
