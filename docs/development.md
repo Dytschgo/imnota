@@ -262,6 +262,7 @@ must leave focus on the restore status inside the still-open dialog. Run
 `corepack pnpm exec vitest run src/renderer/collection/RecentlyDeleted.test.tsx src/renderer/components/ui.test.tsx`
 for deterministic editor loads before and after the announcement, repeated
 restores, stacked/hidden dialogs, Tab from the status and focus return on close.
+If an action disappears or becomes disabled and focus falls to the document body, Tab and Shift+Tab re-enter the top visible dialog. Escape closes that dialog and restores focus to its opener when available.
 Modal tab stops exclude unavailable controls, including the actions inside closed
 shared-link history. `src/renderer/export/HostedShareDialog.test.tsx` verifies the
 real history component's forward/backward wrap. The packaged smoke also sends

@@ -5,6 +5,64 @@ import { Button, Modal } from './ui';
 afterEach(cleanup);
 
 describe('UI primitives', () => {
+  it('handles Tab and Escape when an open dialog loses its focused action', () => {
+    const closeDialog = vi.fn();
+    const view = (showAction: boolean) => (
+      <Modal title="Share bundles" onClose={closeDialog}>
+        {showAction && <button>Copy files</button>}
+        <button>Copy options</button>
+      </Modal>
+    );
+    const { rerender } = render(view(true));
+    const loseFocus = () => {
+      screen.getByRole('button', { name: 'Copy files' }).focus();
+      rerender(view(false));
+      expect(document.activeElement).toBe(document.body);
+    };
+
+    loseFocus();
+    expect(fireEvent.keyDown(document.body, { key: 'Tab' })).toBe(false);
+    expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
+
+    rerender(view(true));
+    loseFocus();
+    expect(fireEvent.keyDown(document.body, { key: 'Tab', shiftKey: true })).toBe(false);
+    expect(screen.getByRole('button', { name: 'Copy options' })).toHaveFocus();
+
+    rerender(view(true));
+    loseFocus();
+    expect(fireEvent.keyDown(document.body, { key: 'Escape' })).toBe(false);
+    expect(closeDialog).toHaveBeenCalledOnce();
+  });
+
+  it('routes a body Escape only to the top visible dialog', () => {
+    const closeParent = vi.fn();
+    const closeChild = vi.fn();
+    const closeHidden = vi.fn();
+    render(
+      <>
+        <Modal title="Parent" onClose={closeParent}>
+          <p>Dialog content</p>
+        </Modal>
+        <Modal title="Child" onClose={closeChild}>
+          <p>Dialog content</p>
+        </Modal>
+        <Modal title="Hidden" onClose={closeHidden} hidden>
+          <p>Dialog content</p>
+        </Modal>
+      </>,
+    );
+    (document.activeElement as HTMLElement).blur();
+    expect(document.activeElement).toBe(document.body);
+    document.body.addEventListener('keydown', (event) => event.preventDefault(), { once: true });
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(closeChild).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(closeParent).not.toHaveBeenCalled();
+    expect(closeChild).toHaveBeenCalledOnce();
+    expect(closeHidden).not.toHaveBeenCalled();
+  });
+
   it.each(['hidden', 'inert', 'display:none', 'visibility:hidden', 'disabled', 'tabindex=-1'])(
     'excludes %s controls when wrapping in either direction',
     (kind) => {
