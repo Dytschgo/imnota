@@ -192,9 +192,32 @@ export function Modal({
         }
       }
     };
+    const recoverBodyKey = (event: KeyboardEvent) => {
+      // Removing or disabling the active control can drop focus to the body
+      // without a focusin event. The dialog cannot see those key events.
+      if (
+        event.defaultPrevented ||
+        event.target !== document.body ||
+        document.activeElement !== document.body ||
+        !isTopDialog()
+      )
+        return;
+
+      if (event.key === 'Tab') {
+        const items = focusable();
+        event.preventDefault();
+        ((event.shiftKey ? items.at(-1) : items[0]) ?? dialog).focus();
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        closeRef.current();
+      }
+    };
     dialog?.addEventListener('keydown', keydown);
+    document.addEventListener('keydown', recoverBodyKey);
     return () => {
       document.removeEventListener('focusin', containFocus, true);
+      document.removeEventListener('keydown', recoverBodyKey);
       dialog?.removeEventListener('keydown', keydown);
       if (previous?.isConnected) previous.focus();
     };
