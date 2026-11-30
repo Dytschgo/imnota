@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ContentItemContent, SaveContentItemResult } from '../../shared/content-items';
 import type { ProjectRevisionTransition, ProjectSnapshot } from '../../shared/types';
+import { useAutosaveCheckpoint } from '../useAutosaveCheckpoint';
 
 interface Draft {
   projectPath: string;
@@ -198,8 +199,13 @@ export function useContentPersistence(options: Options) {
     return operation.current;
   }, []);
 
+  const current = draft.current;
+  const dirtyText =
+    current?.content.item.kind === 'text' && current.version !== current.savedVersion ? current : null;
+  useAutosaveCheckpoint(dirtyText, generation, 700, flush);
+
   useEffect(() => {
-    if (!generation) return;
+    if (!generation || draft.current?.content.item.kind !== 'drawing') return;
     const timer = window.setTimeout(() => {
       void flush();
     }, 700);
