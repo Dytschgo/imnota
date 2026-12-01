@@ -17,7 +17,12 @@ import {
 } from '../src/shared/native-faults.js';
 import { COMMITTED_WRITE_WARNING } from '../src/shared/write-outcome.js';
 import { contentItemRelativePaths } from './content-paths.js';
-import { NativeUiDriver, type SmokeCapture } from './smoke-native-driver.js';
+import {
+  NativeUiDriver,
+  withSmokeDeadline,
+  type SmokeCapture,
+  type SmokeLocator,
+} from './smoke-native-driver.js';
 import type { SmokeWorkflowHost } from './smoke-workflow.js';
 import { OwnedSmokeFaultController } from './smoke-fault-controller.js';
 import { faultDigest, faultIdentity } from './smoke-fault-ownership.js';
@@ -285,6 +290,30 @@ async function observedSave(
     await new Promise((resolve) => setTimeout(resolve, 50));
   } while (Date.now() < deadline);
   throw new Error('The newly armed native save attempt did not complete within 15 seconds.');
+}
+
+export async function observeRecoveryReload(
+  driver: NativeUiDriver,
+  save: () => Promise<unknown>,
+  fixture: SmokeLocator,
+) {
+  const contents = driver.browserWindow.webContents;
+  let documentLoaded!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    documentLoaded = resolve;
+  });
+  // The save receipt can arrive while Electron is replacing the old frame.
+  contents.once('dom-ready', documentLoaded);
+  try {
+    await save();
+    const timeoutMs = 15_000;
+    const deadline = performance.now() + timeoutMs;
+    await withSmokeDeadline(() => ready, timeoutMs, 'Recovery document load');
+    await driver.waitFor(fixture, { timeoutMs: Math.max(1, Math.ceil(deadline - performance.now())) });
+    await driver.waitFor({ selector: '[data-testid="error-fallback-app"]' }, { absent: true });
+  } finally {
+    contents.off('dom-ready', documentLoaded);
+  }
 }
 
 function assertForeignBytes(controller: OwnedSmokeFaultController, bytes: Buffer) {
@@ -777,14 +806,16 @@ async function recoveryCase(
   }
   const foreign = lineage && caseId.startsWith('foreign-');
   // One deliberate user retry, never an automatic test rerun.
-  await observedSave(controller, !foreign, () =>
-    driver.click({
-      selector: '[data-testid="error-fallback-app"] button',
-      text: 'Save and reload',
-      exact: true,
-    }),
-  );
+  const retry = () =>
+    observedSave(controller, !foreign, () =>
+      driver.click({
+        selector: '[data-testid="error-fallback-app"] button',
+        text: 'Save and reload',
+        exact: true,
+      }),
+    );
   if (foreign) {
+    await retry();
     await driver.waitFor({
       selector: '[data-testid="error-fallback-app"] button',
       text: 'Save and reload',
@@ -800,8 +831,7 @@ async function recoveryCase(
       'Foreign recovery permitted CAS.',
     );
   } else {
-    await driver.waitFor({ selector: '[data-testid="error-fallback-app"]' }, { absent: true });
-    await driver.waitFor({ selector: `[data-testid="screenshot-${text.id}"]` });
+    await observeRecoveryReload(driver, retry, { selector: `[data-testid="screenshot-${text.id}"]` });
     const project = JSON.parse(await fs.readFile(path.join(snapshot.projectPath, 'project.json'), 'utf8'));
     requireThat(project.name === FAULT_QUEUED_NAME, 'Recovery did not save queued metadata.');
     requireThat(

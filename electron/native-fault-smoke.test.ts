@@ -1,5 +1,6 @@
 // @vitest-environment node
 import fs from 'node:fs/promises';
+import { EventEmitter } from 'node:events';
 import { watch } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,10 +9,70 @@ import { runInNewContext } from 'node:vm';
 import type { BrowserWindow } from 'electron';
 import { expect, it, vi } from 'vitest';
 import type { FaultObservation } from '../src/shared/native-faults.js';
-import { createNativeFaultProject, editExternalFaultMember } from './native-fault-smoke.js';
+import {
+  createNativeFaultProject,
+  editExternalFaultMember,
+  observeRecoveryReload,
+} from './native-fault-smoke.js';
 import { NativeUiDriver } from './smoke-native-driver.js';
 
 vi.mock('electron', () => ({ nativeImage: {} }));
+
+it.each(['before', 'after'] as const)(
+  'checks the new renderer when its document loads %s the save receipt',
+  async (loadOrder) => {
+    const webContents = new EventEmitter();
+    const driver = new NativeUiDriver({ webContents } as unknown as BrowserWindow);
+    const fixture = { selector: '[data-testid="screenshot-restored"]' };
+    let loaded = false;
+    const finishLoad = () => {
+      loaded = true;
+      webContents.emit('dom-ready');
+    };
+    const wait = vi.spyOn(driver, 'waitFor').mockImplementation(async () => {
+      if (!loaded) throw new Error('WebFrame was removed before script could run');
+      return { x: 0, y: 0, width: 20, height: 20, disabled: false, text: '' };
+    });
+    const save = vi.fn(async () => {
+      if (loadOrder === 'before') finishLoad();
+    });
+    const result = observeRecoveryReload(driver, save, fixture).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    if (loadOrder === 'after') {
+      await Promise.resolve();
+      expect(wait).not.toHaveBeenCalled();
+      finishLoad();
+    }
+    expect(await result).toBeUndefined();
+    expect(save).toHaveBeenCalledOnce();
+    expect(wait.mock.calls.map(([locator]) => locator)).toEqual([
+      fixture,
+      { selector: '[data-testid="error-fallback-app"]' },
+    ]);
+    expect(webContents.listenerCount('dom-ready')).toBe(0);
+  },
+);
+
+it('fails on a missing recovery load and removes its listener', async () => {
+  vi.useFakeTimers();
+  const webContents = new EventEmitter();
+  const driver = new NativeUiDriver({ webContents } as unknown as BrowserWindow);
+  const wait = vi.spyOn(driver, 'waitFor');
+  try {
+    const result = observeRecoveryReload(driver, async () => {}, { selector: '.fixture' }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(await result).toMatchObject({ message: 'Recovery document load timed out after 15000ms.' });
+    expect(wait).not.toHaveBeenCalled();
+    expect(webContents.listenerCount('dom-ready')).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it.each(['slow', 'stuck'] as const)(
   'bounds each native fixture operation independently (%s)',
