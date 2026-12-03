@@ -313,12 +313,6 @@
   border-radius: 8px 0 0 8px;
   min-width: 150px;
 }
-.shared-bundle .button.is-copied,
-.shared-bundle .copy-split.is-copied .copy-toggle {
-  border-color: #2f5b48;
-  background: #183327;
-  color: #bdf0d6;
-}
 .copy-options {
   position: relative;
 }
@@ -363,7 +357,7 @@
 .copy-menu :is(button, a):hover {
   background: #262b38;
 }
-.copy-menu button:disabled {
+.copy-split button[aria-disabled='true'] {
   opacity: 0.55;
   cursor: wait;
 }
@@ -399,8 +393,11 @@
   opacity: 1;
   transform: translate(-50%, 0);
 }
-.shared-bundle .copy-status.error {
-  border-color: #6b3434;
+.shared-bundle .bundle-card-head .copy-error {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid #6b3434;
+  border-radius: 8px;
   background: #2a1515;
   color: #ffcaca;
 }

@@ -231,46 +231,54 @@ export function boot(documentObject = globalThis.document) {
   const controls = root.querySelectorAll('[data-copy-markdown], [data-copy-png], [data-copy-bundle]');
   let copying = false;
   let hideTimer;
+  let visibleError;
   const setStatus = (message, state) => {
     if (!status) return;
     clearTimeout(hideTimer);
     status.textContent = message;
-    status.classList.toggle('error', state === 'error');
-    status.classList.toggle('is-visible', Boolean(message));
-    // Success fades after a moment; errors stay until the next action. The text remains for
-    // assistive technology either way.
+    status.classList.toggle('is-visible', state !== 'error');
+    // Success fades after a moment. Errors stay visible on the card so they cannot cover its menu.
     if (state === 'success')
       hideTimer = setTimeout(() => status.classList.remove('is-visible'), SUCCESS_TOAST_MS);
   };
-  const markCopied = (scope, button) => {
-    scope.classList.add('is-copied');
-    scope.querySelector('[data-copied-badge]')?.removeAttribute('hidden');
-    if (!button.hasAttribute('data-copy-bundle')) return;
-    const label = button.querySelector('[data-copy-label]');
-    if (label) label.textContent = 'Copied';
-    button.classList.add('is-copied');
-    button.closest('.copy-split')?.classList.add('is-copied');
-  };
-  const run = (scope, button, action, success, fallback) => {
+  const run = (scope, button, paths, format, success, fallback) => {
+    const errorElement = scope.querySelector('[data-copy-error]');
+    const menu = scope.querySelector('details.copy-options');
+    const summary = menu?.querySelector('summary');
     button.addEventListener('click', async () => {
       if (copying) return;
       copying = true;
-      button.closest('details')?.removeAttribute('open');
-      for (const control of controls) control.disabled = true;
+      if (visibleError) visibleError.hidden = true;
+      if (menu?.contains(button)) {
+        menu.open = false;
+        summary?.focus();
+      } else if (menu) {
+        menu.open = false;
+      }
+      for (const control of controls) control.setAttribute('aria-disabled', 'true');
       setStatus('Copying…');
       try {
-        // action reaches clipboard.write before this handler awaits its result.
-        await action();
+        // writeShareClipboard reaches clipboard.write before this handler awaits its result.
+        await writeShareClipboard(paths);
+        const badge = scope.querySelector('[data-copied-badge]');
+        if (badge) {
+          badge.textContent = ` · Last copied: ${format}`;
+          badge.hidden = false;
+        }
+        scope.classList.add('is-copied');
         setStatus(success, 'success');
-        markCopied(scope, button);
       } catch (error) {
-        setStatus(messageFor(error, fallback), 'error');
-        // Open this bundle's menu so the named downloads are immediately reachable. Wait until
-        // this click finishes bubbling, or the outside-click handler would close it again.
-        setTimeout(() => scope.querySelector('details.copy-options')?.setAttribute('open', ''), 0);
+        const message = messageFor(error, fallback);
+        if (errorElement) {
+          errorElement.textContent = message;
+          errorElement.hidden = false;
+          visibleError = errorElement;
+        }
+        setStatus(message, 'error');
+        if (menu) menu.open = true;
       } finally {
         copying = false;
-        for (const control of controls) control.disabled = false;
+        for (const control of controls) control.removeAttribute('aria-disabled');
       }
     });
   };
@@ -285,7 +293,8 @@ export function boot(documentObject = globalThis.document) {
       run(
         scope,
         copyMarkdown,
-        () => writeShareClipboard({ markdownPath }),
+        { markdownPath },
+        'Markdown',
         `${name} Markdown copied. Paste it into your coding agent.`,
         'Use Download Markdown in the open menu instead.',
       );
@@ -294,7 +303,8 @@ export function boot(documentObject = globalThis.document) {
       run(
         scope,
         copyPng,
-        () => writeShareClipboard({ pngPath }),
+        { pngPath },
+        'Image',
         `${name} image copied.`,
         'Use Download PNG in the open menu instead.',
       );
@@ -303,22 +313,26 @@ export function boot(documentObject = globalThis.document) {
       run(
         scope,
         copyBundle,
-        () => writeShareClipboard({ markdownPath, pngPath }),
-        `${name} copied. Paste it into your coding agent.`,
-        `Use Download Markdown${pngPath ? ' and Download PNG' : ''} in the open menu instead.`,
+        { markdownPath, pngPath },
+        pngPath ? 'Text + image' : 'Markdown',
+        `${name} ${pngPath ? 'text and image' : 'Markdown'} copied. Paste it into your coding agent.`,
+        pngPath
+          ? 'Try Copy Markdown only and Copy image only, or use Download Markdown and Download PNG.'
+          : 'Use Download Markdown in the open menu instead.',
       );
   }
   root.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
-    const open = root.querySelector('details.copy-options[open]');
+    const open = event.target.closest('.copy-split')?.querySelector('details.copy-options[open]');
     if (open) {
       open.removeAttribute('open');
       open.querySelector('summary')?.focus();
+      event.preventDefault();
     }
   });
   documentObject.addEventListener('click', (event) => {
     for (const details of root.querySelectorAll('details.copy-options[open]')) {
-      if (!details.contains(event.target)) details.removeAttribute('open');
+      if (!details.closest('.copy-split').contains(event.target)) details.removeAttribute('open');
     }
   });
 }

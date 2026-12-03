@@ -500,7 +500,8 @@ test('renders no PNG copy controls for an image-free share and keeps mixed image
   const empty = await share(instance, { images: [], includeArchive: false });
   const emptyToken = empty.body.url.split('/').at(-1);
   const emptyPage = await instance.api.get(`/s/${emptyToken}`).expect(200);
-  assert.match(emptyPage.text, /data-copy-markdown/);
+  assert.match(emptyPage.text, /data-copy-bundle aria-label="Copy Markdown for bundle"/);
+  assert.doesNotMatch(emptyPage.text, /data-copy-markdown/);
   assert.doesNotMatch(emptyPage.text, /data-copy-png/);
 
   const mixed = await share(instance, {
@@ -515,7 +516,10 @@ test('renders no PNG copy controls for an image-free share and keeps mixed image
   const mixedPage = await instance.api.get(`/s/${mixedToken}`).expect(200);
   // One copy control per image, with no duplicate page-level toolbar.
   assert.equal((mixedPage.text.match(/data-copy-png>/g) ?? []).length, 2);
-  assert.equal((mixedPage.text.match(/data-copy-bundle>/g) ?? []).length, 2);
+  assert.equal(
+    (mixedPage.text.match(/data-copy-bundle aria-label="Rich copy for bundle \d+"/g) ?? []).length,
+    2,
+  );
   for (const filename of ['prompt-001.png', 'prompt-002.png']) {
     assert.match(mixedPage.text, new RegExp(`data-asset-url="/s/${mixedToken}/assets/${filename}"`));
   }
