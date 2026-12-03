@@ -25,9 +25,12 @@ export function expiryLabel(expiresAt, now) {
 }
 
 function copyControls({ label, markdownPath, imagePath }) {
-  const image = imagePath ? `<button type="button" data-copy-png>Copy image only</button>` : '';
+  const primaryLabel = imagePath ? 'Rich copy' : 'Copy Markdown';
+  const formats = imagePath
+    ? '<button type="button" data-copy-markdown>Copy Markdown only</button><button type="button" data-copy-png>Copy image only</button><hr>'
+    : '';
   const imageDownload = imagePath ? `<a href="${imagePath}" download>Download PNG</a>` : '';
-  return `<div class="copy-split"><button class="button copy-primary" type="button" data-copy-bundle>${icons.copy}<span data-copy-label>Copy ${escapeHtml(label)}</span></button><details class="copy-options"><summary class="button copy-toggle" aria-label="More copy and download options for ${escapeHtml(label)}">${icons.chevron}</summary><div class="copy-menu"><button type="button" data-copy-markdown>Copy Markdown only</button>${image}<hr><a href="${markdownPath}" download>Download Markdown</a>${imageDownload}</div></details></div>`;
+  return `<div class="copy-split"><button class="button copy-primary" type="button" data-copy-bundle aria-label="${primaryLabel} for ${escapeHtml(label)}">${icons.copy}${primaryLabel}</button><details class="copy-options"><summary class="button copy-toggle" aria-label="More copy and download options for ${escapeHtml(label)}">${icons.chevron}</summary><div class="copy-menu">${formats}<a href="${markdownPath}" download>Download Markdown</a>${imageDownload}</div></details></div>`;
 }
 
 function bundleCard(item, { total, structured, renderedMarkdown }) {
@@ -43,7 +46,7 @@ function bundleCard(item, { total, structured, renderedMarkdown }) {
   const prompt = structured
     ? `<section class="bundle-prompt" aria-label="Prompt text for ${escapeHtml(label)}"><h3>Prompt text</h3><article tabindex="0">${renderedMarkdown}</article></section>`
     : '';
-  return `<li class="bundle-card${item.asset ? '' : ' is-text-only'}${prompt ? '' : ' is-image-only'}" data-copy-scope data-bundle-number="${item.number}" data-copy-label="${escapeHtml(label)}" data-markdown-url="${item.markdownPath}" data-asset-url="${item.imagePath}"><header class="bundle-card-head"><div><h2>${heading}</h2><p>${facts}<span class="copied-badge" data-copied-badge hidden> · Copied</span></p></div>${copyControls({ label, markdownPath: item.markdownPath, imagePath: item.imagePath })}</header><div class="bundle-body">${figure}${prompt}</div></li>`;
+  return `<li class="bundle-card${item.asset ? '' : ' is-text-only'}${prompt ? '' : ' is-image-only'}" data-copy-scope data-bundle-number="${item.number}" data-copy-label="${escapeHtml(label)}" data-markdown-url="${item.markdownPath}" data-asset-url="${item.imagePath}"><header class="bundle-card-head"><div><h2>${heading}</h2><p>${facts}<span class="copied-badge" data-copied-badge hidden></span></p><p class="copy-error" data-copy-error hidden></p></div>${copyControls({ label, markdownPath: item.markdownPath, imagePath: item.imagePath })}</header><div class="bundle-body">${figure}${prompt}</div></li>`;
 }
 
 /** markdownHtml and each bundle's markdownHtml must already be sanitized. */
@@ -63,12 +66,15 @@ export function sharePage(
     : assets.length
       ? assets.map((asset, index) => ({ number: index + 1, imageFilename: asset.filename }))
       : [{ number: 1, imageFilename: null }];
-  const items = sources.map((item) => ({
-    ...item,
-    asset: assets.find((candidate) => candidate.filename === item.imageFilename),
-    markdownPath: structured ? `${base}/bundles/${item.number}/markdown` : `${base}/markdown`,
-    imagePath: item.imageFilename ? `${base}/assets/${encodeURIComponent(item.imageFilename)}` : '',
-  }));
+  const items = sources.map((item) => {
+    const asset = assets.find((candidate) => candidate.filename === item.imageFilename);
+    return {
+      ...item,
+      asset,
+      markdownPath: structured ? `${base}/bundles/${item.number}/markdown` : `${base}/markdown`,
+      imagePath: asset ? `${base}/assets/${encodeURIComponent(asset.filename)}` : '',
+    };
+  });
   const total = items.length;
   const imageCount = items.filter((item) => item.asset).length;
   const sender = record.sender_name
