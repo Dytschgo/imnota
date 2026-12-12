@@ -256,7 +256,9 @@ export async function capturePromptExportSnapshot(
   const snapshotFingerprint = await fingerprintPromptExportSnapshot(input, imageFingerprints);
   throwIfAborted(signal);
   assertActive();
-  if (!reuseCheck) {
+  // The caller plans included items once it has this snapshot. Only an empty
+  // selection needs the planner here for its collection-specific guidance.
+  if (!reuseCheck && !promptItems.some((item) => item.includeInExport)) {
     const initial = planPromptBundles(input, measured);
     if (initial.kind === 'no-content') return initial;
   }
