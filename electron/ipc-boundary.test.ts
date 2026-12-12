@@ -864,6 +864,7 @@ const invalidCases: Record<string, InvalidCase[]> = {
       'a non-boolean flag',
       [{ projectPath: anyPath, expectedRevision: revision, archived: 'yes' }],
     ],
+    ['projects:search', 'an unknown result type', [{ query: 'a', kind: 'other' }]],
     ['projects:search', 'an excessive limit', [{ query: 'a', limit: 101 }]],
     ['projects:search-content', 'an oversized query', [{ workspacePath: anyPath, query: long(501) }]],
     ['projects:search-content', 'an unknown field', [{ workspacePath: anyPath, query: 'a', root: '/' }]],
