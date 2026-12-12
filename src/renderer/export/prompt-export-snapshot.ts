@@ -264,6 +264,7 @@ export async function capturePromptExportSnapshot(
     context,
     input,
     snapshotFingerprint,
+    imageFingerprints: new Map(imageFingerprints),
     measured: cloneAndFreeze(measured) as readonly MeasuredPromptScreenshot[],
     thumbnails: context.snapshot.thumbnails,
     sourceByItemId,

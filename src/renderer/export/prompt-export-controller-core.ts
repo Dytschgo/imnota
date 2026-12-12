@@ -39,7 +39,6 @@ import type {
 import {
   PreparedPromptMetadata,
   PreparedPromptPlan,
-  SettledPromptPlan,
   PromptExportArtifact,
   ActiveRun,
   ControllerFailure,
@@ -522,35 +521,6 @@ export class PromptBundleControllerEngine {
     return this.pipeline.plan(metadata, breakBeforeScreenshotIds);
   }
 
-  private compose(
-    prepared: PreparedPromptPlan,
-    bundle: PromptBundle,
-    signal: AbortSignal,
-    fingerprints?: Map<string, string>,
-  ): Promise<PromptBundleComposition> {
-    return this.pipeline.compose(prepared, bundle, signal, fingerprints);
-  }
-
-  private verifyBundleContent(
-    prepared: PreparedPromptPlan,
-    bundle: PromptBundle,
-    signal: AbortSignal,
-    fingerprints?: ReadonlyMap<string, string>,
-  ): Promise<readonly { filename: string; source: string }[]> {
-    return this.pipeline.verifyBundleContent(prepared, bundle, signal, fingerprints);
-  }
-
-  private settleSplits(
-    run: ActiveRun,
-    metadata: PreparedPromptMetadata,
-    compositions: Map<number, ComposedPromptBundle>,
-    fingerprints: Map<string, string>,
-  ): Promise<SettledPromptPlan> {
-    return this.pipeline.settleSplits(metadata, compositions, fingerprints, run.controller.signal, () =>
-      this.assertActive(run),
-    );
-  }
-
   private terminate(
     run: ActiveRun,
     kind: 'finish' | 'cancel',
@@ -664,9 +634,10 @@ export class PromptBundleControllerEngine {
     const metadata = await this.prepareMetadata(run);
     if ('kind' in metadata) throw failure('no-content', metadata.message, true);
     const compositions = new Map<number, ComposedPromptBundle>();
-    const fingerprints = new Map<string, string>();
     try {
-      const settled = await this.settleSplits(run, metadata, compositions, fingerprints);
+      const settled = await this.pipeline.settleSplits(metadata, compositions, run.controller.signal, () =>
+        this.assertActive(run),
+      );
       this.assertActive(run);
       const manifests = settled.plan.bundles.map((bundle) => ({
         bundleNumber: bundle.number,
@@ -701,7 +672,7 @@ export class PromptBundleControllerEngine {
         });
         const cached = compositions.get(bundle.number);
         compositions.delete(bundle.number);
-        const composition = cached ?? (await this.compose(prepared, bundle, run.controller.signal));
+        const composition = cached ?? (await this.pipeline.compose(prepared, bundle, run.controller.signal));
         this.assertActive(run);
         if (composition.kind === 'encoded-overflow')
           throw failure(
@@ -715,11 +686,11 @@ export class PromptBundleControllerEngine {
             bundleNumber: bundle.number,
             pngDataUrl: composition.dataUrl,
             markdown: bundle.markdown,
-            sourceAssets: await this.verifyBundleContent(
+            sourceAssets: await this.pipeline.verifyBundleContent(
               prepared,
               bundle,
               run.controller.signal,
-              cached !== undefined ? fingerprints : undefined,
+              cached !== undefined,
             ),
           }),
         );
@@ -749,7 +720,6 @@ export class PromptBundleControllerEngine {
       return { prepared, session, finalized };
     } finally {
       compositions.clear();
-      fingerprints.clear();
     }
   }
 
@@ -1412,25 +1382,7 @@ export class PromptBundleControllerEngine {
           this.emit({ cards: cardsForPlan(prepared) });
           throw this.changedSelectedBundleFailure();
         }
-        await this.verifyBundleContent(prepared, bundle, run.controller.signal);
-        for (const picture of bundle.pictures) {
-          if (picture.kind === 'drawing') continue;
-          const screenshot = prepared.context.snapshot.project.screenshots.find(
-            (item) => item.id === picture.screenshotId,
-          );
-          if (!screenshot)
-            throw failure('content-changed', 'The selected picture is no longer in the collection.', true);
-          const loaded = await this.bridge.loadScreenshotContent({
-            projectPath: prepared.context.snapshot.projectPath,
-            screenshot,
-          });
-          if (loaded.contentRevision !== picture.contentRevision)
-            throw failure(
-              'content-changed',
-              'A picture changed while Markdown was prepared. Save and copy again.',
-              true,
-            );
-        }
+        await this.pipeline.verifyBundleContent(prepared, bundle, run.controller.signal, true);
         this.assertActive(run);
         unwrap(await this.bridge.copyPromptExportMarkdown(bundle.markdown));
         this.assertActive(run);
@@ -1589,7 +1541,7 @@ export class PromptBundleControllerEngine {
       const bundle = prepared?.plan.bundles.find((item) => item.number === bundleNumber);
       if (!prepared || !bundle)
         throw failure('invalid-bundle', 'Open the sharing dialog again to prepare this preview.', true);
-      const composition = await this.compose(prepared, bundle, controller.signal);
+      const composition = await this.pipeline.compose(prepared, bundle, controller.signal);
       throwIfAborted(controller.signal);
       if (composition.kind === 'encoded-overflow')
         throw failure(
