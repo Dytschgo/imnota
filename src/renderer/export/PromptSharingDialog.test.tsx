@@ -39,6 +39,27 @@ function bundleRow(overrides: Partial<PromptBundleCardModel> = {}): PromptBundle
   };
 }
 
+it('counts excluded items once across splits and hides outdated totals during replanning', () => {
+  const bundles = [
+    bundleRow({ pictureNumbers: [1, 2], screenshotCount: 2, textCount: 1, excludedCount: 2 }),
+    bundleRow({ bundleNumber: 2, pictureNumbers: [4], screenshotCount: 1, excludedCount: 2 }),
+  ];
+  const { rerender } = render(<PromptSharingDialog {...baseProps} bundles={bundles} />);
+  expect(screen.getByText('4 items in 2 bundles · 2 excluded')).toBeVisible();
+  expect(screen.getAllByText(/excluded/)).toHaveLength(1);
+  for (const phase of ['checking', 'planning', 'rendering', 'writing', 'error', 'cancelled'] as const) {
+    rerender(<PromptSharingDialog {...baseProps} bundles={bundles} progress={{ phase }} />);
+    expect(screen.queryByText(/excluded/)).not.toBeInTheDocument();
+  }
+  rerender(
+    <PromptSharingDialog
+      {...baseProps}
+      bundles={[bundleRow({ pictureNumbers: [], screenshotCount: 0, textCount: 1 })]}
+    />,
+  );
+  expect(screen.getByText('1 item in 1 bundle · 0 excluded')).toBeVisible();
+});
+
 it.each([
   ['missing row after split', 2, 2],
   ['matching number in an outdated plan', 1, 2],

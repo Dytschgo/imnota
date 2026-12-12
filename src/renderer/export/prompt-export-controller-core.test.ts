@@ -2257,6 +2257,23 @@ describe('prompt export controller orchestration', () => {
     expect(native.starts).toHaveLength(1);
   });
 
+  test('counts excluded text and pictures together in the collection total', async () => {
+    const context = savedContext([screenshot(0), screenshot(1, false)]);
+    const native = fakeBridge();
+    const { item } = await native.bridge.loadContentItem!({
+      projectPath: context.snapshot.projectPath,
+      itemId: 'text-1',
+    });
+    if (item.kind !== 'text') throw new Error('Expected a text fixture.');
+    context.snapshot.project.schemaVersion = 4;
+    context.snapshot.project.contentItems = [{ ...item, position: 2, includeInExport: false }];
+    const controller = engine(async () => context, native.bridge, fakeRendering().rendering);
+    expect((await controller.open()).ok).toBe(true);
+    expect(controller.getState().cards).toMatchObject([
+      { pictureNumbers: [1], textCount: 0, excludedCount: 2 },
+    ]);
+  });
+
   test('uses final drawing PNG dimensions without screenshot annotation padding', async () => {
     const context = savedContext([]);
     const native = fakeBridge();

@@ -345,7 +345,7 @@ export function cardsForPlan(
       pictureNumbers: bundle.pictureNumbers,
       screenshotCount: bundle.pictures.length,
       textCount: bundle.textItems.length,
-      excludedCount: bundle.excludedCount,
+      excludedCount: bundle.excludedCount + bundle.excludedTextCount,
       width: bundle.layout.width,
       height: bundle.layout.height,
       estimatedBytes: estimatedBytes(estimatedPngCharacters, bundle.markdown),
