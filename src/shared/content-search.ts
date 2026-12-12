@@ -60,16 +60,21 @@ export function searchContent(
   if (!terms.length) return { results, totalMatches };
 
   for (const document of documents) {
-    const fields = sourceOrder.flatMap((source) => {
+    let remaining = terms;
+    let field: ContentSearchMatchSource | undefined;
+    for (const source of sourceOrder) {
       const value = document.fields[source];
-      return value ? [{ source, value, folded: value.toLocaleLowerCase() }] : [];
-    });
-    if (!terms.every((term) => fields.some(({ folded }) => folded.includes(term)))) continue;
+      if (!value) continue;
+      const folded = value.toLocaleLowerCase();
+      const unmatched = remaining.filter((term) => !folded.includes(term));
+      if (unmatched.length < remaining.length) field ??= source;
+      remaining = unmatched;
+      if (!remaining.length) break;
+    }
+    if (remaining.length || !field) continue;
     // Count all matches for the truncation warning. Only the visible page needs excerpts.
     totalMatches += 1;
     if (totalMatches > limit) continue;
-    const field = fields.find(({ folded }) => terms.some((term) => folded.includes(term)));
-    if (!field) continue;
     results.push({
       projectPath: document.projectPath,
       projectId: document.projectId,
@@ -79,9 +84,11 @@ export function searchContent(
       itemId: document.itemId,
       kind: document.kind,
       label: document.label,
-      matchSource: field.source,
+      matchSource: field,
       excerpt:
-        field.source === 'name' || field.source === 'title' ? undefined : searchExcerpt(field.value, terms),
+        field === 'name' || field === 'title'
+          ? undefined
+          : searchExcerpt(document.fields[field] ?? '', terms),
     });
   }
   return { results, totalMatches };

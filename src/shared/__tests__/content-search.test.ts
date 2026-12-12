@@ -43,6 +43,18 @@ describe('content search', () => {
     );
   });
 
+  it('stops at the title when it already covers every term', () => {
+    const fields = {
+      title: 'Checkout confirmation',
+      get description(): string {
+        throw new Error('Unnecessary description read');
+      },
+    };
+    expect(
+      searchContent([{ ...document, kind: 'screenshot', fields }], 'checkout confirmation', 1).results,
+    ).toEqual([expect.objectContaining({ matchSource: 'title', excerpt: undefined })]);
+  });
+
   it('supports multi-word queries whose terms span metadata fields', () => {
     expect(
       searchContent(
