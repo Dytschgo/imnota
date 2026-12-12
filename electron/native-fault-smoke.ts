@@ -96,7 +96,7 @@ async function fixture(
   const metadataPath = path.join(snapshot.projectPath, 'project.json');
   const metadata = JSON.parse(await fs.readFile(metadataPath, 'utf8'));
   const drawing = metadata.contentItems.find((item: { kind: string }) => item.kind === 'drawing');
-  // Both search services index a drawing's title; description is not a search field.
+  // Use a unique title to verify this drawing in both search services.
   drawing.title = 'fixture-own-draw';
   drawing.description = 'Fixture drawing description';
   await fs.writeFile(metadataPath, JSON.stringify(metadata, null, 2));
