@@ -1847,18 +1847,24 @@ describe('prompt export controller orchestration', () => {
   });
 
   test.each(['open', 'prepareFreshFiles', 'copyMarkdown'] as const)(
-    'plans a fresh, unsplit collection only once for %s',
+    'plans a fresh collection only once without encoded overflow for %s',
     async (action) => {
       const screenshots = Array.from({ length: 100 }, (_, i) => screenshot(i));
+      const native = fakeBridge();
+      native.bridge.copyPromptExportMarkdown = vi.fn(async () => ok(undefined));
       const controller = engine(
         async () => savedContext(screenshots),
-        fakeBridge().bridge,
+        native.bridge,
         fakeRendering().rendering,
       );
       const planner = vi.spyOn(promptBundles, 'planPromptBundles');
       try {
         const result = await (action === 'copyMarkdown' ? controller.copyMarkdown(1) : controller[action]());
         expect(result.ok).toBe(true);
+        if (action === 'copyMarkdown') {
+          expect(native.bridge.copyPromptExportMarkdown).toHaveBeenCalledOnce();
+          expect(native.starts).toHaveLength(0);
+        }
         expect(planner).toHaveBeenCalledTimes(1);
       } finally {
         planner.mockRestore();
