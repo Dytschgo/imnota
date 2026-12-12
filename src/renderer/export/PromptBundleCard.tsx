@@ -47,6 +47,7 @@ export interface PromptBundleCardModel {
   pictureNumbers: readonly number[];
   screenshotCount: number;
   textCount?: number;
+  /** Collection-wide, shared by every bundle in this plan. */
   excludedCount: number;
   width: number;
   height: number;
@@ -324,7 +325,6 @@ export function PromptBundleCard({
   const facts: Array<[label: string, value: string]> = [
     ['Content', bundle.pictureNumbers.length ? pictureLabel(bundle.pictureNumbers) : 'Text only'],
     ['Text', bundle.textCount ? `${bundle.textCount} text` : ''],
-    ['Excluded', bundle.excludedCount ? `${bundle.excludedCount} excluded` : ''],
     ['Canvas', bundle.width && bundle.height ? `${bundle.width} × ${bundle.height}` : ''],
     ['Size', formatBytes(bundle.estimatedBytes)],
   ].filter((fact): fact is [string, string] => Boolean(fact[1]));

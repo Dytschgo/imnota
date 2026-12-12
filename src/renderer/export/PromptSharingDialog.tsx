@@ -47,6 +47,16 @@ export interface PromptSharingDialogProps {
   onAgentHandoff?(request: PromptBundleActionRequest): void | Promise<void>;
 }
 
+function collectionSummary(bundles: readonly PromptBundleCardModel[]): string {
+  const included = bundles.reduce(
+    (count, row) => count + row.pictureNumbers.length + (row.textCount ?? 0),
+    0,
+  );
+  const items = included === 1 ? '1 item' : `${included} items`;
+  const parts = bundles.length === 1 ? '1 bundle' : `${bundles.length} bundles`;
+  return `${items} in ${parts} · ${bundles[0].excludedCount} excluded`;
+}
+
 function progressLabel(progress: PromptBundleProgress): string {
   if (progress.phase === 'complete') return progress.message ?? 'Export complete';
   if (progress.phase === 'cancelled') return progress.message ?? 'Export cancelled';
@@ -141,7 +151,11 @@ export function PromptSharingDialog({
     <Modal
       hidden={hidden}
       title="Share bundles"
-      description="Copy a bundle to your clipboard, or pick a single format from its menu."
+      description={
+        bundles.length && !error && (!progress || progress.phase === 'complete')
+          ? collectionSummary(bundles)
+          : 'Copy a bundle to your clipboard, or pick a single format from its menu.'
+      }
       onClose={onClose}
       closeTestId="prompt-sharing-close"
     >
@@ -252,6 +266,7 @@ export function PromptSharingDialog({
           <details className="prompt-sharing-info">
             <summary>Copying help</summary>
             <p>
+              Copy one bundle at a time. Use its menu to copy a single format.{' '}
               {fileClipboardAvailable
                 ? 'The native copy menu changes the primary copy action. The receiving app decides which clipboard formats it accepts. '
                 : 'Rich copy places text and image formats on the clipboard. '}

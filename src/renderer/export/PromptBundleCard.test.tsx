@@ -491,7 +491,7 @@ it('keeps a healthy clipboard bundle to one action and its menu, without inline 
   expect(screen.queryByRole('button', { name: /^open files$/i })).not.toBeInTheDocument();
   expect(screen.getByText('Pictures 3, 4')).toBeInTheDocument();
   expect(screen.getByText('2 text')).toBeInTheDocument();
-  expect(screen.getByText('1 excluded')).toBeInTheDocument();
+  expect(screen.queryByText(/excluded/)).not.toBeInTheDocument();
   expect(screen.getByText('1952 × 2300')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Copy options' }));
   expect(screen.getByRole('menuitem', { name: 'Open files' })).toBeEnabled();
