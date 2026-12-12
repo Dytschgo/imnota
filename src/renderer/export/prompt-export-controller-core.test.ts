@@ -1,3 +1,4 @@
+import * as promptBundles from '../../shared/prompt-bundles';
 import { createElement } from 'react';
 import { act, fireEvent, render, renderHook, within } from '@testing-library/react';
 import { PromptSharingDialog } from './PromptSharingDialog';
@@ -1844,6 +1845,26 @@ describe('prompt export controller orchestration', () => {
     expect((await result).ok).toBe(false);
     expect(native.bridge.openPromptExportBundle).toHaveBeenCalledTimes(1);
   });
+
+  test.each(['open', 'prepareFreshFiles', 'copyMarkdown'] as const)(
+    'plans a fresh, unsplit collection only once for %s',
+    async (action) => {
+      const screenshots = Array.from({ length: 100 }, (_, i) => screenshot(i));
+      const controller = engine(
+        async () => savedContext(screenshots),
+        fakeBridge().bridge,
+        fakeRendering().rendering,
+      );
+      const planner = vi.spyOn(promptBundles, 'planPromptBundles');
+      try {
+        const result = await (action === 'copyMarkdown' ? controller.copyMarkdown(1) : controller[action]());
+        expect(result.ok).toBe(true);
+        expect(planner).toHaveBeenCalledTimes(1);
+      } finally {
+        planner.mockRestore();
+      }
+    },
+  );
 
   test('does not copy freshly planned Markdown if a screenshot changes before validation', async () => {
     const native = fakeBridge({ revisionForLoad: (_id, count) => (count === 1 ? 'one' : 'two') });
