@@ -84,6 +84,7 @@ async function fixture(status: ProjectData['status'] = 'active') {
         createdAt: now,
         updatedAt: now,
         title: 'User flow',
+        description: 'Delivery path for returning customers',
         sourceFilename: 'flow.json',
         imageFilename: 'flow.png',
         originalWidth: 800,
@@ -156,6 +157,30 @@ describe('ProjectSearchService', () => {
       kind: 'drawing',
       target: { itemId: 'drawing-one' },
     });
+  });
+
+  it('filters before ranking and limiting, including drawing descriptions on a warm index', async () => {
+    const { workspace } = await fixture();
+    const search = service(workspace);
+    expect((await search.search({ query: 'checkout', limit: 1 })).results[0].kind).toBe('project');
+    const filtered = await search.search({ query: 'checkout', kind: 'drawing', limit: 1 });
+    expect(filtered.results.map((row) => row.target.itemId)).toEqual(['drawing-one']);
+    expect(filtered.truncated).toBe(false);
+    expect((await search.search({ query: 'returning customers' })).results[0]).toMatchObject({
+      kind: 'drawing',
+      target: { itemId: 'drawing-one' },
+    });
+  });
+
+  it('keeps recovery folders out of the project budget while including ordinary hidden projects', async () => {
+    const { workspace, projectPath } = await fixture();
+    await fs.rename(projectPath, path.join(workspace, '.review'));
+    await fs.mkdir(path.join(workspace, '.imnota-backups'));
+    await fs.writeFile(path.join(workspace, '.imnota-backups', 'project.json'), 'unrelated data');
+    const result = await service(workspace).search({ query: 'payments' });
+    expect(result.results[0].target.projectId).toBe('project-active');
+    expect(result.truncated).toBe(false);
+    expect(result.warnings).toBeUndefined();
   });
 
   it('excludes archived projects by default and supports archive-only search', async () => {

@@ -19,6 +19,7 @@ function response(query: string, title = 'Checkout annotation'): ProjectSearchRe
         collectionName: 'Mobile checkout',
         target: {
           projectPath: '/workspace/checkout',
+          projectId: 'checkout',
           collectionId: 'collection-one',
           itemId: 'shot-one',
           annotationId: 'annotation-one',
@@ -41,6 +42,93 @@ describe('SearchDialog', () => {
       value: { searchProjects } as unknown as ImnotaBridge,
     });
   }
+
+  it('narrows the search before limiting results and can clear the type without retyping', async () => {
+    const searchProjects = vi.fn(async ({ query, kind }: ProjectSearchInput) => ({
+      ...response(query),
+      results: kind === 'text' ? [] : response(query).results,
+    }));
+    setSearch(searchProjects);
+    render(<SearchDialog open onClose={vi.fn()} onOpenResult={vi.fn()} />);
+    const input = screen.getByTestId('global-search-input');
+    fireEvent.change(input, { target: { value: 'checkout' } });
+    await act(async () => vi.advanceTimersByTime(180));
+    fireEvent.change(screen.getByLabelText('Result type'), { target: { value: 'text' } });
+    expect(screen.queryByRole('option', { name: /Checkout annotation/ })).toBeNull();
+    await act(async () => vi.advanceTimersByTime(180));
+    expect(searchProjects).toHaveBeenLastCalledWith({
+      query: 'checkout',
+      scope: 'active',
+      limit: 50,
+      kind: 'text',
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Search all types' }));
+    expect(input).toHaveFocus();
+    await act(async () => vi.advanceTimersByTime(180));
+    expect(input).toHaveValue('checkout');
+    expect(screen.getByRole('option', { name: /Checkout annotation/ })).toBeVisible();
+  });
+
+  it('retries a failed search without losing the current query or type', async () => {
+    const search = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Folder unavailable'))
+      .mockResolvedValueOnce(response('checkout'));
+    setSearch(search);
+    render(<SearchDialog open onClose={vi.fn()} onOpenResult={vi.fn()} />);
+    const input = screen.getByTestId('global-search-input');
+    fireEvent.change(screen.getByLabelText('Result type'), { target: { value: 'annotation' } });
+    fireEvent.change(input, { target: { value: 'checkout' } });
+    await act(async () => vi.advanceTimersByTime(180));
+    expect(screen.getByRole('alert')).toHaveTextContent('Folder unavailable');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry search' }));
+    expect(input).toHaveFocus();
+    await act(async () => vi.advanceTimersByTime(180));
+    expect(search).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: 'annotation', query: 'checkout' }),
+    );
+    expect(screen.getByTestId('global-search-result')).toBeVisible();
+    fireEvent.change(input, { target: { value: 'checkout   ' } });
+    await act(async () => vi.advanceTimersByTime(180));
+    expect(search).toHaveBeenCalledTimes(2);
+  });
+
+  it('distinguishes an incomplete search from a complete empty result', async () => {
+    setSearch(async ({ query }) => ({ ...response(query), results: [], truncated: true }));
+    render(<SearchDialog open onClose={vi.fn()} onOpenResult={vi.fn()} />);
+    fireEvent.change(screen.getByTestId('global-search-input'), { target: { value: 'checkout' } });
+    await act(async () => vi.advanceTimersByTime(180));
+    expect(screen.getByText(/search was incomplete/i)).toBeVisible();
+  });
+
+  it('keeps composition keys in the input and opens the wrapped match only after composition', async () => {
+    setSearch(async ({ query }) => {
+      const data = response(query);
+      data.results.push({
+        ...data.results[0],
+        id: 'next',
+        target: { projectPath: '/next', projectId: 'next' },
+      });
+      return data;
+    });
+    const onOpenResult = vi.fn();
+    render(<SearchDialog open onClose={vi.fn()} onOpenResult={onOpenResult} />);
+    const input = screen.getByTestId('global-search-input');
+    fireEvent.change(input, { target: { value: 'checkout' } });
+    await act(async () => vi.advanceTimersByTime(180));
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    expect(onOpenResult).not.toHaveBeenCalled();
+    const [, last] = screen.getAllByTestId('global-search-result');
+    last.scrollIntoView = vi.fn();
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(last.scrollIntoView).toHaveBeenCalled();
+    expect(last).toHaveAttribute('aria-selected', 'true');
+    expect(last.tabIndex).toBe(-1);
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    expect(onOpenResult).toHaveBeenCalledWith({ projectPath: '/next', projectId: 'next' });
+  });
 
   it('debounces search and opens the selected target with Enter', async () => {
     const searchProjects = vi.fn(async ({ query }: { query: string }) => response(query));

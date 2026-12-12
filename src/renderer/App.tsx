@@ -2073,28 +2073,38 @@ export default function App() {
   }
   async function openSearchTarget(target: ProjectSearchTarget) {
     const previousLocation = currentLocation();
-    if (
-      !(await guardedSnapshot(
-        () => window.imnota.loadProject(target.projectPath),
-        'Opening the search result',
-        false,
-      ))
-    )
-      throw new Error('The result could not be opened.');
+    let changed = false;
+    const opened = await guardedSnapshot(
+      async () => {
+        const next = await window.imnota.loadProject(target.projectPath);
+        const { project } = next;
+        if (
+          next.projectPath !== target.projectPath ||
+          project.id !== target.projectId ||
+          (target.collectionId && !project.collections.some((entry) => entry.id === target.collectionId)) ||
+          (target.itemId &&
+            (!target.collectionId ||
+              !orderedCollectionItems(project, target.collectionId).some(
+                (item) => item.id === target.itemId,
+              )))
+        ) {
+          changed = true;
+          return null;
+        }
+        return next;
+      },
+      'Opening the search result',
+      false,
+    );
+    if (!opened)
+      throw new Error(
+        changed
+          ? 'This result changed or is no longer available. Search again.'
+          : 'The result could not be opened.',
+      );
     const state = useAppStore.getState();
-    if (
-      target.collectionId &&
-      state.snapshot?.project.collections.some((entry) => entry.id === target.collectionId)
-    )
-      state.setActiveCollection(target.collectionId);
-    if (
-      target.itemId &&
-      state.snapshot &&
-      orderedCollectionItems(state.snapshot.project, state.activeCollectionId).some(
-        (item) => item.id === target.itemId,
-      )
-    )
-      state.set({ activeScreenshotId: target.itemId });
+    if (target.collectionId) state.setActiveCollection(target.collectionId);
+    if (target.itemId) state.set({ activeScreenshotId: target.itemId });
     setSelectedAnnotationId(target.annotationId ?? null);
     setPendingSearchAnnotationId(target.annotationId ?? null);
     setNavigationStack((stack) =>

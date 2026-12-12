@@ -48,9 +48,9 @@ The new-project dialog also has five optional templates: Bug report, UI review, 
 
 The toolbar **Back** button returns to earlier app locations. Settings has its own category rail and a back arrow beside its title; that arrow returns to the prior location, including the project, collection and item you were viewing. **Forward** becomes available after going back; navigating somewhere new clears the forward history. Navigation saves pending work before leaving it.
 
-Choose **Search** to find project and collection information, screenshot descriptions, annotation text, Markdown text blocks and drawing text. Results include context and open the matching item; annotation results reveal the matching mark on the canvas. Search reads local saved text, not text inside screenshot pixels. Archived projects have a separate search scope; when a search finds nothing, **Search the archive** (or **Search active projects**) repeats it in the other scope.
+Choose **Search** to find project and collection information, screenshot descriptions, annotation text, Markdown text blocks and drawing descriptions and text. Open the **All types** menu to narrow results to annotations, drawings or another type. Imnota applies this filter before the 50-result limit. Use the arrow keys in the search field to move between matches and Enter to open one. Results include context and open the matching item; annotation results reveal the matching mark on the canvas. Search reads local saved text, not text inside screenshot pixels. Archived projects have a separate search scope; when a search finds nothing, **Search the archive** (or **Search active projects**) repeats it in the other scope.
 
-Search reports when its limits or unavailable files prevent complete results. Content files over 2 MB are skipped; each request also limits the number of projects, file operations and total bytes read. Project files remain unchanged by searching.
+If a match has moved to another collection or its item no longer exists, use **Retry search** to refresh the results without losing your query. Search reports when its limits or unavailable files prevent complete results. Content files over 2 MB are skipped; each request also limits the number of projects, file operations and total bytes read. Project files remain unchanged by searching.
 
 ## Add items
 

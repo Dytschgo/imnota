@@ -8,6 +8,7 @@ import type {
   ProjectSearchResultKind,
   ProjectSearchTarget,
 } from '../src/shared/project-search.js';
+import { isReservedProjectDirectory } from './content-search.js';
 import { contentItemRelativePaths } from './content-paths.js';
 import { FileReadLimitError, isWithin, readStableRegularFile } from './files.js';
 import { validateProject } from '../src/shared/schema.js';
@@ -206,9 +207,13 @@ function drawingText(source: string): string {
   }
 }
 
-function score(document: SearchDocument, tokens: readonly string[], query: string): number {
+function score(
+  document: SearchDocument,
+  searchable: string,
+  tokens: readonly string[],
+  query: string,
+): number {
   const title = normalized(document.title);
-  const searchable = normalized(document.searchable);
   let value = document.kind === 'project' ? 20 : document.kind === 'collection' ? 10 : 0;
   if (title === query) value += 100;
   else if (title.startsWith(query)) value += 70;
@@ -248,7 +253,9 @@ export class ProjectSearchService {
     if (!workspace) return { query, scope, results: [], truncated: false };
 
     const entries = await fs.readdir(workspace, { withFileTypes: true });
-    const directories = entries.filter((entry) => entry.isDirectory());
+    const directories = entries.filter(
+      (entry) => entry.isDirectory() && !isReservedProjectDirectory(entry.name),
+    );
     const budget: SearchBudget = {
       remainingBytes: SEARCH_LIMITS.totalBytes,
       remainingFileOperations: SEARCH_LIMITS.fileOperations,
@@ -286,9 +293,10 @@ export class ProjectSearchService {
     const tokens = foldedQuery.split(/\s+/).filter(Boolean).slice(0, 8);
     const matches = indexes
       .flatMap((index) => index.documents)
+      .filter((candidate) => !rawInput.kind || candidate.kind === rawInput.kind)
       .map((candidate) => ({ candidate, folded: normalized(candidate.searchable) }))
       .filter(({ folded }) => tokens.every((token) => folded.includes(token)))
-      .map(({ candidate }) => ({ candidate, score: score(candidate, tokens, foldedQuery) }))
+      .map(({ candidate, folded }) => ({ candidate, score: score(candidate, folded, tokens, foldedQuery) }))
       .sort(
         (left, right) =>
           right.score - left.score ||
@@ -347,12 +355,16 @@ export class ProjectSearchService {
     const skippedBefore = budget.skippedFiles + budget.unreadableFiles;
     const collections = new Map(project.collections.map((collection) => [collection.id, collection]));
     const documents: SearchDocument[] = [
-      document('project', project.name, project.description, project.name, undefined, { projectPath }),
+      document('project', project.name, project.description, project.name, undefined, {
+        projectPath,
+        projectId: project.id,
+      }),
     ];
     for (const collection of project.collections.slice(0, SEARCH_LIMITS.entriesPerProject))
       documents.push(
         document('collection', collection.name, collection.overallContext, project.name, collection.name, {
           projectPath,
+          projectId: project.id,
           collectionId: collection.id,
         }),
       );
@@ -379,6 +391,7 @@ export class ProjectSearchService {
           collectionName,
           {
             projectPath,
+            projectId: project.id,
             collectionId: shot.collectionId,
             itemId: shot.id,
           },
@@ -403,6 +416,7 @@ export class ProjectSearchService {
           documents.push(
             document('annotation', shot.title || 'Annotation', annotationText, project.name, collectionName, {
               projectPath,
+              projectId: project.id,
               collectionId: shot.collectionId,
               itemId: shot.id,
               annotationId: annotation.id,
@@ -422,11 +436,15 @@ export class ProjectSearchService {
       const raw = source
         ? await readBoundedText(safeContentPath(projectPath, source), budget, this.dependencies)
         : null;
-      const content = item.kind === 'drawing' ? drawingText(raw ?? '') : (raw ?? item.preview ?? '');
+      const content =
+        item.kind === 'drawing'
+          ? [item.description, drawingText(raw ?? '')].filter(Boolean).join(' ')
+          : (raw ?? item.preview ?? '');
       const title = item.kind === 'drawing' ? item.title || 'Drawing' : item.preview || 'Text block';
       documents.push(
         document(item.kind, title, content, project.name, collectionName, {
           projectPath,
+          projectId: project.id,
           collectionId: item.collectionId,
           itemId: item.id,
         }),

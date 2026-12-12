@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PROJECT_SEARCH_KINDS } from '../src/shared/project-search.js';
 import { PROJECT_ICON_KEYS } from '../src/shared/project-icons.js';
 import {
   annotationSchema,
@@ -88,6 +89,7 @@ export const workflowManifest = z
 export const searchInput = z
   .object({
     query: z.string().max(200),
+    kind: z.enum(PROJECT_SEARCH_KINDS).optional(),
     scope: z.enum(['active', 'archived']).optional(),
     limit: z.number().int().min(1).max(100).optional(),
   })
