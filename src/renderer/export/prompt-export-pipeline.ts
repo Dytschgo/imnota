@@ -43,7 +43,6 @@ export class PromptExportPipeline {
     prepared: PreparedPromptPlan,
     bundle: PromptBundle,
     signal: AbortSignal,
-    fingerprints?: Map<string, string>,
   ): Promise<PromptBundleComposition> {
     if (!bundle.pictures.length)
       return {
@@ -57,7 +56,7 @@ export class PromptExportPipeline {
     assertBundleRenderLimit(bundle);
     return await this.options.rendering.compose(bundle, {
       signal,
-      resolvePicturePng: (picture) => this.resolvePicture(prepared, picture, signal, fingerprints),
+      resolvePicturePng: (picture) => this.resolvePicture(prepared, picture, signal),
     });
   }
 
@@ -65,7 +64,7 @@ export class PromptExportPipeline {
     prepared: PreparedPromptPlan,
     bundle: PromptBundle,
     signal: AbortSignal,
-    fingerprints?: ReadonlyMap<string, string>,
+    verifyScreenshots: boolean,
   ): Promise<readonly { filename: string; source: string }[]> {
     const assets: { filename: string; source: string }[] = [];
     for (const text of bundle.textItems) {
@@ -83,26 +82,8 @@ export class PromptExportPipeline {
     }
     for (const picture of bundle.pictures) {
       if (picture.kind !== 'drawing') {
-        if (fingerprints) {
-          throwIfAborted(signal);
-          const screenshot = prepared.context.snapshot.project.screenshots.find(
-            (item) => item.id === picture.screenshotId && item.collectionId === prepared.context.collectionId,
-          );
-          if (!screenshot) throw failure('content-changed', 'The screenshot is no longer available.', true);
-          const loaded = await this.options.bridge.loadScreenshotContent({
-            projectPath: prepared.context.snapshot.projectPath,
-            screenshot,
-          });
-          if (
-            loaded.contentRevision !== picture.contentRevision ||
-            (await fingerprintPromptExportImage(loaded.image)) !== fingerprints.get(picture.screenshotId)
-          )
-            throw failure(
-              'content-changed',
-              'Picture content changed after export planning. Save and export again.',
-              true,
-            );
-        }
+        // An uncached write just validated these pixels while rendering.
+        if (verifyScreenshots) await this.loadVerifiedScreenshot(prepared, picture, signal);
         continue;
       }
       throwIfAborted(signal);
@@ -136,7 +117,6 @@ export class PromptExportPipeline {
   async settleSplits(
     metadata: PreparedPromptMetadata,
     compositions: Map<number, ComposedPromptBundle>,
-    fingerprints: Map<string, string>,
     signal: AbortSignal,
     assertActive: () => void,
   ): Promise<SettledPromptPlan> {
@@ -146,7 +126,6 @@ export class PromptExportPipeline {
     ).length;
     for (let attempt = 0; attempt <= includedCount; attempt += 1) {
       compositions.clear();
-      fingerprints.clear();
       let retainedCharacters = 0;
       assertActive();
       const prepared = this.plan(metadata, breaks);
@@ -159,7 +138,7 @@ export class PromptExportPipeline {
           totalBundles: prepared.plan.bundles.length,
           message: `Checking Bundle ${bundle.number} of ${prepared.plan.bundles.length}`,
         });
-        const composition = await this.compose(prepared, bundle, signal, fingerprints);
+        const composition = await this.compose(prepared, bundle, signal);
         assertActive();
         if (composition.kind === 'encoded-overflow') {
           if (breaks.has(composition.breakBeforeScreenshotId))
@@ -190,7 +169,6 @@ export class PromptExportPipeline {
     prepared: PreparedPromptPlan,
     picture: PromptBundle['pictures'][number],
     signal: AbortSignal,
-    fingerprints?: Map<string, string>,
   ): Promise<PromptPictureResolveResult> {
     throwIfAborted(signal);
     if (picture.kind === 'drawing') {
@@ -213,6 +191,24 @@ export class PromptExportPipeline {
         release: () => undefined,
       };
     }
+    const loaded = await this.loadVerifiedScreenshot(prepared, picture, signal);
+    const rendered = await this.options.rendering.render(loaded.image, loaded.annotations, { signal });
+    throwIfAborted(signal);
+    return {
+      dataUrl: rendered.dataUrl,
+      width: rendered.width,
+      height: rendered.height,
+      contentRevision: loaded.contentRevision,
+      release: () => undefined,
+    };
+  }
+
+  private async loadVerifiedScreenshot(
+    prepared: PreparedPromptPlan,
+    picture: PromptBundle['pictures'][number],
+    signal: AbortSignal,
+  ) {
+    throwIfAborted(signal);
     const screenshot = prepared.context.snapshot.project.screenshots.find(
       (item) => item.collectionId === prepared.context.collectionId && item.id === picture.screenshotId,
     );
@@ -227,23 +223,19 @@ export class PromptExportPipeline {
       screenshot: cloneAndFreeze(screenshot) as ScreenshotRecord,
     });
     throwIfAborted(signal);
-    if (loaded.contentRevision !== picture.contentRevision)
+    // Screenshot revisions cover metadata only. Compare pixels with the original
+    // snapshot, even on the first render or a retry after a split.
+    const fingerprint =
+      loaded.contentRevision === picture.contentRevision
+        ? await fingerprintPromptExportImage(loaded.image)
+        : undefined;
+    throwIfAborted(signal);
+    if (!fingerprint || fingerprint !== prepared.imageFingerprints.get(picture.screenshotId))
       throw failure(
         'content-changed',
         `Picture ${picture.pictureNumber} changed after export planning. Save the latest version and export again.`,
         true,
       );
-    if (fingerprints)
-      fingerprints.set(picture.screenshotId, await fingerprintPromptExportImage(loaded.image));
-    throwIfAborted(signal);
-    const rendered = await this.options.rendering.render(loaded.image, loaded.annotations, { signal });
-    throwIfAborted(signal);
-    return {
-      dataUrl: rendered.dataUrl,
-      width: rendered.width,
-      height: rendered.height,
-      contentRevision: loaded.contentRevision,
-      release: () => undefined,
-    };
+    return loaded;
   }
 }
