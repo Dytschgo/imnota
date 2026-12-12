@@ -4633,6 +4633,85 @@ describe('feedback controls', () => {
     expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
   });
 
+  it.each(['current', 'removed', 'replaced'])(
+    'checks a workspace match in another collection before navigating (%s)',
+    async (scenario) => {
+      const item = {
+        kind: 'text' as const,
+        id: 'found-note',
+        collectionId: 'review',
+        position: 1,
+        includeInExport: true,
+        markdownFilename: 'second.md',
+        createdAt: 'now',
+        updatedAt: 'now',
+      };
+      const first = { ...item, id: 'unrelated', markdownFilename: 'first.md', position: 0 };
+      const destination: ProjectSnapshot = {
+        ...snapshot,
+        project: {
+          ...snapshot.project,
+          id: 'other-project',
+          schemaVersion: 4,
+          collections: [
+            ...snapshot.project.collections,
+            {
+              ...snapshot.project.collections[0],
+              id: 'review',
+              name: 'Review',
+              createdAt: '2025-01-01T00:00:00.000Z',
+            },
+          ],
+          contentItems: scenario === 'removed' ? [first] : [first, item],
+        },
+      };
+      localStorage.setItem('imnota:last-collection:other-project', '001-collection');
+      renderApp({
+        searchProjects: async ({ query }) => ({
+          query,
+          scope: 'active',
+          truncated: false,
+          results: [
+            {
+              id: 'found',
+              kind: 'text',
+              title: 'Payment note',
+              excerpt: 'Review the checkout',
+              projectName: 'Project',
+              target: {
+                projectId: scenario === 'replaced' ? 'previous-project' : destination.project.id,
+                projectPath: destination.projectPath,
+                collectionId: item.collectionId,
+                itemId: item.id,
+              },
+            },
+          ],
+        }),
+        loadProject: async () => destination,
+        loadContentItem: async ({ itemId }) => ({
+          item: itemId === item.id ? item : first,
+          markdown: itemId === item.id ? 'Review the checkout' : 'Different note',
+          contentRevision: 'a'.repeat(64),
+        }),
+      });
+      const trigger = await screen.findByTestId('library-full-search');
+      await act(async () => {
+        fireEvent.click(trigger);
+      });
+      fireEvent.change(screen.getByTestId('global-search-input'), { target: { value: 'checkout' } });
+      fireEvent.click(await screen.findByRole('option', { name: /Payment note/ }));
+      if (scenario !== 'current') {
+        expect(await screen.findByText(/result changed or is no longer available/i)).toBeVisible();
+        expect(screen.getByTestId('global-search-input')).toHaveValue('checkout');
+        expect(useAppStore.getState().snapshot).toBeNull();
+      } else {
+        await waitFor(() => expect(useAppStore.getState().activeCollectionId).toBe('review'));
+        expect(useAppStore.getState().activeScreenshotId).toBe(item.id);
+        expect(await screen.findByDisplayValue('Review the checkout')).toBeVisible();
+      }
+    },
+  );
+
   it('reveals the annotation selected from full-content library search', async () => {
     const editingSnapshot: ProjectSnapshot = {
       ...snapshot,
@@ -4685,6 +4764,7 @@ describe('feedback controls', () => {
           collectionName: 'Workspace / Collection 01',
           target: {
             projectPath: snapshot.projectPath,
+            projectId: snapshot.project.id,
             collectionId: '001-collection',
             itemId: 'shot',
             annotationId: 'annotation-id',

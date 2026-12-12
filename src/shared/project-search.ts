@@ -1,10 +1,18 @@
 export type ProjectSearchScope = 'active' | 'archived';
 
-export type ProjectSearchResultKind =
-  'project' | 'collection' | 'screenshot' | 'annotation' | 'text' | 'drawing';
+export const PROJECT_SEARCH_KINDS = [
+  'project',
+  'collection',
+  'screenshot',
+  'annotation',
+  'text',
+  'drawing',
+] as const;
+export type ProjectSearchResultKind = (typeof PROJECT_SEARCH_KINDS)[number];
 
 export interface ProjectSearchTarget {
   projectPath: string;
+  projectId: string;
   collectionId?: string;
   /** Screenshot, text block, or drawing identifier. */
   itemId?: string;
@@ -25,6 +33,7 @@ export interface ProjectSearchInput {
   query: string;
   scope?: ProjectSearchScope;
   limit?: number;
+  kind?: ProjectSearchResultKind;
 }
 
 export interface ProjectSearchResponse {

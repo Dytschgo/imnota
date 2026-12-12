@@ -10,11 +10,12 @@ import {
   Pencil,
   Search,
 } from 'lucide-react';
-import type {
-  ProjectSearchResponse,
-  ProjectSearchResult,
-  ProjectSearchScope,
-  ProjectSearchTarget,
+import {
+  PROJECT_SEARCH_KINDS,
+  type ProjectSearchResponse,
+  type ProjectSearchResult,
+  type ProjectSearchScope,
+  type ProjectSearchTarget,
 } from '../../shared/project-search';
 import { Modal } from '../components/ui';
 import { textBlockLabel } from '../collection/text-block-label';
@@ -60,6 +61,9 @@ export function SearchDialog({
 }: SearchDialogProps) {
   const [query, setQuery] = useState('');
   const [currentScope, setCurrentScope] = useState<ProjectSearchScope>(scope);
+  const [kind, setKind] = useState<ProjectSearchResult['kind']>();
+  const [retry, setRetry] = useState(0);
+  const normalizedQuery = normalizeSearchQuery(query);
   const [response, setResponse] = useState<ProjectSearchResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [opening, setOpening] = useState(false);
@@ -77,6 +81,7 @@ export function SearchDialog({
       return;
     }
     setQuery('');
+    setKind(undefined);
     setResponse(null);
     setError('');
     setLoading(false);
@@ -86,7 +91,6 @@ export function SearchDialog({
 
   useEffect(() => {
     if (!open) return;
-    const normalizedQuery = normalizeSearchQuery(query);
     if (!normalizedQuery) {
       requestSequence.current += 1;
       setResponse(null);
@@ -96,13 +100,19 @@ export function SearchDialog({
       return;
     }
     const sequence = ++requestSequence.current;
+    if (normalizedQuery.length > 200) {
+      setResponse(null);
+      setLoading(false);
+      setError('Shorten your search to 200 characters or fewer.');
+      return;
+    }
     setLoading(true);
     setError('');
     setResponse(null);
     setActiveIndex(0);
     const timeout = window.setTimeout(() => {
       void window.imnota
-        .searchProjects({ query: normalizedQuery, scope: currentScope, limit: 50 })
+        .searchProjects({ query: normalizedQuery, scope: currentScope, limit: 50, ...(kind && { kind }) })
         .then((result) => {
           if (requestSequence.current !== sequence) return;
           setResponse(result);
@@ -121,7 +131,7 @@ export function SearchDialog({
       window.clearTimeout(timeout);
       if (requestSequence.current === sequence) requestSequence.current += 1;
     };
-  }, [currentScope, open, query]);
+  }, [currentScope, kind, open, normalizedQuery, retry]);
 
   if (!open) return null;
   const results = response?.results ?? [];
@@ -150,18 +160,20 @@ export function SearchDialog({
 
   const onInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (
+      event.nativeEvent.isComposing ||
+      opening ||
       !results.length ||
       loading ||
-      response?.query !== normalizeSearchQuery(query) ||
+      response?.query !== normalizedQuery ||
       response.scope !== currentScope
     )
       return;
-    if (event.key === 'ArrowDown') {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      setActiveIndex((value) => (value + 1) % results.length);
-    } else if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      setActiveIndex((value) => (value - 1 + results.length) % results.length);
+      const direction = event.key === 'ArrowDown' ? 1 : -1;
+      const next = (activeIndex + direction + results.length) % results.length;
+      setActiveIndex(next);
+      document.getElementById(`search-option-${next}`)?.scrollIntoView?.({ block: 'nearest' });
     } else if (event.key === 'Enter') {
       event.preventDefault();
       void openResult(results[activeIndex] ?? results[0]);
@@ -171,7 +183,7 @@ export function SearchDialog({
   return (
     <Modal
       title="Search workspace"
-      description="Find project context, screenshots, annotations, text, and drawings stored on this device."
+      description="Search this device. Use ↑ and ↓ to select a match and Enter to open it."
       onClose={onClose}
     >
       <div className="project-search" aria-busy={loading || opening} data-testid="global-search-dialog">
@@ -186,7 +198,7 @@ export function SearchDialog({
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={onInputKeyDown}
-              placeholder="Search everything…"
+              placeholder="Search saved content…"
               autoComplete="off"
               role="combobox"
               aria-autocomplete="list"
@@ -196,7 +208,22 @@ export function SearchDialog({
             />
             {loading && <LoaderCircle className="spin" size={16} aria-label="Searching" />}
           </label>
-          <div className="project-search-scope" aria-label="Search location">
+          <select
+            className="project-search-kind"
+            aria-label="Result type"
+            value={kind ?? ''}
+            onChange={(event) => {
+              setKind(PROJECT_SEARCH_KINDS.find((type) => type === event.target.value));
+            }}
+          >
+            <option value="">All types</option>
+            {PROJECT_SEARCH_KINDS.map((type) => (
+              <option key={type} value={type}>
+                {kindLabels[type]}
+              </option>
+            ))}
+          </select>
+          <div className="project-search-scope" role="group" aria-label="Search location">
             {(['active', 'archived'] as const).map((value) => (
               <button
                 key={value}
@@ -218,9 +245,23 @@ export function SearchDialog({
 
         <div className="project-search-status" aria-live="polite">
           {error ? (
-            <p className="project-search-error" role="alert">
-              {error}
-            </p>
+            <div className="project-search-empty">
+              <p className="project-search-error" role="alert">
+                {error}
+              </p>
+              {normalizedQuery.length <= 200 && (
+                <button
+                  type="button"
+                  className="project-search-other-scope"
+                  onClick={() => {
+                    setRetry((value) => value + 1);
+                    inputRef.current?.focus();
+                  }}
+                >
+                  Retry search
+                </button>
+              )}
+            </div>
           ) : !query.trim() ? (
             <p>Type a word or phrase to search saved project content.</p>
           ) : loading && !response ? (
@@ -229,9 +270,22 @@ export function SearchDialog({
             <div className="project-search-empty">
               <p>
                 No matches in {currentScope === 'active' ? 'active projects' : 'the archive'}.
-                {response.warnings?.length ? ' Some local content could not be searched.' : ''}
+                {response.truncated || response.warnings?.length
+                  ? ' Search was incomplete. Some local content could not be searched.'
+                  : ''}
               </p>
-              {/* The same words may be in the other location; one step instead of a hidden toggle. */}
+              {kind && (
+                <button
+                  type="button"
+                  className="project-search-other-scope"
+                  onClick={() => {
+                    setKind(undefined);
+                    inputRef.current?.focus();
+                  }}
+                >
+                  Search all types
+                </button>
+              )}
               <button
                 type="button"
                 className="project-search-other-scope"
@@ -254,13 +308,19 @@ export function SearchDialog({
           ) : null}
         </div>
 
-        <div id="project-search-results" className="project-search-results" role="listbox">
+        <div
+          id="project-search-results"
+          className="project-search-results"
+          role="listbox"
+          aria-label="Search results"
+        >
           {results.map((result, index) => (
             <button
               id={`search-option-${index}`}
               key={result.id}
               type="button"
               role="option"
+              tabIndex={-1}
               aria-selected={activeIndex === index}
               className={activeIndex === index ? 'active' : ''}
               data-testid="global-search-result"
