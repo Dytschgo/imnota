@@ -225,17 +225,17 @@ export class PromptExportPipeline {
     throwIfAborted(signal);
     // Screenshot revisions cover metadata only. Compare pixels with the original
     // snapshot, even on the first render or a retry after a split.
-    if (
-      loaded.contentRevision !== picture.contentRevision ||
-      (await fingerprintPromptExportImage(loaded.image)) !==
-        prepared.imageFingerprints.get(picture.screenshotId)
-    )
+    const fingerprint =
+      loaded.contentRevision === picture.contentRevision
+        ? await fingerprintPromptExportImage(loaded.image)
+        : undefined;
+    throwIfAborted(signal);
+    if (!fingerprint || fingerprint !== prepared.imageFingerprints.get(picture.screenshotId))
       throw failure(
         'content-changed',
         `Picture ${picture.pictureNumber} changed after export planning. Save the latest version and export again.`,
         true,
       );
-    throwIfAborted(signal);
     return loaded;
   }
 }

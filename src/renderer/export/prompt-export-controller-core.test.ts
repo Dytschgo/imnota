@@ -883,7 +883,7 @@ describe('prompt export controller orchestration', () => {
     },
   );
 
-  test.each(['first render', 'uncached write', 'Markdown'] as const)(
+  test.each(['first render', 'uncached write', 'Markdown', 'preview'] as const)(
     'rejects same-size screenshot replacement before %s even when metadata stays unchanged',
     async (stage) => {
       const native = fakeBridge();
@@ -906,9 +906,14 @@ describe('prompt export controller orchestration', () => {
         },
       });
       const controller = engine(async () => savedContext([screenshot(0)]), native.bridge, renderer.rendering);
-      const result = await (stage === 'Markdown'
-        ? controller.copyMarkdown(1)
-        : controller.prepareFreshFiles());
+      if (stage === 'preview') await controller.open();
+      const result = await (stage === 'preview'
+        ? controller.loadPreview(controller.getState().cards[0])
+        : stage === 'Markdown'
+          ? controller.copyMarkdown(1)
+          : controller.prepareFreshFiles());
+      expect(reads).toBe(stage === 'uncached write' ? 3 : 2);
+      expect(controller.getState().preview).toBeUndefined();
       expect(result).toMatchObject({ ok: false, error: { code: 'content-changed' } });
       expect(native.cancellations).toEqual(stage === 'uncached write' ? ['session-1'] : []);
       expect(native.writes).toHaveLength(0);
