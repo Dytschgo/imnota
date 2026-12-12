@@ -883,6 +883,40 @@ describe('prompt export controller orchestration', () => {
     },
   );
 
+  test.each(['first render', 'uncached write', 'Markdown'] as const)(
+    'rejects same-size screenshot replacement before %s even when metadata stays unchanged',
+    async (stage) => {
+      const native = fakeBridge();
+      const load = native.bridge.loadScreenshotContent;
+      let reads = 0;
+      native.bridge.loadScreenshotContent = async (input) => {
+        const result = await load(input);
+        if (++reads >= (stage === 'uncached write' ? 3 : 2))
+          result.image = { ...result.image, dataUrl: 'data:image/png;base64,REVG' };
+        return result;
+      };
+      const copy = vi.fn(async () => ok(undefined));
+      native.bridge.copyPromptExportMarkdown = copy;
+      const renderer = fakeRendering({
+        async compose(_number, _ids, _options, compose) {
+          const result = await compose();
+          return stage === 'uncached write' && result.kind === 'composed'
+            ? { ...result, dataUrl: 'x'.repeat(MAX_RETAINED_EXPORT_CHARACTERS + 1) }
+            : result;
+        },
+      });
+      const controller = engine(async () => savedContext([screenshot(0)]), native.bridge, renderer.rendering);
+      const result = await (stage === 'Markdown'
+        ? controller.copyMarkdown(1)
+        : controller.prepareFreshFiles());
+      expect(result).toMatchObject({ ok: false, error: { code: 'content-changed' } });
+      expect(native.cancellations).toEqual(stage === 'uncached write' ? ['session-1'] : []);
+      expect(native.writes).toHaveLength(0);
+      expect(native.finishes).toHaveLength(0);
+      expect(copy).not.toHaveBeenCalled();
+    },
+  );
+
   test('revalidates cached screenshot revisions before writing and cancels stale exports', async () => {
     const native = fakeBridge({ revisionForLoad: (_id, call) => (call < 3 ? 'planned' : 'edited') });
     const renderer = fakeRendering();

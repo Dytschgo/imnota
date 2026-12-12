@@ -39,6 +39,7 @@ export interface PreparedPromptMetadata {
   context: Readonly<SavedPromptExportContext>;
   input: Readonly<PromptCollectionInput>;
   snapshotFingerprint: string;
+  imageFingerprints: ReadonlyMap<string, string>;
   measured: readonly MeasuredPromptScreenshot[];
   thumbnails: Readonly<Record<string, string>>;
   sourceByItemId: ReadonlyMap<string, { filename: string; source: string; contentRevision: string }>;
