@@ -52,33 +52,46 @@ export function normalizedSearchTerms(query: string): string[] {
 export function searchContent(
   documents: readonly ContentSearchDocument[],
   query: string,
-): ContentSearchResult[] {
+  limit: number,
+): Pick<ContentSearchResponse, 'results' | 'totalMatches'> {
   const terms = normalizedSearchTerms(query);
-  if (!terms.length) return [];
-  return documents.flatMap((document) => {
-    const values = sourceOrder.map((source) => [source, document.fields[source] ?? ''] as const);
-    if (!terms.every((term) => values.some(([, value]) => value.toLocaleLowerCase().includes(term))))
-      return [];
-    const field = values.find(([, value]) =>
-      terms.some((term) => value.toLocaleLowerCase().includes(term)),
-    )?.[0];
-    if (!field) return [];
-    const value = document.fields[field] ?? '';
-    return [
-      {
-        projectPath: document.projectPath,
-        projectId: document.projectId,
-        projectName: document.projectName,
-        collectionId: document.collectionId,
-        collectionName: document.collectionName,
-        itemId: document.itemId,
-        kind: document.kind,
-        label: document.label,
-        matchSource: field,
-        excerpt: field === 'name' || field === 'title' ? undefined : searchExcerpt(value, terms),
-      },
-    ];
-  });
+  const results: ContentSearchResult[] = [];
+  let totalMatches = 0;
+  if (!terms.length) return { results, totalMatches };
+
+  for (const document of documents) {
+    let remaining = terms;
+    let field: ContentSearchMatchSource | undefined;
+    for (const source of sourceOrder) {
+      const value = document.fields[source];
+      if (!value) continue;
+      const folded = value.toLocaleLowerCase();
+      const unmatched = remaining.filter((term) => !folded.includes(term));
+      if (unmatched.length < remaining.length) field ??= source;
+      remaining = unmatched;
+      if (!remaining.length) break;
+    }
+    if (remaining.length || !field) continue;
+    // Count all matches for the truncation warning. Only the visible page needs excerpts.
+    totalMatches += 1;
+    if (totalMatches > limit) continue;
+    results.push({
+      projectPath: document.projectPath,
+      projectId: document.projectId,
+      projectName: document.projectName,
+      collectionId: document.collectionId,
+      collectionName: document.collectionName,
+      itemId: document.itemId,
+      kind: document.kind,
+      label: document.label,
+      matchSource: field,
+      excerpt:
+        field === 'name' || field === 'title'
+          ? undefined
+          : searchExcerpt(document.fields[field] ?? '', terms),
+    });
+  }
+  return { results, totalMatches };
 }
 
 export function searchExcerpt(value: string, terms: readonly string[], maximum = 180): string | undefined {
