@@ -186,21 +186,22 @@ export class WorkspaceContentSearch {
     checkCurrent();
     if (!this.index) throw new Error('The search index changed. Retry to refresh it.');
     const scope = input.scope ?? 'active';
-    const matches = searchContent(
+    const { results, totalMatches } = searchContent(
       this.index.documents.filter(
         (document) => document.status === scope && (!input.favouritesOnly || document.favourite),
       ),
       input.query,
+      this.dependencies.limits.results,
     );
     const warnings = [...this.index.warnings];
-    if (matches.length > this.dependencies.limits.results)
+    if (totalMatches > this.dependencies.limits.results)
       warnings.push(
-        `Showing the first ${this.dependencies.limits.results} of ${matches.length} matches. Refine your search to see more.`,
+        `Showing the first ${this.dependencies.limits.results} of ${totalMatches} matches. Refine your search to see more.`,
       );
     return {
-      results: matches.slice(0, this.dependencies.limits.results),
+      results,
       warnings,
-      totalMatches: matches.length,
+      totalMatches,
     };
   }
 
