@@ -10,6 +10,7 @@ import type { PersistenceDiagnostics } from '../../electron/persistence-diagnost
 const platform = process.platform;
 const realOpen = fs.open.bind(fs);
 const realRename = fs.rename.bind(fs);
+const realSetTimeout = setTimeout;
 type Stage = 'candidate' | 'directory' | 'rename';
 type Event = { sequence: number; ms: number; label: string; phase: string; span?: number } & Record<
   string,
@@ -385,7 +386,18 @@ export function persistenceFault(
   vi.spyOn(fs, 'rename').mockImplementation(async (...args) =>
     observe('rename', String(args[1]), async () => {
       if (String(args[1]) === target && stage === 'rename' && !failed) throw failure();
-      await realRename(...args);
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await realRename(...args);
+          break;
+        } catch (error) {
+          // Reporting Linux above also turns off the product's Windows retry for a file that the
+          // project watch is reading, so repeat that bounded retry here.
+          const busy = ['EPERM', 'EACCES', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? '');
+          if (platform !== 'win32' || !busy || attempt >= 5) throw error;
+          await new Promise((resolve) => realSetTimeout(resolve, 25 * 2 ** attempt));
+        }
+      }
       if (String(args[1]) === target) renamed = true;
     }),
   );
