@@ -15,14 +15,15 @@ export interface DamagedJournalReport {
 export type DamagedJournalReporter = (report: DamagedJournalReport) => void | Promise<void>;
 
 /**
- * Move a journal whose manifest is unreadable aside, inside its own journal root, so
- * project open and save can continue. The directory is renamed, never deleted: its
+ * Move a journal aside, inside its own journal root, so project open and save can continue:
+ * `damaged` when its manifest is unreadable, `superseded` when the project moved on without it. The directory is renamed, never deleted: its
  * blobs stay available for manual recovery. The new name does not match any journal
  * token pattern, so discovery skips it from then on.
  */
 export async function quarantineDamagedJournal(
   projectRoot: string,
   directory: string,
+  reason: 'damaged' | 'superseded' = 'damaged',
 ): Promise<DamagedJournalReport> {
   if (path.resolve(directory) === path.resolve(projectRoot) || !isWithin(projectRoot, directory))
     throw new Error('Journal quarantine must remain inside its project.');
@@ -42,7 +43,7 @@ export async function quarantineDamagedJournal(
   const stamp = new Date().toISOString().replace(/[-:]|\.\d{3}/g, '');
   const quarantinedPath = path.join(
     path.dirname(directory),
-    `damaged-${token}-${stamp}-${randomUUID().slice(0, 8)}`,
+    `${reason}-${token}-${stamp}-${randomUUID().slice(0, 8)}`,
   );
   await assertNoLinks(directory);
   await assertNoLinks(quarantinedPath);

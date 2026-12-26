@@ -628,7 +628,12 @@ async function recoverNativeProjectTransactions(projectPath: string): Promise<{
       );
       if (replayed.warning) warnings.push(replayed.warning);
     } else {
-      await discardScreenshotTransaction(projectPath, transaction.token, screenshotTransactionOperations);
+      const warning = await discardScreenshotTransaction(
+        projectPath,
+        transaction.token,
+        screenshotTransactionOperations,
+      );
+      if (warning) warnings.push(warning);
     }
     // Restoring one save changes the project, so check the remaining candidates against it again.
     transactions = await recoverSaves();

@@ -2,7 +2,6 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ProjectData, ScreenshotRecord } from '../src/shared/types.js';
 import { emptyProject } from '../src/shared/utils.js';
@@ -13,23 +12,13 @@ import {
   prepareConflictTransactionWrites,
   prepareRecoveryRestoreTransaction,
 } from './screenshot-transaction-adapter.js';
-import {
-  commitScreenshotTransaction,
-  discardScreenshotTransaction,
-  listScreenshotTransactions,
-  screenshotTransactionBaseline,
-  stageScreenshotTransaction,
-} from './screenshot-transactions.js';
+import { listScreenshotTransactions, screenshotTransactionBaseline } from './screenshot-transactions.js';
 
 const temporary: string[] = [];
 
 afterEach(async () => {
   await Promise.all(temporary.splice(0).map((item) => fs.rm(item, { recursive: true, force: true })));
 });
-
-function digest(value: Uint8Array | string): string {
-  return createHash('sha256').update(value).digest('hex');
-}
 
 const operations = {
   write: atomicWrite,
@@ -107,39 +96,31 @@ describe('screenshot transaction baseline adapter', () => {
     const external = '{"revision":"external"}';
     await fs.writeFile(projectFile, baseline);
     await fs.writeFile(sidecarFile, 'baseline sidecar');
-    const expectedRevision = digest(baseline);
+    let checked = false;
     await expect(
-      commitScreenshotFileTransaction(
-        projectPath,
-        {
-          kind: 'save',
-          writes: [
-            {
-              relativePath: 'sidecar.md',
-              after: Buffer.from('candidate sidecar'),
-              expectedBefore: screenshotTransactionBaseline(Buffer.from('baseline sidecar')),
-            },
-            {
-              relativePath: 'project.json',
-              after: Buffer.from('{"revision":"candidate"}'),
-              expectedBefore: screenshotTransactionBaseline(Buffer.from(baseline)),
-            },
-          ],
-          operations,
-          assertBaseline: async () => {
-            if (digest(await fs.readFile(projectFile)) !== expectedRevision)
-              throw new Error('project changed');
+      commitScreenshotFileTransaction(projectPath, {
+        kind: 'save',
+        writes: [
+          {
+            relativePath: 'sidecar.md',
+            after: Buffer.from('candidate sidecar'),
+            expectedBefore: screenshotTransactionBaseline(Buffer.from('baseline sidecar')),
           },
-        },
-        {
-          stage: async (...arguments_) => {
+          {
+            relativePath: 'project.json',
+            after: Buffer.from('{"revision":"candidate"}'),
+            expectedBefore: screenshotTransactionBaseline(Buffer.from(baseline)),
+          },
+        ],
+        operations,
+        assertBaseline: async () => {
+          if ((await fs.readFile(projectFile, 'utf8')) !== baseline) throw new Error('project changed');
+          if (!checked) {
+            checked = true;
             await fs.writeFile(projectFile, external);
-            return stageScreenshotTransaction(...arguments_);
-          },
-          commit: commitScreenshotTransaction,
-          discard: discardScreenshotTransaction,
+          }
         },
-      ),
+      }),
     ).rejects.toThrow(/caller-observed baseline|project changed/);
 
     expect(await fs.readFile(projectFile, 'utf8')).toBe(external);

@@ -73,6 +73,30 @@ async function journalFiles(directory: string) {
   );
 }
 
+async function cleanupBlockedUndo(kind: 'text' | 'drawing' = 'text') {
+  const f = await fixture();
+  const created = await f.service.create({
+    projectPath: f.projectPath,
+    collectionId: '001-collection',
+    kind,
+  });
+  const item = created.project.contentItems![0];
+  const deleted = await f.service.delete({ projectPath: f.projectPath, itemId: item.id });
+  const blocked = {
+    write: atomicWrite,
+    removeDirectory: async () => {
+      throw new Error('cleanup blocked');
+    },
+  };
+  const retrying = new ContentPersistenceService({
+    snapshot: f.snapshot,
+    trashItem: (target) => fs.unlink(target),
+    trashOperations: blocked,
+  });
+  await retrying.undoDelete({ projectPath: f.projectPath, undoToken: deleted.undoToken });
+  return { ...f, item, deleted, blocked, retrying };
+}
+
 async function failedSaveFixture(rollbackFailure = false) {
   const f = await fixture();
   const created = await f.service.create({
@@ -199,20 +223,7 @@ describe('native mixed content persistence', () => {
   });
 
   it('preserves unexpected journal files and rejects a restored receipt without commit images', async () => {
-    const { projectPath, service, snapshot } = await fixture();
-    const created = await service.create({ projectPath, collectionId: '001-collection', kind: 'text' });
-    const deleted = await service.delete({ projectPath, itemId: created.project.contentItems![0].id });
-    const retrying = new ContentPersistenceService({
-      snapshot,
-      trashItem: (target) => fs.unlink(target),
-      trashOperations: {
-        write: atomicWrite,
-        removeDirectory: async () => {
-          throw new Error('cleanup blocked');
-        },
-      },
-    });
-    await retrying.undoDelete({ projectPath, undoToken: deleted.undoToken });
+    const { projectPath, deleted } = await cleanupBlockedUndo();
     const journal = path.join(projectPath, '.imnota-content-undo', deleted.undoToken);
     const extra = path.join(journal, 'unrelated.txt');
     await fs.writeFile(extra, 'Preserve this file');
@@ -261,20 +272,7 @@ describe('native mixed content persistence', () => {
   });
 
   it('does not clean a completed receipt transplanted into a different project', async () => {
-    const { projectPath, service, snapshot } = await fixture();
-    const created = await service.create({ projectPath, collectionId: '001-collection', kind: 'text' });
-    const deleted = await service.delete({ projectPath, itemId: created.project.contentItems![0].id });
-    const retrying = new ContentPersistenceService({
-      snapshot,
-      trashItem: (target) => fs.unlink(target),
-      trashOperations: {
-        write: atomicWrite,
-        removeDirectory: async () => {
-          throw new Error('cleanup blocked');
-        },
-      },
-    });
-    await retrying.undoDelete({ projectPath, undoToken: deleted.undoToken });
+    const { projectPath, deleted, retrying } = await cleanupBlockedUndo();
     const metadataPath = path.join(projectPath, 'project.json');
     const metadata = JSON.parse(await fs.readFile(metadataPath, 'utf8'));
     metadata.id = 'different-project';
@@ -288,22 +286,8 @@ describe('native mixed content persistence', () => {
   it.each(['text', 'drawing'] as const)(
     'recovers completed %s Undo without overwriting later edits when cleanup was blocked',
     async (kind) => {
-      const { projectPath, service, snapshot } = await fixture();
-      const created = await service.create({ projectPath, collectionId: '001-collection', kind });
-      const item = created.project.contentItems![0];
-      const deleted = await service.delete({ projectPath, itemId: item.id });
-      const blocked = {
-        write: atomicWrite,
-        removeDirectory: async () => {
-          throw new Error('cleanup blocked');
-        },
-      };
-      const retrying = new ContentPersistenceService({
-        snapshot,
-        trashItem: (target) => fs.unlink(target),
-        trashOperations: blocked,
-      });
-      await retrying.undoDelete({ projectPath, undoToken: deleted.undoToken });
+      const { projectPath, service, snapshot, item, deleted, blocked, retrying } =
+        await cleanupBlockedUndo(kind);
       const loaded = await service.load({ projectPath, itemId: item.id });
       await service.save({
         projectPath,
@@ -452,11 +436,11 @@ describe('native mixed content persistence', () => {
     expect(await journalFiles(f.failedDirectory)).toEqual(f.failedFiles);
     expect((await fs.readdir(f.journalRoot)).some((name) => name.startsWith('superseded-'))).toBe(false);
     await expect(recoverScreenshotTransactions(f.projectPath)).resolves.toMatchObject([
-      { candidateAvailable: true },
+      { status: 'superseded', candidateAvailable: false },
     ]);
   });
 
-  it('fails closed after restart without the original failed-operation witness', async () => {
+  it('opens after a restart without the witness, leaving live files and the journal intact', async () => {
     const f = await failedSaveFixture(true);
     const restarted = new ContentPersistenceService({
       snapshot: f.snapshot,
@@ -464,9 +448,13 @@ describe('native mixed content persistence', () => {
     });
     expect((await restarted.save(f.request)).conflictCreated).toBe(true);
     expect(await journalFiles(f.failedDirectory)).toEqual(f.failedFiles);
-    await expect(recoverScreenshotTransactions(f.projectPath)).rejects.toMatchObject({
-      code: 'baseline-changed',
-    });
+    const live = await fs.readFile(f.textFile);
+    await expect(recoverScreenshotTransactions(f.projectPath)).resolves.toMatchObject([
+      { status: 'superseded', candidateAvailable: false },
+    ]);
+    expect(await fs.readFile(f.textFile)).toEqual(live);
+    const [aside] = (await fs.readdir(f.journalRoot)).filter((name) => name.startsWith('superseded-'));
+    expect(await journalFiles(path.join(f.journalRoot, aside))).toEqual(f.failedFiles);
   });
 
   it('does not infer the same operation after a logical project replacement at the same path', async () => {
@@ -476,9 +464,13 @@ describe('native mixed content persistence', () => {
     await atomicWrite(f.metadata, JSON.stringify(replaced, null, 2));
     expect((await f.retrying.save(f.request)).conflictCreated).toBe(true);
     expect(await journalFiles(f.failedDirectory)).toEqual(f.failedFiles);
-    await expect(recoverScreenshotTransactions(f.projectPath)).rejects.toMatchObject({
-      code: 'baseline-changed',
-    });
+    const live = await fs.readFile(f.textFile);
+    await expect(recoverScreenshotTransactions(f.projectPath)).resolves.toMatchObject([
+      { status: 'superseded', candidateAvailable: false },
+    ]);
+    expect(await fs.readFile(f.textFile)).toEqual(live);
+    const [aside] = (await fs.readdir(f.journalRoot)).filter((name) => name.startsWith('superseded-'));
+    expect(await journalFiles(path.join(f.journalRoot, aside))).toEqual(f.failedFiles);
   });
 
   it.each(['changed draft', 'foreign bytes'] as const)(
@@ -783,7 +775,6 @@ describe('native mixed content persistence', () => {
     for (const elements of [
       [{ ...frame, name: 42 }, child],
       [{ ...frame, width: -1 }, child],
-      [frame, { ...child, frameId: 'missing' }],
       [frame, { ...child, frameId: 'child' }],
       [frame, { ...child, frameId: 42 }],
     ]) {
@@ -798,7 +789,44 @@ describe('native mixed content persistence', () => {
       ).rejects.toThrow();
     }
     expect((await service.load({ projectPath, itemId })).source).toBe(source);
+    // Released builds saved references to deleted frames, so those files must keep opening.
+    const orphan = scene([{ ...child, frameId: 'missing' }]);
+    await service.save({
+      projectPath,
+      itemId,
+      contentRevision: saved.contentRevision,
+      source: orphan,
+      image: loaded.image!,
+    });
+    expect((await service.load({ projectPath, itemId })).source).toBe(orphan);
   });
+
+  it.each(['a'.repeat(494) + '😀', 'a'.repeat(483) + '😀' + 'b'.repeat(15)])(
+    'does not split an emoji when it shortens a copied drawing title',
+    async (title) => {
+      const { projectPath, service } = await fixture();
+      const created = await service.create({ projectPath, collectionId: '001-collection', kind: 'drawing' });
+      const record = created.project.contentItems![0];
+      if (record.kind === 'drawing') record.title = title;
+      await fs.writeFile(path.join(projectPath, 'project.json'), JSON.stringify(created.project));
+      const loaded = await service.load({ projectPath, itemId: record.id });
+      const save = (source: string) =>
+        service.save({
+          projectPath,
+          itemId: record.id,
+          contentRevision: loaded.contentRevision,
+          source,
+          image: loaded.image!,
+        });
+      await save(changedDrawingSource);
+      const conflict = await save(loaded.source!);
+      expect(conflict.conflictCreated).toBe(true);
+      const { project } = await service.duplicate({ projectPath, itemId: record.id });
+      expect(project.contentItems).toHaveLength(3);
+      for (const item of project.contentItems!)
+        if (item.kind === 'drawing') expect(encodeURIComponent(item.title)).toBeTruthy();
+    },
+  );
 
   it('bounds generated drawing titles for conflict copies and duplicates', async () => {
     const { projectPath, service } = await fixture();
@@ -1044,10 +1072,7 @@ describe('drawing PNG structural messages', () => {
   it('rejects chunk types that are not ASCII letters, including high-bit aliases of critical chunks', () => {
     const idat = pngChunk('IDAT', Buffer.alloc(3));
     const iend = pngChunk('IEND');
-    // Review reproduction: an empty, correctly CRC'd chunk typed C9 45 4E 44 between IHDR
-    // and IDAT, with a normal final IEND. The former validator read it as an early IEND.
-    const reproduction = Buffer.from('\u00c9END', 'latin1');
-    expect([...reproduction]).toEqual([0xc9, 0x45, 0x4e, 0x44]);
+    // '\u00c9END' has bytes C9 45 4E 44, a high-bit alias of IEND.
     for (const type of ['\u00c9END', '\u00c9HDR', '\u00c9DAT', 'I\u00c4AT', 'IEN\u00c4', '1HDR'])
       expect(
         () => drawingPngDimensions(syntheticPng(4, 3, [ihdrChunk(4, 3), pngChunk(type), idat, iend])),
@@ -1085,5 +1110,198 @@ describe('drawing PNG structural messages', () => {
     await expect(save('data:image/png;base64,AA AA')).rejects.toThrow(
       'Drawing image must be a base64 PNG data URL.',
     );
+  });
+});
+
+describe('a drawing save that stopped partway', () => {
+  /** Save a changed drawing, then stop every write once `liveWrites` project files were replaced. */
+  async function stoppedDrawingSave(liveWrites: number) {
+    const f = await fixture();
+    const created = await f.service.create({
+      projectPath: f.projectPath,
+      collectionId: '001-collection',
+      kind: 'drawing',
+    });
+    const item = created.project.contentItems![0];
+    const paths = contentItemRelativePaths(item);
+    const source = path.join(f.projectPath, paths.source!);
+    const image = path.join(f.projectPath, paths.image!);
+    const metadata = path.join(f.projectPath, 'project.json');
+    const loaded = await f.service.load({ projectPath: f.projectPath, itemId: item.id });
+    const before = { source: await fs.readFile(source), image: await fs.readFile(image) };
+    let remaining = liveWrites;
+    let stopped = false;
+    const stopping = new ContentPersistenceService({
+      snapshot: f.snapshot,
+      trashItem: (target) => fs.unlink(target),
+      transactionOperations: {
+        write: async (target, bytes) => {
+          if ([source, image, metadata].includes(target) && remaining-- === 0) stopped = true;
+          if (stopped) throw new Error('process stopped');
+          await atomicWrite(target, bytes);
+        },
+        unlink: (target) => fs.unlink(target),
+        removeDirectory: async () => {
+          throw new Error('process stopped');
+        },
+      },
+    });
+    const save = stopping.save({
+      projectPath: f.projectPath,
+      itemId: item.id,
+      contentRevision: loaded.contentRevision,
+      source: changedDrawingSource,
+      image: { ...changedDrawingImage, filename: (item as { imageFilename: string }).imageFilename },
+    });
+    if (liveWrites < 3) await expect(save).rejects.toMatchObject({ code: 'rollback-failed' });
+    else await save;
+    const rename = async () => {
+      const project = JSON.parse(await fs.readFile(metadata, 'utf8'));
+      await fs.writeFile(metadata, JSON.stringify({ ...project, name: 'Renamed outside' }));
+    };
+    const load = () => f.service.load({ projectPath: f.projectPath, itemId: item.id });
+    return { ...f, source, image, metadata, before, rename, load };
+  }
+
+  async function journalContents(projectPath: string) {
+    const root = path.join(projectPath, '.imnota-transactions');
+    const [aside, ...rest] = await fs.readdir(root);
+    expect(rest).toEqual([]);
+    expect(aside).toMatch(/^superseded-/);
+    return Promise.all(
+      (await fs.readdir(path.join(root, aside))).map((name) =>
+        fs.readFile(path.join(root, aside, name), 'utf8'),
+      ),
+    );
+  }
+
+  it.each([1, 2])('returns to one complete version after %s replaced files and a rename', async (count) => {
+    const f = await stoppedDrawingSave(count);
+    await f.rename();
+    const [result] = await recoverScreenshotTransactions(f.projectPath);
+    expect(result).toMatchObject({ status: 'superseded', candidateAvailable: false });
+    expect(result.warning).toContain('Half-saved drawings');
+    expect(await fs.readFile(f.source)).toEqual(f.before.source);
+    expect(await fs.readFile(f.image)).toEqual(f.before.image);
+    expect(JSON.parse(await fs.readFile(f.metadata, 'utf8')).name).toBe('Renamed outside');
+    await expect(f.load()).resolves.toMatchObject({ source: f.before.source.toString('utf8') });
+    expect(await journalContents(f.projectPath)).toContain(changedDrawingSource);
+    await expect(recoverScreenshotTransactions(f.projectPath)).resolves.toEqual([]);
+  });
+
+  it('keeps a title given to the drawing and still restores a pair that fits it', async () => {
+    const f = await stoppedDrawingSave(2);
+    const project = JSON.parse(await fs.readFile(f.metadata, 'utf8'));
+    Object.assign(project.contentItems[0], { title: 'New title', updatedAt: '2026-09-08T00:00:00.000Z' });
+    await fs.writeFile(f.metadata, JSON.stringify(project));
+    await recoverScreenshotTransactions(f.projectPath);
+    await expect(f.load()).resolves.toMatchObject({
+      item: { title: 'New title' },
+      source: f.before.source.toString('utf8'),
+    });
+  });
+
+  it('completes the new pair when project.json already describes it', async () => {
+    const f = await stoppedDrawingSave(1);
+    const root = path.join(f.projectPath, '.imnota-transactions');
+    const [token] = await fs.readdir(root);
+    const manifest = JSON.parse(await fs.readFile(path.join(root, token, 'manifest.json'), 'utf8'));
+    const commit = manifest.entries.at(-1);
+    const saved = JSON.parse(await fs.readFile(path.join(root, token, commit.after.blob), 'utf8'));
+    await fs.writeFile(f.metadata, JSON.stringify({ ...saved, name: 'Copied outside' }));
+    await recoverScreenshotTransactions(f.projectPath);
+    await expect(f.load()).resolves.toMatchObject({ source: changedDrawingSource });
+  });
+
+  it('leaves a later complete save of the same drawing alone', async () => {
+    const f = await stoppedDrawingSave(1);
+    const loaded = await f.load();
+    const source = EMPTY_EXCALIDRAW_SOURCE.replace('#ffffff', '#00aa00');
+    await f.service.save({
+      projectPath: f.projectPath,
+      itemId: loaded.item.id,
+      contentRevision: loaded.contentRevision,
+      source,
+      image: {
+        ...changedDrawingImage,
+        filename: (loaded.item as { imageFilename: string }).imageFilename,
+      },
+    });
+    const [result] = await recoverScreenshotTransactions(f.projectPath);
+    expect(result).toMatchObject({ status: 'superseded' });
+    await expect(f.load()).resolves.toMatchObject({ source });
+  });
+
+  it.each(['source', 'image'] as const)(
+    'restores the pair when only its %s was edited and the other file never changed',
+    async (edited) => {
+      const f = await stoppedDrawingSave(1);
+      const root = path.join(f.projectPath, '.imnota-transactions');
+      const [token] = await fs.readdir(root);
+      const manifestPath = path.join(root, token, 'manifest.json');
+      // Make the unedited file identical in both versions, as when a drawing is only moved.
+      const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+      const suffix = edited === 'source' ? /\.png$/ : /\.(json|excalidraw)$/;
+      const entry = manifest.entries.find((candidate: { relativePath: string }) =>
+        suffix.test(candidate.relativePath),
+      );
+      await fs.copyFile(path.join(root, token, entry.before.blob), path.join(root, token, entry.after.blob));
+      entry.after = { ...entry.before, blob: entry.after.blob };
+      await fs.writeFile(manifestPath, JSON.stringify(manifest));
+      await fs.writeFile(f.source, f.before.source);
+      await fs.writeFile(f[edited], 'edited outside');
+      const [result] = await recoverScreenshotTransactions(f.projectPath);
+      expect(result).toMatchObject({ status: 'superseded' });
+      expect(await fs.readFile(f.source)).toEqual(f.before.source);
+      expect(await fs.readFile(f.image)).toEqual(f.before.image);
+      expect(await journalContents(f.projectPath)).toContain('edited outside');
+    },
+  );
+
+  it('finishes setting the save aside when its repair was interrupted', async () => {
+    const f = await stoppedDrawingSave(2);
+    await fs.writeFile(f.source, 'edited outside');
+    const stop = async () => {
+      throw new Error('process stopped');
+    };
+    await expect(
+      recoverScreenshotTransactions(f.projectPath, {
+        write: async (target, bytes) => (target === f.image ? stop() : atomicWrite(target, bytes)),
+        unlink: stop,
+        removeDirectory: stop,
+      }),
+    ).rejects.toThrow('process stopped');
+    const [result] = await recoverScreenshotTransactions(f.projectPath);
+    expect(result).toMatchObject({ status: 'superseded', candidateAvailable: false });
+    expect(result.warning).toContain('Changed since then: collections/');
+    expect(await fs.readFile(f.source)).toEqual(f.before.source);
+    expect(await fs.readFile(f.image)).toEqual(f.before.image);
+    expect(await journalContents(f.projectPath)).toContain('edited outside');
+  });
+
+  it('keeps the new drawing when the save had already reached project.json', async () => {
+    const f = await stoppedDrawingSave(3);
+    const manifest = path.join(f.projectPath, '.imnota-transactions');
+    const [token] = await fs.readdir(manifest);
+    const manifestPath = path.join(manifest, token, 'manifest.json');
+    const recorded = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+    await fs.writeFile(manifestPath, JSON.stringify({ ...recorded, phase: 'applying' }));
+    await f.rename();
+    const [result] = await recoverScreenshotTransactions(f.projectPath);
+    expect(result).toMatchObject({ status: 'superseded' });
+    await expect(f.load()).resolves.toMatchObject({ source: changedDrawingSource });
+  });
+
+  it.each([1, 2])('keeps a copy of an outside edit to the source after %s replaced files', async (count) => {
+    const f = await stoppedDrawingSave(count);
+    const edited = EMPTY_EXCALIDRAW_SOURCE.replace('#ffffff', '#aa0000');
+    await fs.writeFile(f.source, edited);
+    const [result] = await recoverScreenshotTransactions(f.projectPath);
+    expect(result).toMatchObject({ status: 'superseded' });
+    await expect(f.load()).resolves.toMatchObject({ source: f.before.source.toString('utf8') });
+    expect(await fs.readFile(f.image)).toEqual(f.before.image);
+    const kept = await journalContents(f.projectPath);
+    expect(kept).toContain(edited);
+    expect(kept).toContain(changedDrawingSource);
   });
 });

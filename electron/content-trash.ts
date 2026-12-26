@@ -7,7 +7,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { ContentItem } from '../src/shared/content-items.js';
 import type { ProjectData } from '../src/shared/types.js';
 import { contentItemSchema, validateProject } from '../src/shared/schema.js';
-import { DELETED_ITEM_RETENTION_MS, deleteRetentionExpired } from '../src/shared/recently-deleted.js';
+import { deleteRetentionExpired } from '../src/shared/recently-deleted.js';
 import { nowIso } from '../src/shared/utils.js';
 import { assertNoLinks, atomicWrite, isWithin } from './files.js';
 import { quarantineDamagedJournal, type DamagedJournalReporter } from './journal-quarantine.js';
@@ -58,7 +58,7 @@ interface ResolvedOperations extends ContentTrashOperations {
   unlink: (target: string) => Promise<void>;
 }
 
-export interface ContentTrashRecoveryResult {
+interface ContentTrashRecoveryResult {
   undoToken: string;
   itemId: string;
   status: 'baseline-restored' | 'deletion-committed' | 'undo-committed';
@@ -66,7 +66,7 @@ export interface ContentTrashRecoveryResult {
   warning?: string;
 }
 
-export class ContentTrashError extends Error {
+class ContentTrashError extends Error {
   constructor(
     public readonly code:
       | 'invalid-project'
@@ -851,15 +851,13 @@ export async function recoverContentTrashTransactions(
         'Deleted content ID is occupied; backups were preserved.',
         token,
       );
-    if (manifest.phase === 'undoing') {
-      if (!manifest.undoBefore || !(await classify(metadataPath, loaded.directory, manifest.undoBefore)))
-        throw new ContentTrashError('baseline-changed', 'Interrupted content Undo metadata changed.', token);
-      await removeOwnContent(project, loaded.directory, manifest, operations);
-      manifest = await setPhase(loaded.directory, manifest, 'deleted', operations);
-    } else {
-      await removeOwnContent(project, loaded.directory, manifest, operations);
-      manifest = await setPhase(loaded.directory, manifest, 'deleted', operations);
-    }
+    if (
+      manifest.phase === 'undoing' &&
+      (!manifest.undoBefore || !(await classify(metadataPath, loaded.directory, manifest.undoBefore)))
+    )
+      throw new ContentTrashError('baseline-changed', 'Interrupted content Undo metadata changed.', token);
+    await removeOwnContent(project, loaded.directory, manifest, operations);
+    manifest = await setPhase(loaded.directory, manifest, 'deleted', operations);
     results.push({
       undoToken: token,
       itemId: manifest.item.id,
@@ -870,7 +868,7 @@ export async function recoverContentTrashTransactions(
   return results;
 }
 
-export interface DeletedContentSummary {
+interface DeletedContentSummary {
   undoToken: string;
   item: ContentItem;
   deletedAt: string;
@@ -906,14 +904,13 @@ async function journalDirectories(projectPath: string): Promise<string[]> {
 export async function listDeletedContentItems(
   projectPath: string,
   now = Date.now(),
-  retentionMs = DELETED_ITEM_RETENTION_MS,
 ): Promise<DeletedContentSummary[]> {
   const root = await projectRoot(projectPath);
   const summaries: DeletedContentSummary[] = [];
   for (const token of await journalDirectories(root)) {
     const loaded = await loadManifest(root, token);
     if (loaded.manifest.phase !== 'deleted') continue;
-    if (deleteRetentionExpired(loaded.manifest.deletedAt, now, retentionMs)) continue;
+    if (deleteRetentionExpired(loaded.manifest.deletedAt, now)) continue;
     summaries.push({ undoToken: token, item: loaded.manifest.item, deletedAt: loaded.manifest.deletedAt });
   }
   return summaries;
@@ -983,7 +980,6 @@ export async function pruneExpiredContentDeletes(
   projectPath: string,
   now = Date.now(),
   suppliedOperations?: ContentTrashOperations,
-  retentionMs = DELETED_ITEM_RETENTION_MS,
 ): Promise<ContentTrashPruneResult> {
   const result: ContentTrashPruneResult = { pruned: [], failed: [] };
   const operations = operationsWithDefaults(suppliedOperations);
@@ -1003,7 +999,7 @@ export async function pruneExpiredContentDeletes(
       const manifestBytes = await fs.readFile(manifestPath);
       const loaded = await loadManifest(root, token);
       if (loaded.manifest.phase !== 'deleted') continue;
-      if (!deleteRetentionExpired(loaded.manifest.deletedAt, now, retentionMs)) continue;
+      if (!deleteRetentionExpired(loaded.manifest.deletedAt, now)) continue;
       const projectBytes = await assertRestorableDelete(root, loaded.directory, loaded.manifest);
       await removeExpiredJournal(loaded.directory, loaded.manifest, operations, async () => {
         await assertNoLinks(manifestPath);
