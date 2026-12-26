@@ -33,16 +33,16 @@ import {
 } from './prompt-bundle-store.js';
 import { listWorkspaceProjects } from './project-list.js';
 import { readPngHeader } from '../src/shared/png.js';
-import { assertProjectPath } from './project-path.js';
+import { assertProjectPath, projectPathInput as projectPathSchema } from './project-path.js';
 
 export const BUNDLE_NOT_PREPARED = 'bundle not prepared';
-export const LOCAL_MCP_PATH = '/mcp';
+const LOCAL_MCP_PATH = '/mcp';
 const PROTOCOL_VERSIONS = new Set(['2024-11-05', '2025-03-26', '2025-06-18']);
 const DEFAULT_PROTOCOL_VERSION = '2024-11-05';
 const MAX_JSON_RPC_BYTES = 1_000_000;
-export const MAX_MCP_TEXT_RESPONSE_BYTES = 5_000_000;
+const MAX_MCP_TEXT_RESPONSE_BYTES = 5_000_000;
 const SECRET_KEY = /^(pairingToken|managementToken|pairing_token|management_token)$/i;
-export const BUNDLE_NOT_FOUND = 'bundle not found';
+const BUNDLE_NOT_FOUND = 'bundle not found';
 /** Published export folders are named `<collection> - YYMMDD-HHMMSS` by the prompt bundle store. */
 const EXPORT_SET_NAME = /^.+ - (\d{2})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})$/su;
 const BUNDLE_FILE_SUFFIX = /^(\d{2,3})\.(md|png)$/;
@@ -57,14 +57,14 @@ const MAX_EXPORT_DIRECTORY_ENTRIES = 5_000;
 const MAX_LISTED_BUNDLES_PER_COLLECTION = 10;
 
 /** Per-call response bounds for bundle tools. Bytes are raw file bytes before base64. */
-export interface McpBundleLimits {
+interface McpBundleLimits {
   maxImages: number;
   maxImageBytes: number;
   maxTotalImageBytes: number;
   maxMarkdownBytes: number;
 }
 
-export const MCP_BUNDLE_LIMITS: Readonly<McpBundleLimits> = {
+const MCP_BUNDLE_LIMITS: Readonly<McpBundleLimits> = {
   maxImages: 10,
   maxImageBytes: 5_000_000,
   maxTotalImageBytes: 20_000_000,
@@ -73,7 +73,7 @@ export const MCP_BUNDLE_LIMITS: Readonly<McpBundleLimits> = {
 const BLOCKED_PATH_FRAGMENT =
   /(?:^|[\\/])(?:\.imnota-(?:backups|transactions|undo|content-undo|recovery(?:-backup)?\.json|restore-|template-|prompt-export)|hosted-shares(?:-pending|-recovery-dismissals)?\.json)(?:$|[\\/])/i;
 
-export interface LocalMcpContext {
+interface LocalMcpContext {
   enabled(): boolean;
   workspacePath(): string | null;
   appVersion(): string;
@@ -82,11 +82,11 @@ export interface LocalMcpContext {
   now?(): number;
 }
 
-export interface LocalMcpListenOptions {
+interface LocalMcpListenOptions {
   port?: number;
 }
 
-export interface LocalMcpAddress {
+interface LocalMcpAddress {
   host: string;
   port: number;
 }
@@ -110,7 +110,6 @@ interface McpTool {
 const MAX_LISTED_NEW_BUNDLES = 50;
 const DEFAULT_LISTED_NEW_BUNDLES = 10;
 
-const projectPathSchema = z.string().min(1).max(2000);
 const collectionIdSchema = filenameSchema;
 const itemIdSchema = z.string().min(1).max(200);
 const searchQuerySchema = z
@@ -125,32 +124,23 @@ const listCollectionItemsInput = z
   .strict();
 const listCollectionsInput = z.object({ projectPath: projectPathSchema }).strict();
 const bundleReadOptions = {
-  includeImages: z.boolean().optional(),
+  includeImages: z
+    .boolean()
+    .optional()
+    .describe('Default true. Set false to read Markdown without opening PNG payloads.'),
   bundleNumbers: z
     .array(z.number().int().min(1).max(999))
     .min(1)
     .max(100)
     .refine((numbers) => new Set(numbers).size === numbers.length, 'Bundle numbers must be unique.')
-    .optional(),
+    .meta({ uniqueItems: true })
+    .optional()
+    .describe('Read only these numbered parts, in saved numeric order. Missing parts are an error.'),
 };
 interface BundleReadOptions {
   includeImages?: boolean;
   bundleNumbers?: number[];
 }
-const bundleReadProperties = {
-  includeImages: {
-    type: 'boolean',
-    description: 'Default true. Set false to read Markdown without opening PNG payloads.',
-  },
-  bundleNumbers: {
-    type: 'array',
-    minItems: 1,
-    maxItems: 100,
-    uniqueItems: true,
-    items: { type: 'integer', minimum: 1, maximum: 999 },
-    description: 'Read only these numbered parts, in saved numeric order. Missing parts are an error.',
-  },
-};
 const getLatestBundleInput = z
   .object({
     projectPath: projectPathSchema.optional(),
@@ -181,6 +171,12 @@ const searchSavedTextInput = z
     refresh: z.boolean().optional(),
   })
   .strict();
+
+function toolInputSchema(schema: z.ZodType): Record<string, unknown> {
+  const json = z.toJSONSchema(schema);
+  delete json.$schema;
+  return json;
+}
 
 function isLoopbackAddress(address: string | undefined): boolean {
   return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
@@ -255,7 +251,7 @@ function toolContent(data: unknown, isError = false) {
  * Tool errors are shown to the agent. Node system errors embed the absolute path that failed, and
  * schema errors can echo input, so both are replaced with fixed text.
  */
-export function agentErrorMessage(error: unknown): string {
+function agentErrorMessage(error: unknown): string {
   if (error instanceof SyntaxError) return 'The saved document is not valid JSON.';
   if (error instanceof z.ZodError) {
     const fields = [...new Set(error.issues.map((issue) => String(issue.path[0] ?? '')))];
@@ -364,7 +360,6 @@ async function preparedSets(
     const prepared = preparedTimestamp(entry.name, latestAllowed);
     if (!prepared) continue;
     const folder = path.join(exportsDirectory, entry.name);
-    if (blockedAgentPath(folder) || !isWithin(exportsDirectory, folder)) continue;
     if (!(await hasPreparedMarkdown(projectPath, folder, entry.name).catch(() => false))) continue;
     sets.push({
       id: promptBundleId(projectKey, collectionId, entry.name),
@@ -406,7 +401,6 @@ function isValidPng(png: Buffer): boolean {
 
 type BundleImageStatus =
   'included' | 'omitted-too-large' | 'invalid' | 'none' | 'not-requested' | 'unavailable';
-class BundleSelectionError extends Error {}
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
@@ -430,7 +424,6 @@ async function preparedBundleFiles(set: PreparedSet) {
     const bundleNumber = Number(match[1]);
     // Only the canonical spelling the store writes, so `01` and `001` cannot both claim a bundle.
     if (bundleNumber < 1 || String(bundleNumber).padStart(2, '0') !== match[1]) continue;
-    if (blockedAgentPath(path.join(set.folder, entry.name))) continue;
     (match[2] === 'md' ? markdownFiles : pngFiles).set(bundleNumber, entry.name);
   }
   if (!markdownFiles.size) return null;
@@ -445,8 +438,7 @@ async function inspectPreparedBundle(set: PreparedSet, limits: McpBundleLimits) 
     try {
       const target = await assertContainedFile(set.folder, path.join(set.folder, name));
       const stat = await fs.lstat(target);
-      if (!stat.isFile() || stat.isSymbolicLink() || !Number.isSafeInteger(stat.size) || stat.size < 0)
-        throw new Error('Unavailable file metadata.');
+      if (!stat.isFile() || !Number.isSafeInteger(stat.size)) throw new Error('Unavailable file metadata.');
       await assertNoLinks(target);
       return { status: 'not-read' as const, bytes: stat.size };
     } catch {
@@ -510,7 +502,7 @@ async function readPreparedBundle(
 ) {
   const files = await preparedBundleFiles(set);
   if (options.bundleNumbers?.some((number) => !files?.markdownFiles.has(number)))
-    throw new BundleSelectionError(
+    throw new Error(
       'One or more requested bundle numbers are not present in this saved export. Inspect the bundle before selecting parts.',
     );
   if (!files) return null;
@@ -525,10 +517,8 @@ async function readPreparedBundle(
   let imagesInvalid = 0;
   let imagesUnavailable = 0;
   let markdownOmitted = 0;
-  for (const bundleNumber of [...markdownFiles.keys()].sort((left, right) => left - right)) {
+  for (const [bundleNumber, markdownName] of [...markdownFiles].sort(([left], [right]) => left - right)) {
     if (selected && !selected.has(bundleNumber)) continue;
-    const markdownName = markdownFiles.get(bundleNumber);
-    if (!markdownName) continue;
     // The markdown read below re-checks links, so the path is validated before either read.
     const markdownPath = await assertContainedFile(set.folder, path.join(set.folder, markdownName));
     const markdownAllowance = Math.min(
@@ -673,7 +663,6 @@ export function createMcpTools(
   /** Prepared exports of every readable project, in a stable order. Unreadable projects are skipped. */
   const workspaceSets = async (activeOnly: boolean) => {
     const workspace = workspaceOrThrow();
-    await assertNoLinks(workspace);
     const projects = (
       await listWorkspaceProjects(workspace, undefined, {
         maxEntries: MAX_EXPORT_DIRECTORY_ENTRIES,
@@ -702,7 +691,7 @@ export function createMcpTools(
         const bundle = await readPreparedBundle(set, limits, options);
         if (bundle) return bundle;
       } catch (error) {
-        if (options.bundleNumbers || error instanceof BundleSelectionError) throw error;
+        if (options.bundleNumbers) throw error;
         // Only ordinary unselected reads may fall back to a readable saved sibling.
       }
     }
@@ -714,15 +703,10 @@ export function createMcpTools(
       name: 'list_projects',
       description:
         'List Imnota projects in the selected workspace. Defaults to active; scope archived or all discovers saved projects without guessing search terms.',
-      inputSchema: {
-        type: 'object',
-        properties: { scope: { type: 'string', enum: ['active', 'archived', 'all'] } },
-        additionalProperties: false,
-      },
+      inputSchema: toolInputSchema(listProjectsInput),
       async handle(args) {
         const input = listProjectsInput.parse(args);
         const workspace = workspaceOrThrow();
-        await assertNoLinks(workspace);
         const projects = await listWorkspaceProjects(workspace, undefined, {
           maxEntries: MAX_EXPORT_DIRECTORY_ENTRIES,
           maxResponseBytes: MAX_MCP_TEXT_RESPONSE_BYTES,
@@ -743,12 +727,7 @@ export function createMcpTools(
       name: 'list_collections',
       description:
         'List the collections of a project with the ids of their most recent already-prepared bundles.',
-      inputSchema: {
-        type: 'object',
-        properties: { projectPath: { type: 'string', minLength: 1, maxLength: 2000 } },
-        required: ['projectPath'],
-        additionalProperties: false,
-      },
+      inputSchema: toolInputSchema(listCollectionsInput),
       async handle(args) {
         const input = listCollectionsInput.parse(args);
         const projectPath = await authorize(input.projectPath);
@@ -785,15 +764,7 @@ export function createMcpTools(
     {
       name: 'list_collection_items',
       description: 'List ordered items in a collection (id, kind, title, includeInExport, priority).',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          projectPath: { type: 'string', minLength: 1, maxLength: 2000 },
-          collectionId: { type: 'string', minLength: 1, maxLength: 255 },
-        },
-        required: ['projectPath', 'collectionId'],
-        additionalProperties: false,
-      },
+      inputSchema: toolInputSchema(listCollectionItemsInput),
       async handle(args) {
         const input = listCollectionItemsInput.parse(args);
         const projectPath = await authorize(input.projectPath);
@@ -818,15 +789,7 @@ export function createMcpTools(
       name: 'get_latest_bundle',
       description:
         'Read the most recently prepared Markdown+PNG prompt bundle for a collection, project or workspace. Optional includeImages:false reads text only; bundleNumbers selects saved parts. Missing parts are an error, not permission to select an older export. Does not generate an export.',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          projectPath: { type: 'string', minLength: 1, maxLength: 2000 },
-          collectionId: { type: 'string', minLength: 1, maxLength: 255 },
-          ...bundleReadProperties,
-        },
-        additionalProperties: false,
-      },
+      inputSchema: toolInputSchema(getLatestBundleInput),
       async handle(args) {
         const input = getLatestBundleInput.parse(args);
         if (input.collectionId && !input.projectPath)
@@ -902,12 +865,7 @@ export function createMcpTools(
       name: 'get_bundle',
       description:
         'Read a saved export by its discovered id. Optional includeImages:false reads Markdown without PNG payloads; bundleNumbers selects numbered parts. Defaults to the full export. Does not generate an export.',
-      inputSchema: {
-        type: 'object',
-        properties: { id: { type: 'string', pattern: '^b_[0-9a-f]{32}$' }, ...bundleReadProperties },
-        required: ['id'],
-        additionalProperties: false,
-      },
+      inputSchema: toolInputSchema(getBundleInput),
       async handle(args) {
         const input = getBundleInput.parse(args);
         // The id is only ever compared with ids derived from validated folders; it is never a path.
@@ -921,12 +879,7 @@ export function createMcpTools(
       name: 'inspect_bundle',
       description:
         'Inspect a saved export by its discovered bundle id before reading it. Returns ordered Markdown/image file sizes, read limits and unknown freshness; no text bodies or images. File content, redaction and integrity are not verified. Use get_bundle to read the export.',
-      inputSchema: {
-        type: 'object',
-        properties: { id: { type: 'string', pattern: '^b_[0-9a-f]{32}$' } },
-        required: ['id'],
-        additionalProperties: false,
-      },
+      inputSchema: toolInputSchema(bundleLookupInput),
       async handle(args) {
         const input = bundleLookupInput.parse(args);
         const matches = (await workspaceSets(false)).filter((set) => set.id === input.id);
@@ -945,15 +898,7 @@ export function createMcpTools(
       name: 'get_item',
       description:
         "Read one item's Markdown description or text block, plus the image path for screenshots and drawings.",
-      inputSchema: {
-        type: 'object',
-        properties: {
-          projectPath: { type: 'string', minLength: 1, maxLength: 2000 },
-          itemId: { type: 'string', minLength: 1, maxLength: 200 },
-        },
-        required: ['projectPath', 'itemId'],
-        additionalProperties: false,
-      },
+      inputSchema: toolInputSchema(getItemInput),
       async handle(args) {
         const input = getItemInput.parse(args);
         const projectPath = await authorize(input.projectPath);
@@ -979,21 +924,17 @@ export function createMcpTools(
         }
         if (found.kind === 'drawing') {
           const relative = contentItemRelativePaths(found);
-          const imagePath = relative.image
-            ? await assertContainedFile(projectPath, path.join(projectPath, relative.image))
-            : undefined;
+          const imagePath = await assertContainedFile(projectPath, path.join(projectPath, relative.image!));
           return {
             id: found.id,
             kind: found.kind,
             title: found.title,
             markdown: found.description ?? '',
-            ...(imagePath ? { imagePath } : {}),
+            imagePath,
           };
         }
         const relative = contentItemRelativePaths(found);
-        const markdown = relative.markdown
-          ? await readSearchText(projectPath, relative.markdown, SEARCH_LIMITS.textBytes)
-          : (found.preview ?? '');
+        const markdown = await readSearchText(projectPath, relative.markdown!, SEARCH_LIMITS.textBytes);
         return {
           id: found.id,
           kind: found.kind,
@@ -1006,17 +947,7 @@ export function createMcpTools(
       name: 'search_saved_text',
       description:
         'Search saved project, collection, description, and Markdown text in the selected workspace.',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          query: { type: 'string', minLength: 1, maxLength: 500 },
-          favouritesOnly: { type: 'boolean' },
-          scope: { type: 'string', enum: ['active', 'archived'] },
-          refresh: { type: 'boolean' },
-        },
-        required: ['query'],
-        additionalProperties: false,
-      },
+      inputSchema: toolInputSchema(searchSavedTextInput),
       async handle(args) {
         const input = searchSavedTextInput.parse(args);
         const workspacePath = workspaceOrThrow();
@@ -1193,10 +1124,9 @@ export class LocalMcpServer {
       void this.handleHttp(request, response);
     });
     await new Promise<void>((resolve, reject) => {
-      const fail = (error: Error) => reject(error);
-      server.once('error', fail);
+      server.once('error', reject);
       server.listen(port, '127.0.0.1', () => {
-        server.off('error', fail);
+        server.off('error', reject);
         resolve();
       });
     });

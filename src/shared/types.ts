@@ -270,7 +270,6 @@ export interface ImnotaBridge extends WorkflowBridge, ContentBridge, BackupBridg
   deleteProject(projectPath: string): Promise<void>;
   openPath(targetPath: string): Promise<void>;
   openDiagnosticsFolder(): Promise<void>;
-  copyContext(input: { markdown: string; imageDataUrl: string }): Promise<ClipboardFormatsReport>;
   copyText(text: string): Promise<void>;
   copyImage(dataUrl: string): Promise<void>;
   prepareOnboardingHandoff(input: {

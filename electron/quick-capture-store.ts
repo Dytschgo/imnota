@@ -4,8 +4,8 @@ import type { ScreenshotSource } from '../src/shared/source-context.js';
 import type { QuickCaptureCard, QuickCaptureDestination } from '../src/shared/quick-capture.js';
 import { NativeWorkflowError } from './workflow-errors.js';
 
-export const QUICK_CAPTURE_LIMIT = 3;
-export const QUICK_CAPTURE_BYTE_LIMIT = 200_000_000;
+const QUICK_CAPTURE_LIMIT = 3;
+const QUICK_CAPTURE_BYTE_LIMIT = 200_000_000;
 
 export interface PendingQuickCapture {
   id: string;

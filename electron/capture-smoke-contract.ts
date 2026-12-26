@@ -2,7 +2,7 @@ import { annotationSchema } from '../src/shared/schema.js';
 import type { CanvasGeometry } from './stable-canvas.js';
 import type { CaptureDisplay, CaptureRectangle } from '../src/shared/capture.js';
 
-export interface SyntheticCaptureColor {
+interface SyntheticCaptureColor {
   blue: number;
   green: number;
   red: number;

@@ -70,6 +70,37 @@ async function seedHistory(root: string): Promise<void> {
   await fs.writeFile(path.join(root, 'hosted-shares.json'), JSON.stringify([receipt()]));
 }
 
+async function seedPending(root: string, ...requestIds: string[]): Promise<void> {
+  await fs.writeFile(
+    path.join(root, 'hosted-share-pending.json'),
+    JSON.stringify(
+      Object.fromEntries(
+        requestIds.map((requestId) => [
+          requestId,
+          {
+            requestId,
+            pairingToken: upload(requestId).pairingToken,
+          },
+        ]),
+      ),
+    ),
+  );
+}
+
+function pendingFetch() {
+  let started!: () => void;
+  const requestStarted = new Promise<void>((resolve) => (started = resolve));
+  const fetch = vi.fn(
+    (_target: string, init: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        started();
+        init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+      }),
+  );
+  vi.stubGlobal('fetch', fetch);
+  return { fetch, requestStarted };
+}
+
 describe('HostedShareClient request boundary', () => {
   it('rejects malformed pairing codes and non-PNG artifacts before any network request', async () => {
     const fetch = vi.fn();
@@ -130,21 +161,6 @@ describe('HostedShareClient request boundary', () => {
     });
     expect((transport.mock.calls[1]?.[1] as RequestInit).headers).toMatchObject({
       Authorization: `Bearer ${'z'.repeat(43)}`,
-    });
-  });
-
-  it('does not persist a pending upload when automatic pairing fails', async () => {
-    const { root } = await fixture();
-    const client = new HostedShareClient(
-      root,
-      async () => undefined,
-      vi.fn(async () => json({}, 503)),
-    );
-    await expect(client.create({ ...upload(), pairingToken: '' }, artifacts())).rejects.toMatchObject({
-      code: 'network-failure',
-    });
-    await expect(fs.readFile(path.join(root, 'hosted-share-pending.json'), 'utf8')).rejects.toMatchObject({
-      code: 'ENOENT',
     });
   });
 
@@ -211,8 +227,7 @@ describe('HostedShareClient request boundary', () => {
   });
 
   it('uses the injected transport for upload, receipt recovery, and revocation', async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'imnota-share-transport-'));
-    roots.push(root);
+    const { root } = await fixture();
     const transport = vi.fn<HostedShareFetch>(async (target) => {
       if (target.includes('/receipt/')) return json(receipt(secondRequest));
       if (target.endsWith('/revoke')) return json({ revokedAt: '2026-01-02T00:00:00.000Z' });
@@ -221,10 +236,7 @@ describe('HostedShareClient request boundary', () => {
     const client = new HostedShareClient(root, async () => undefined, transport);
 
     await client.create(upload(), artifacts());
-    await fs.writeFile(
-      path.join(root, 'hosted-share-pending.json'),
-      JSON.stringify({ [secondRequest]: { requestId: secondRequest, pairingToken: 'b'.repeat(43) } }),
-    );
+    await seedPending(root, secondRequest);
     await client.list();
     await client.revoke(firstShare);
 
@@ -249,8 +261,7 @@ describe('HostedShareClient request boundary', () => {
   ])(
     'reports a safe %s transport diagnostic without exposing the underlying error',
     async (code, expected) => {
-      const root = await fs.mkdtemp(path.join(os.tmpdir(), 'imnota-share-diagnostic-'));
-      roots.push(root);
+      const { root } = await fixture();
       const secret = 'https://private.invalid/path?token=do-not-expose';
       const transport = vi.fn(async () => {
         throw Object.assign(new Error(`transport failed for ${secret}`), { code });
@@ -267,8 +278,7 @@ describe('HostedShareClient request boundary', () => {
   );
 
   it('classifies Chromium message codes and nested Node errors without exposing either message', async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'imnota-share-diagnostic-'));
-    roots.push(root);
+    const { root } = await fixture();
     const secret = 'https://private.invalid/path?token=do-not-expose';
     const chromium = new HostedShareClient(
       root,
@@ -448,18 +458,7 @@ describe('HostedShareClient request boundary', () => {
 
   it('aborts the upload body deadline and reports a retryable timeout rather than cancellation', async () => {
     vi.useFakeTimers();
-    let started!: () => void;
-    const requestStarted = new Promise<void>((resolve) => (started = resolve));
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        (_target: string, init: RequestInit) =>
-          new Promise<Response>((_resolve, reject) => {
-            started();
-            init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
-          }),
-      ),
-    );
+    const { requestStarted } = pendingFetch();
     const operation = (await fixture()).client.create(upload(), artifacts());
     const settled = operation.then(
       () => undefined,
@@ -501,13 +500,7 @@ describe('HostedShareClient persistence and recovery', () => {
 
   it('recovers multiple lost upload responses with each original pairing bearer', async () => {
     const { root } = await fixture();
-    await fs.writeFile(
-      path.join(root, 'hosted-share-pending.json'),
-      JSON.stringify({
-        [firstRequest]: { requestId: firstRequest, pairingToken: 'a'.repeat(43) },
-        [secondRequest]: { requestId: secondRequest, pairingToken: 'b'.repeat(43) },
-      }),
-    );
+    await seedPending(root, firstRequest, secondRequest);
     const seenHeaders: (HeadersInit | undefined)[] = [];
     const fetch = vi.fn(async (target: string, init?: RequestInit) => {
       seenHeaders.push(init?.headers);
@@ -529,18 +522,7 @@ describe('HostedShareClient persistence and recovery', () => {
 
   it('retains cancellation recovery metadata and later recovers its committed receipt', async () => {
     const { root, client } = await fixture();
-    let started!: () => void;
-    const requestStarted = new Promise<void>((resolve) => (started = resolve));
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        (_target: string, init: RequestInit) =>
-          new Promise<Response>((_resolve, reject) => {
-            started();
-            init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
-          }),
-      ),
-    );
+    const { requestStarted } = pendingFetch();
     const operation = client.create(upload(), artifacts());
     await requestStarted;
     await client.cancel(firstRequest);
@@ -588,16 +570,7 @@ describe('HostedShareClient persistence and recovery', () => {
 
   it('does not race receipt recovery against an active upload', async () => {
     const { client } = await fixture();
-    let started!: () => void;
-    const requestStarted = new Promise<void>((resolve) => (started = resolve));
-    const fetch = vi.fn(
-      (_target: string, init: RequestInit) =>
-        new Promise<Response>((_resolve, reject) => {
-          started();
-          init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
-        }),
-    );
-    vi.stubGlobal('fetch', fetch);
+    const { fetch, requestStarted } = pendingFetch();
     const uploadOperation = client.create(upload(), artifacts());
     const settled = uploadOperation.catch((error: unknown) => error);
     await requestStarted;
@@ -611,13 +584,7 @@ describe('HostedShareClient persistence and recovery', () => {
   it('surfaces expired and failed recovery independently while preserving existing history', async () => {
     const { root, client } = await fixture();
     await seedHistory(root);
-    await fs.writeFile(
-      path.join(root, 'hosted-share-pending.json'),
-      JSON.stringify({
-        [firstRequest]: { requestId: firstRequest, pairingToken: 'a'.repeat(43) },
-        [secondRequest]: { requestId: secondRequest, pairingToken: 'b'.repeat(43) },
-      }),
-    );
+    await seedPending(root, firstRequest, secondRequest);
     vi.stubGlobal(
       'fetch',
       vi.fn(async (target: string) =>
@@ -641,12 +608,7 @@ describe('HostedShareClient persistence and recovery', () => {
   it('expires legacy recovery capabilities after 24 hours without contacting the service', async () => {
     const { root, client } = await fixture();
     const pendingFile = path.join(root, 'hosted-share-pending.json');
-    await fs.writeFile(
-      pendingFile,
-      JSON.stringify({
-        [firstRequest]: { requestId: firstRequest, pairingToken: 'a'.repeat(43) },
-      }),
-    );
+    await seedPending(root, firstRequest);
     const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
     await fs.utimes(pendingFile, old, old);
     const fetch = vi.fn();
@@ -665,12 +627,7 @@ describe('HostedShareClient persistence and recovery', () => {
   it('retains a receipt 404 and later recovers it with the original request and bearer', async () => {
     const { root, client } = await fixture();
     const pendingFile = path.join(root, 'hosted-share-pending.json');
-    await fs.writeFile(
-      pendingFile,
-      JSON.stringify({
-        [firstRequest]: { requestId: firstRequest, pairingToken: 'a'.repeat(43) },
-      }),
-    );
+    await seedPending(root, firstRequest);
     const fetch = vi
       .fn()
       .mockResolvedValueOnce(json({ error: { code: 'receipt_not_found', message: 'Not ready.' } }, 404))
@@ -705,13 +662,7 @@ describe('HostedShareClient persistence and recovery', () => {
 
   it('clears a definitive receipt rejection while retaining an in-progress request', async () => {
     const { root, client } = await fixture();
-    await fs.writeFile(
-      path.join(root, 'hosted-share-pending.json'),
-      JSON.stringify({
-        [firstRequest]: { requestId: firstRequest, pairingToken: 'a'.repeat(43) },
-        [secondRequest]: { requestId: secondRequest, pairingToken: 'b'.repeat(43) },
-      }),
-    );
+    await seedPending(root, firstRequest, secondRequest);
     vi.stubGlobal(
       'fetch',
       vi.fn(async (target: string) => {
@@ -735,10 +686,7 @@ describe('HostedShareClient persistence and recovery', () => {
   it('persists dismissal for a recovery incident without changing its capability or local history', async () => {
     const { root, client } = await fixture();
     const pendingFile = path.join(root, 'hosted-share-pending.json');
-    await fs.writeFile(
-      pendingFile,
-      JSON.stringify({ [firstRequest]: { requestId: firstRequest, pairingToken: 'a'.repeat(43) } }),
-    );
+    await seedPending(root, firstRequest);
     vi.stubGlobal(
       'fetch',
       vi.fn(async () =>
@@ -776,10 +724,7 @@ describe('HostedShareClient persistence and recovery', () => {
 
   it('rejects a stale warning ID after recovery reports a later error episode', async () => {
     const { root, client } = await fixture();
-    await fs.writeFile(
-      path.join(root, 'hosted-share-pending.json'),
-      JSON.stringify({ [firstRequest]: { requestId: firstRequest, pairingToken: 'a'.repeat(43) } }),
-    );
+    await seedPending(root, firstRequest);
     vi.stubGlobal(
       'fetch',
       vi
@@ -822,23 +767,10 @@ describe('HostedShareClient persistence and recovery', () => {
     vi.useFakeTimers();
     const { root, client } = await fixture();
     await seedHistory(root);
-    await fs.writeFile(
-      path.join(root, 'hosted-share-pending.json'),
-      JSON.stringify({ [firstRequest]: { requestId: firstRequest, pairingToken: 'a'.repeat(43) } }),
-    );
-    let calls = 0;
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        (_target: string, init: RequestInit) =>
-          new Promise<Response>((_resolve, reject) => {
-            calls++;
-            init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
-          }),
-      ),
-    );
+    await seedPending(root, firstRequest);
+    const { fetch, requestStarted } = pendingFetch();
     const listing = client.list();
-    await vi.waitFor(() => expect(calls).toBe(1));
+    await requestStarted;
     await vi.advanceTimersByTimeAsync(15_000);
     await expect(listing).resolves.toMatchObject({
       records: [{ id: firstShare }],
@@ -849,7 +781,7 @@ describe('HostedShareClient persistence and recovery', () => {
       () => undefined,
       (error: unknown) => error,
     );
-    await vi.waitFor(() => expect(calls).toBe(2));
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
     await vi.advanceTimersByTimeAsync(30_000);
     await expect(revoking).resolves.toMatchObject({ message: expect.stringMatching(/30 seconds/) });
   });
@@ -882,7 +814,11 @@ it('marks invalid input and failed automatic pairing as uncommitted so a correct
   });
   expect(transport).not.toHaveBeenCalled();
   await expect(client.create({ ...upload(), pairingToken: '' }, artifacts())).rejects.toMatchObject({
+    code: 'network-failure',
     details: { requestMayHaveCommitted: false },
+  });
+  await expect(fs.readFile(path.join(root, 'hosted-share-pending.json'), 'utf8')).rejects.toMatchObject({
+    code: 'ENOENT',
   });
   await expect(client.create(upload(), artifacts())).resolves.toMatchObject({ id: firstShare });
 });
@@ -916,10 +852,7 @@ it('preserves revocation when the same pending receipt is recovered again', asyn
   const { root, client } = await fixture();
   const revokedAt = '2026-01-02T00:00:00.000Z';
   await fs.writeFile(path.join(root, 'hosted-shares.json'), JSON.stringify([{ ...receipt(), revokedAt }]));
-  await fs.writeFile(
-    path.join(root, 'hosted-share-pending.json'),
-    JSON.stringify({ [firstRequest]: { requestId: firstRequest, pairingToken: 'a'.repeat(43) } }),
-  );
+  await seedPending(root, firstRequest);
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => json(receipt())),
@@ -969,4 +902,12 @@ it('retries transient Windows replacement locks without losing private tokens', 
   expect(
     JSON.parse(await fs.readFile(path.join(root, 'hosted-shares.json'), 'utf8'))[0].managementToken,
   ).toBe(receipt().managementToken);
+});
+
+it('returns a stored revocation when an upload retry receives its older receipt', async () => {
+  const { root, client } = await fixture();
+  const revokedAt = '2026-01-02T00:00:00.000Z';
+  await fs.writeFile(path.join(root, 'hosted-shares.json'), JSON.stringify([{ ...receipt(), revokedAt }]));
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ ...receipt(), recovered: true })));
+  await expect(client.create(upload(), artifacts())).resolves.toMatchObject({ id: firstShare, revokedAt });
 });

@@ -5,7 +5,7 @@ export interface CaptureWindowCandidate {
   id: string;
   title: string;
   bounds: CaptureRectangle;
-  /** Owning application name, where the platform reports it (macOS). */
+  /** Owning application name, where the platform reports it. */
   app?: string;
 }
 
@@ -44,7 +44,7 @@ export function intersectCaptureRectangles(
   return rightEdge > x && bottom > y ? { x, y, width: rightEdge - x, height: bottom - y } : null;
 }
 
-function desktopBounds(displays: readonly CaptureDisplay[]): CaptureRectangle | null {
+export function desktopBounds(displays: readonly CaptureDisplay[]): CaptureRectangle | null {
   if (!displays.length) return null;
   const left = Math.min(...displays.map((display) => display.bounds.x));
   const top = Math.min(...displays.map((display) => display.bounds.y));
@@ -80,7 +80,7 @@ export function captureWindowAtPoint(
 }
 
 /**
- * Windows Electron can identify, in z-order, intersecting the captured displays.
+ * Eligible native windows in z-order, clipped to the captured displays.
  * Empty means Window mode must explain and offer Region.
  */
 export function identifiableCaptureWindows(

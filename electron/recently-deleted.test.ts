@@ -652,9 +652,7 @@ describe('project duplication', () => {
     }
 
     // The duplicate gets a new identity; with the source's journals it would refuse to open.
-    const copy = await readProject(target);
-    copy.id = 'project_duplicate';
-    await fs.writeFile(path.join(target, 'project.json'), JSON.stringify(copy, null, 2));
+    expect((await readProject(target)).id).toBe('project_duplicate');
     expect(await recoverScreenshotTrashTransactions(target)).toEqual([]);
     expect(await recoverContentTrashTransactions(target)).toEqual([]);
     expect(await listRecentlyDeleted(target)).toEqual([]);
@@ -862,10 +860,7 @@ describe('exact duplicate cleanup identity', () => {
         await fs.rename(foreign, selected);
         replaced = true;
       };
-      const statSpy = vi.spyOn(fs, 'lstat').mockImplementation((async (
-        file,
-        options?: { bigint?: boolean },
-      ) => {
+      vi.spyOn(fs, 'lstat').mockImplementation((async (file, options?: { bigint?: boolean }) => {
         const stat = options?.bigint ? await lstat(file, { bigint: true }) : await lstat(file);
         if (String(file) === selected) {
           if (replaced) foreignStats++;
@@ -880,9 +875,7 @@ describe('exact duplicate cleanup identity', () => {
         }
         return stat;
       }) as typeof fs.lstat);
-      const directorySpy = vi.spyOn(fs, 'readdir').mockImplementation((async (
-        ...args: Parameters<typeof fs.readdir>
-      ) => {
+      vi.spyOn(fs, 'readdir').mockImplementation((async (...args: Parameters<typeof fs.readdir>) => {
         // The nested directory identity has been observed; replace it before traversal.
         if (boundary === 'nested' && String(args[0]) === selected && !replaced) await replace();
         return readdir(...args);
@@ -909,9 +902,6 @@ describe('exact duplicate cleanup identity', () => {
       expect(error).toBeInstanceOf(Error);
       expect((error as Error).message).toMatch(/retained.*manual inspection/);
       expect((error as Error).cause).toMatchObject({ message: 'copy failed after allocation' });
-      copy.mockRestore();
-      directorySpy.mockRestore();
-      statSpy.mockRestore();
     },
   );
 });

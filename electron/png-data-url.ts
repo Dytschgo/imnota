@@ -10,20 +10,16 @@ export function maxPngDataUrlLength(maxBytes: number): number {
 }
 
 /**
- * Decodes `data:image/png;base64,<payload>` and returns undefined unless the whole string
- * is at most `maxLength` characters and matches `^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$`,
- * the pattern IPC boundaries used before. That regex took about 45 ms per 8 MiB image; this
- * check uses native base64 decode and encode plus string comparison instead. It accepts
- * exactly the same strings (including unpadded and non-canonical trailing bits) and decodes
- * them exactly as `Buffer.from` did. Does not check that the bytes are a PNG.
+ * Decodes a data URL within maxLength matching `^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$`.
+ * Accepts unpadded and non-canonical forms; bytes are not checked to be a PNG.
+ * Native base64 round trips avoid a regex that cost about 45 ms per 8 MiB image.
  *
  * Nothing is allocated for a string over `maxLength`, a wrong prefix, misplaced padding, or a
  * bad final partial group. Other malformed payloads allocate at most the decoded bytes (three
  * quarters of `maxLength`) and one comparison chunk before rejection.
  */
 export function decodePngDataUrl(value: string, maxLength: number): Buffer | undefined {
-  if (typeof value !== 'string' || value.length > maxLength || !value.startsWith(PNG_DATA_URL_PREFIX))
-    return undefined;
+  if (value.length > maxLength || !value.startsWith(PNG_DATA_URL_PREFIX)) return undefined;
   // At most two trailing '=' belong to the pattern; any other '=' is outside its alphabet.
   const padding = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0;
   const end = Math.max(value.length - padding, PNG_DATA_URL_PREFIX.length);
@@ -45,8 +41,4 @@ export function decodePngDataUrl(value: string, maxLength: number): Buffer | und
       return undefined;
   }
   return decoded;
-}
-
-export function isPngDataUrl(value: string, maxLength: number): boolean {
-  return decodePngDataUrl(value, maxLength) !== undefined;
 }

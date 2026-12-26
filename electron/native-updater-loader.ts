@@ -1,12 +1,12 @@
 /** The parts of electron-updater's `autoUpdater` that are configured before first use. */
-export interface ConfigurableNativeUpdater {
+interface ConfigurableNativeUpdater {
   autoDownload: boolean;
   autoInstallOnAppQuit: boolean;
   on(event: 'download-progress', listener: (progress: { percent: number }) => void): unknown;
   on(event: 'error', listener: (error: Error) => void): unknown;
 }
 
-export interface NativeUpdaterEvents {
+interface NativeUpdaterEvents {
   progress(percent: number): void;
   /** Asynchronous native failure; check and download promises report their own errors. */
   error(): void;

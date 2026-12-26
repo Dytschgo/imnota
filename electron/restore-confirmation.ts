@@ -32,9 +32,8 @@ export function restoreConfirmation(
         await write(target, source);
       } catch (error) {
         writeFailure = error;
-        if (!(error instanceof CommittedWriteError) || path.resolve(error.filePath) !== path.resolve(target))
-          throw error;
-        committed.set(path.resolve(target), projectRevisionForSource(source));
+        if (error instanceof CommittedWriteError && path.resolve(error.filePath) === path.resolve(target))
+          committed.set(path.resolve(target), projectRevisionForSource(source));
         throw error;
       }
       committed.set(path.resolve(target), projectRevisionForSource(source));

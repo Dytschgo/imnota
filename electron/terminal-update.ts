@@ -2,8 +2,6 @@ import path from 'node:path';
 import { parseReleaseVersion, type ReleaseCandidate } from './releases.js';
 import { UpdateFailure } from './update-controller.js';
 
-export type MacArchiveArchitecture = 'arm64' | 'universal';
-
 /** The Mac running this update; Rosetta-translated Imnota still reports Apple silicon. */
 export interface MacHost {
   appleSilicon: boolean;
@@ -17,7 +15,7 @@ export function detectMacHost(arch: string, runningUnderARM64Translation: boolea
   return { appleSilicon: arch === 'arm64' || runningUnderARM64Translation };
 }
 
-export function intelUnsupportedMessage(version: string): string {
+function intelUnsupportedMessage(version: string): string {
   return `Imnota ${version} needs a Mac with Apple silicon. Intel Macs are no longer supported, so this update cannot be installed here. Your current app keeps working.`;
 }
 
@@ -27,10 +25,7 @@ export function intelUnsupportedMessage(version: string): string {
  * `Imnota-<v>-universal-mac.zip`. update-macos.sh applies the same rule to
  * SHA256SUMS.txt and refuses a release whose two listings disagree.
  */
-export function selectMacArchive(release: ReleaseCandidate): {
-  url: string;
-  architecture: MacArchiveArchitecture;
-} {
+export function selectMacArchive(release: ReleaseCandidate) {
   parseReleaseVersion(release.version);
   const base = `https://github.com/Dytschgo/imnota/releases/download/v${release.version}/`;
   if (release.feedUrl !== base) throw new Error('The selected release has no supported macOS archive.');

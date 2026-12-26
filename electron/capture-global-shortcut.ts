@@ -2,10 +2,9 @@ import {
   normalizeShortcut,
   resolveShortcutBindings,
   type ShortcutBindings,
-  type ShortcutPlatform,
 } from '../src/shared/shortcuts.js';
 
-export interface GlobalShortcutApi {
+interface GlobalShortcutApi {
   register(accelerator: string, callback: () => void): boolean;
   unregister(accelerator: string): void;
 }
@@ -31,36 +30,18 @@ const ELECTRON_KEYS: Record<string, string> = {
   Tab: 'Tab',
 };
 
-export function shortcutPlatformFromProcess(platform: NodeJS.Platform): ShortcutPlatform {
-  if (platform === 'darwin') return 'mac';
-  if (platform === 'win32') return 'windows';
-  return 'linux';
-}
-
-export function captureRegionBinding(bindings: ShortcutBindings, platform: NodeJS.Platform): string | null {
-  return resolveShortcutBindings(bindings, shortcutPlatformFromProcess(platform))['capture.region'];
-}
-
-const OS_HELD_GLOBAL_CAPTURE: Record<ShortcutPlatform, ReadonlySet<string>> = {
-  mac: new Set(['Meta+Shift+3', 'Meta+Shift+4', 'Meta+Shift+5']),
-  windows: new Set(),
-  linux: new Set(),
-};
-
-export function isOsHeldGlobalCaptureShortcut(binding: string, platform: ShortcutPlatform): boolean {
-  const normalized = normalizeShortcut(binding, platform);
-  return normalized !== null && OS_HELD_GLOBAL_CAPTURE[platform].has(normalized);
-}
-
 /** Binding to register globally, or null when capture is unsupported, cleared, or OS-owned. */
 export function resolveCaptureGlobalShortcut(input: {
   bindings: ShortcutBindings;
   processPlatform: NodeJS.Platform;
 }): string | null {
   if (input.processPlatform !== 'win32' && input.processPlatform !== 'darwin') return null;
-  const binding = captureRegionBinding(input.bindings, input.processPlatform);
+  const binding = resolveShortcutBindings(
+    input.bindings,
+    input.processPlatform === 'darwin' ? 'mac' : 'windows',
+  )['capture.region'];
   if (!binding) return null;
-  if (isOsHeldGlobalCaptureShortcut(binding, shortcutPlatformFromProcess(input.processPlatform))) return null;
+  if (input.processPlatform === 'darwin' && /^Meta\+Shift\+[345]$/.test(binding)) return null;
   return binding;
 }
 
@@ -79,7 +60,6 @@ export function toElectronAccelerator(binding: string): string | null {
   )
     return null;
   const parts = tokens.map((part) => ELECTRON_KEYS[part] ?? part);
-  if (parts.some((part) => !part)) return null;
   return parts.join('+');
 }
 
@@ -102,7 +82,7 @@ export class CaptureGlobalShortcut {
       this.clear();
       return false;
     }
-    if (this.accelerator === next) return next === null || this.accelerator !== null;
+    if (this.accelerator === next) return true;
     this.clear();
     if (!next) return true;
     try {

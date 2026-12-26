@@ -18,12 +18,10 @@ export function registerHostedShareIpc(router: IpcRouter, host: IpcHost): void {
     const image = nativeImage.createFromBuffer(Buffer.from(dataBase64, 'base64'));
     if (image.isEmpty()) return undefined;
     const size = image.getSize();
-    if (!hostedPngDimensionsAreSafe(size.width, size.height))
-      return { width: size.width, height: size.height, dataBase64: '' };
     return {
       width: size.width,
       height: size.height,
-      dataBase64: image.toPNG().toString('base64'),
+      dataBase64: hostedPngDimensionsAreSafe(size.width, size.height) ? image.toPNG().toString('base64') : '',
     };
   };
   const queuedCreates = new Map<string, Set<{ cancelled: boolean }>>();
@@ -82,14 +80,23 @@ export function registerHostedShareIpc(router: IpcRouter, host: IpcHost): void {
     // to settle instead of racing it against the same pending receipt.
     const queued = { cancelled: false };
     const requests = queuedCreates.get(input.requestId) ?? new Set();
+    // An attempt still ahead of this one may commit, so only a first attempt is known to be unsent.
+    const firstAttempt = requests.size === 0;
     requests.add(queued);
     queuedCreates.set(input.requestId, requests);
-    const checkCancelled = () => {
-      if (queued.cancelled)
-        throw new NativeWorkflowError('session-cancelled', 'Hosted share upload cancelled.', true);
+    const checkCancelled = async () => {
+      if (!queued.cancelled) return;
+      const unsent =
+        firstAttempt && !(await host.hostedShareClient!.hasPending(input.requestId).catch(() => true));
+      throw new NativeWorkflowError(
+        'session-cancelled',
+        'Hosted share upload cancelled.',
+        true,
+        unsent ? { requestMayHaveCommitted: false } : undefined,
+      );
     };
     return network(async () => {
-      checkCancelled();
+      await checkCancelled();
       if (input.planId !== undefined || input.partIndex !== undefined) {
         if (
           !prepared ||
@@ -114,7 +121,7 @@ export function registerHostedShareIpc(router: IpcRouter, host: IpcHost): void {
           normalizePng,
         ),
       );
-      checkCancelled();
+      await checkCancelled();
       return host.hostedShareClient!.create(input, artifacts);
     }).finally(() => {
       requests.delete(queued);

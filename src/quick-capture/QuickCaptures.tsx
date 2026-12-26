@@ -155,6 +155,10 @@ function CaptureCard({
   function copy() {
     void act(() => window.imnotaQuickCapture.copy(identity), 'Image copied.');
   }
+  function prepareDrag() {
+    if (!card.dragAvailable)
+      void act(() => window.imnotaQuickCapture.prepareDrag(identity), 'PNG ready to drag.');
+  }
   const destinationKey = (item: QuickCaptureDestination) =>
     JSON.stringify([item.projectPath, item.collectionId]);
   const selected = card.destination ?? destinations.find((item) => destinationKey(item) === choice);
@@ -193,14 +197,8 @@ function CaptureCard({
         <Button
           disabled={card.busy}
           draggable={!card.busy && card.dragAvailable}
-          onFocus={() => {
-            if (!card.dragAvailable)
-              void act(() => window.imnotaQuickCapture.prepareDrag(identity), 'PNG ready to drag.');
-          }}
-          onPointerEnter={() => {
-            if (!card.dragAvailable)
-              void act(() => window.imnotaQuickCapture.prepareDrag(identity), 'PNG ready to drag.');
-          }}
+          onFocus={prepareDrag}
+          onPointerEnter={prepareDrag}
           onDragStart={(event) => {
             event.preventDefault();
             window.imnotaQuickCapture.startDrag(identity);
@@ -221,11 +219,8 @@ function CaptureCard({
           <option value="">Choose a collection</option>
           {card.destination && (
             <option value="bound">
-              {destinations.find(
-                (item) =>
-                  item.projectPath === card.destination!.projectPath &&
-                  item.collectionId === card.destination!.collectionId,
-              )?.label ?? 'Original destination (retry)'}
+              {destinations.find((item) => destinationKey(item) === destinationKey(card.destination!))
+                ?.label ?? 'Original destination (retry)'}
             </option>
           )}
           {destinations.map((item) => (

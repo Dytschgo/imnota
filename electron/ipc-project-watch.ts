@@ -1,5 +1,5 @@
 import { projectSchema, validateProject } from '../src/shared/schema.js';
-import { pathInput, workflowSessionId } from './ipc-contracts.js';
+import { pathInput, projectRevision, workflowSessionId } from './ipc-contracts.js';
 import { z } from 'zod';
 import type { IpcRouter } from './ipc-router.js';
 import type { IpcHost } from './main.js';
@@ -31,7 +31,7 @@ export function registerProjectWatchIpc(router: IpcRouter, host: IpcHost): void 
           z
             .object({
               watchId: workflowSessionId,
-              expectedRevision: z.string().regex(/^[a-f0-9]{64}$/),
+              expectedRevision: projectRevision,
               project: projectSchema,
             })
             .strict(),

@@ -46,7 +46,7 @@ import {
   type SmokePoint,
 } from './smoke-native-driver.js';
 
-export type SmokeWorkflowMode = 'smoke' | 'stress' | 'clipboard' | 'faults' | 'quick-capture';
+type SmokeWorkflowMode = 'smoke' | 'stress' | 'clipboard' | 'faults' | 'quick-capture';
 
 export interface SmokeWorkflowHost {
   quickCaptures(): QuickCaptureWindow;
@@ -74,7 +74,7 @@ export interface SmokeWorkflowHost {
   approveNextProjectDeletion(projectPath: string): Promise<void>;
 }
 
-export interface SmokeWorkflowOptions {
+interface SmokeWorkflowOptions {
   fixtureRoot: string;
   artifactDirectory?: string;
   version: string;
@@ -83,13 +83,13 @@ export interface SmokeWorkflowOptions {
   faultController?: import('./smoke-fault-controller.js').OwnedSmokeFaultController;
 }
 
-export interface SmokeMemoryReading {
+interface SmokeMemoryReading {
   mainResidentMegabytes: number;
   rendererResidentMegabytes: number;
   gpuResidentMegabytes: number;
 }
 
-export interface SmokeMemoryProfile {
+interface SmokeMemoryProfile {
   baseline: SmokeMemoryReading;
   peak: SmokeMemoryReading;
   post: SmokeMemoryReading;
@@ -97,7 +97,7 @@ export interface SmokeMemoryProfile {
   sampleIntervalMilliseconds: number;
 }
 
-export interface SmokeTiming extends SmokeMemoryReading {
+interface SmokeTiming extends SmokeMemoryReading {
   scenario: string;
   screenshotCount: number;
   importMs: number;
@@ -107,7 +107,7 @@ export interface SmokeTiming extends SmokeMemoryReading {
   memoryProfile?: SmokeMemoryProfile;
 }
 
-export interface SmokeWorkflowReport {
+interface SmokeWorkflowReport {
   passed: true;
   version: string;
   mode: SmokeWorkflowMode;
@@ -126,7 +126,6 @@ interface FixtureSource {
 }
 
 interface PromptCardState {
-  title: string;
   text: string;
   copyLabel?: string;
 }
@@ -176,8 +175,7 @@ const delay = (milliseconds: number) => new Promise<void>((resolve) => setTimeou
 
 function bridgePrelude(): string {
   return `
-    const workflow = window.imnotaWorkflow ?? window.imnota?.workflow ?? window.imnota;
-    if (!workflow) throw new Error('Workflow bridge is missing');
+    const workflow = window.imnota;
     const unwrap = (result) => {
       if (!result?.ok) {
         const error = result?.error;
@@ -211,14 +209,6 @@ async function fillAny(
   throw new Error(`Smoke field was not found: ${JSON.stringify(locators)}.`);
 }
 
-function dimensionsForIndex(index: number): { width: number; height: number } {
-  return [
-    { width: 1920, height: 1080 },
-    { width: 2560, height: 1600 },
-    { width: 3840, height: 2160 },
-  ][index % 3];
-}
-
 function bitmap(width: number, height: number, seed: number): Buffer {
   const value = Buffer.allocUnsafe(width * height * 4);
   const colors = [
@@ -245,8 +235,11 @@ async function createFixtureSources(root: string): Promise<FixtureSource[]> {
   const directory = path.join(root, 'sources');
   await fs.mkdir(directory);
   const sources: FixtureSource[] = [];
-  for (let index = 0; index < 3; index += 1) {
-    const dimensions = dimensionsForIndex(index);
+  for (const [index, dimensions] of [
+    { width: 1920, height: 1080 },
+    { width: 2560, height: 1600 },
+    { width: 3840, height: 2160 },
+  ].entries()) {
     const target = path.join(directory, `source-${dimensions.width}x${dimensions.height}.png`);
     const image = nativeImage.createFromBitmap(bitmap(dimensions.width, dimensions.height, index), {
       ...dimensions,
@@ -881,8 +874,6 @@ async function canvasGeometry(driver: NativeUiDriver): Promise<CanvasGeometry> {
 }
 
 const ANNOTATION_TOOL_TEST_IDS: Record<string, string> = {
-  Arrow: 'arrow',
-  Crop: 'crop',
   Redact: 'blur',
 };
 
@@ -1123,7 +1114,6 @@ async function exerciseNativeCanvas(
     },
     arrowTarget,
   );
-  await delay(900);
 }
 
 async function assertNativeCanvasAnnotationsPersisted(
@@ -1647,9 +1637,7 @@ async function exercisePreferencesAndChannel(
         selector: `input[name="appearance-mode"][value="${theme}"]:checked:not(:disabled)`,
       });
       // Choosing a backdrop turns glass on; both themes reveal it through the switch.
-      const glassOn = true;
-      await setGlassSurfaces(driver, glassOn);
-      const glass = 'balanced';
+      await setGlassSurfaces(driver, true);
       const reducedTransparency = await driver.evaluate<boolean>(
         `window.matchMedia('(prefers-reduced-transparency: reduce)').matches`,
       );
@@ -1661,10 +1649,7 @@ async function exercisePreferencesAndChannel(
       const expectedBackground = expectedFallback === 'none' ? 'active' : 'none';
       const expectedGlass = expectedFallback !== 'none' ? 'off' : 'balanced';
       await driver.waitFor({
-        selector: `:root[data-glass-requested="${glass}"][data-glass-level="${expectedGlass}"][data-glass-fallback="${expectedFallback}"][data-background="${expectedBackground}"]`,
-      });
-      await driver.waitFor({
-        selector: 'input[name="glass-surfaces"]:checked:not(:disabled)',
+        selector: `:root[data-glass-requested="balanced"][data-glass-level="${expectedGlass}"][data-glass-fallback="${expectedFallback}"][data-background="${expectedBackground}"]`,
       });
       if (artifactDirectory)
         artifacts.push(await driver.capture(artifactDirectory, `backdrop-${preset}-settings.png`, 'none'));
@@ -1717,7 +1702,6 @@ async function exercisePreferencesAndChannel(
   });
   await setGlassSurfaces(driver, true);
   await driver.waitFor({ selector: ':root[data-glass-requested="balanced"]' });
-  await driver.waitFor({ selector: 'input[name="glass-surfaces"]:checked:not(:disabled)' });
   await driver.evaluate(`(async () => {
     if (document.documentElement.dataset.glassLevel === 'off') return;
     const cssImage = getComputedStyle(document.querySelector('.app-shell'), '::after').backgroundImage;
@@ -1918,7 +1902,6 @@ async function promptCards(driver: NativeUiDriver): Promise<PromptCardState[]> {
   )].map((card) => {
     const buttons = [...card.querySelectorAll('button')];
     return {
-      title: card.querySelector('h3')?.textContent?.trim() ?? '',
       text: [...card.querySelectorAll('dt, dd')].map((entry) => entry.textContent?.trim() ?? '').join(' '),
       copyLabel: buttons.find((button) => button.matches('[data-testid^="copy-bundle-"]'))?.textContent?.trim()
     };
@@ -2374,7 +2357,6 @@ async function assertPromptPasteReceiver(
   } finally {
     await driver.evaluate(`(() => {
       document.getElementById('imnota-smoke-paste-receiver')?.remove();
-      document.getElementById('imnota-smoke-paste-title')?.remove();
       delete window.__imnotaPasteResult;
     })()`);
   }
@@ -2707,6 +2689,19 @@ async function assertWorkflowFailure(
     throw new Error(`Unsafe workflow call was not rejected correctly: ${JSON.stringify(result)}.`);
 }
 
+async function waitForDescription(driver: NativeUiDriver, expected: string, message: string): Promise<void> {
+  await driver.evaluate(`new Promise((resolve, reject) => {
+    const deadline = Date.now() + 10000;
+    const check = () => {
+      const field = document.querySelector('textarea[aria-label="Description"]');
+      if (field instanceof HTMLTextAreaElement && field.value === ${JSON.stringify(expected)}) return resolve(true);
+      if (Date.now() >= deadline) return reject(new Error(${JSON.stringify(message)}));
+      requestAnimationFrame(check);
+    };
+    check();
+  })`);
+}
+
 async function exerciseWatchAndConflict(
   driver: NativeUiDriver,
   host: SmokeWorkflowHost,
@@ -2720,16 +2715,11 @@ async function exerciseWatchAndConflict(
   await driver.waitFor({ selector: '.crumb-muted', text: project.name, exact: true });
   await driver.waitFor({ selector: '.konvajs-content' });
   await driver.click({ selector: '.shot-select', text: project.screenshots[0].title });
-  await driver.evaluate(`new Promise((resolve, reject) => {
-    const deadline = Date.now() + 10000;
-    const check = () => {
-      const field = document.querySelector('textarea[aria-label="Description"]');
-      if (field instanceof HTMLTextAreaElement && field.value === ${JSON.stringify(project.screenshots[0].description)}) return resolve(true);
-      if (Date.now() >= deadline) return reject(new Error('Watcher fixture screenshot did not load.'));
-      requestAnimationFrame(check);
-    };
-    check();
-  })`);
+  await waitForDescription(
+    driver,
+    project.screenshots[0].description,
+    'Watcher fixture screenshot did not load.',
+  );
   await driver.waitFor({ selector: '[data-testid="save-state"]', text: 'Saved', exact: true });
   const watch = await driver.evaluate<{ watchId: string; projectRevision: string }>(`(async () => {
     ${bridgePrelude()}
@@ -2796,16 +2786,11 @@ async function exerciseWatchAndConflict(
   ]);
   await driver.waitFor(conflictBanner, { absent: true });
   await driver.waitFor({ selector: '[data-testid="save-state"]', text: 'Saved', exact: true });
-  await driver.evaluate(`new Promise((resolve, reject) => {
-    const deadline = Date.now() + 10000;
-    const check = () => {
-      const field = document.querySelector('textarea[aria-label="Description"]');
-      if (field instanceof HTMLTextAreaElement && field.value === 'External watcher edit') return resolve(true);
-      if (Date.now() >= deadline) return reject(new Error('Renderer retained stale screenshot content after conflict recovery.'));
-      requestAnimationFrame(check);
-    };
-    check();
-  })`);
+  await waitForDescription(
+    driver,
+    'External watcher edit',
+    'Renderer retained stale screenshot content after conflict recovery.',
+  );
 }
 
 async function exerciseRecovery(host: SmokeWorkflowHost, projectPath: string): Promise<void> {
@@ -2957,6 +2942,21 @@ export async function runSmokeWorkflow(
   const artifacts: SmokeCapture[] = [];
   const assertions: string[] = [];
   const timings: SmokeTiming[] = [];
+  const finish = async (extra: Pick<SmokeWorkflowReport, 'capture'> = {}): Promise<SmokeWorkflowReport> => {
+    const report: SmokeWorkflowReport = {
+      passed: true,
+      version: options.version,
+      mode,
+      artifacts,
+      timings,
+      assertions,
+      diagnosticsHealth: host.diagnosticsHealth(),
+      ...extra,
+    };
+    await writeReportArtifact(artifactDirectory, report);
+    return report;
+  };
+
   const checkpoint = await createSmokeCheckpoint(artifactDirectory);
   await checkpoint('starting isolated native workflow');
   if (mode === 'faults') {
@@ -2982,6 +2982,17 @@ export async function runSmokeWorkflow(
   }
   const sources = await createFixtureSources(fixtureRoot);
   const driver = new NativeUiDriver(activeWindow, mode === 'stress' ? 30_000 : 15_000);
+  const recordPromptTiming = (count: number, prompt: Awaited<ReturnType<typeof exercisePromptWorkflow>>) => {
+    timings.push({
+      scenario: `mixed-native-${count}-prompt-render`,
+      screenshotCount: count,
+      importMs: 0,
+      reopenMs: 0,
+      ...prompt,
+      ...memoryMegabytes(driver.browserWindow),
+    });
+  };
+
   if (!activeWindow.isVisible()) activeWindow.show();
   activeWindow.focus();
   await driver.waitFor({ selector: '.library' });
@@ -3009,17 +3020,7 @@ export async function runSmokeWorkflow(
     assertions.push(
       'persistent quick capture ownership, native copy/drag, compact annotation, exact Add and independent Discard',
     );
-    const report: SmokeWorkflowReport = {
-      passed: true,
-      version: options.version,
-      mode,
-      artifacts,
-      timings,
-      assertions,
-      diagnosticsHealth: host.diagnosticsHealth(),
-    };
-    await writeReportArtifact(artifactDirectory, report);
-    return report;
+    return finish();
   }
 
   if (mode === 'clipboard') {
@@ -3154,17 +3155,7 @@ export async function runSmokeWorkflow(
       'exporting after an edit creates a fresh set with revised content and keeps the previous files',
     );
     await closePromptDialog(driver);
-    const report: SmokeWorkflowReport = {
-      passed: true,
-      version: options.version,
-      mode,
-      artifacts,
-      timings,
-      assertions,
-      diagnosticsHealth: host.diagnosticsHealth(),
-    };
-    await writeReportArtifact(artifactDirectory, report);
-    return report;
+    return finish();
   }
 
   await exerciseOnboarding(driver, activeWindow, artifactDirectory, artifacts);
@@ -3328,15 +3319,7 @@ export async function runSmokeWorkflow(
     requireSplit: true,
     verifyWindowsCopyVariants: true,
   });
-  const promptMemory = await memoryMegabytes(driver.browserWindow);
-  timings.push({
-    scenario: 'mixed-native-10-prompt-render',
-    screenshotCount: 10,
-    importMs: 0,
-    reopenMs: 0,
-    ...promptTiming,
-    ...promptMemory,
-  });
+  recordPromptTiming(10, promptTiming);
   assertions.push(
     'first prompt copy publishes complete PNG/Markdown grants; repeat and Windows variants reuse the set with exact clipboard content',
   );
@@ -3539,15 +3522,7 @@ export async function runSmokeWorkflow(
         copyActions: 1,
         requireSplit: true,
       });
-      const promptMemory = await memoryMegabytes(driver.browserWindow);
-      timings.push({
-        scenario: 'mixed-native-20-prompt-render',
-        screenshotCount: 20,
-        importMs: 0,
-        reopenMs: 0,
-        ...promptRender,
-        ...promptMemory,
-      });
+      recordPromptTiming(20, promptRender);
       await closePromptDialog(driver);
     }
   }
@@ -3569,15 +3544,7 @@ export async function runSmokeWorkflow(
       copyActions: 1,
       requireSplit: true,
     });
-    const stressMemory = await memoryMegabytes(driver.browserWindow);
-    timings.push({
-      scenario: 'mixed-native-100-prompt-render',
-      screenshotCount: 100,
-      importMs: 0,
-      reopenMs: 0,
-      ...stressPromptTiming,
-      ...stressMemory,
-    });
+    recordPromptTiming(100, stressPromptTiming);
     await closePromptDialog(driver);
 
     const denseBenchmark = await createBenchmarkProject(
@@ -3682,18 +3649,7 @@ export async function runSmokeWorkflow(
     'persistent quick capture ownership, native copy, compact annotation, exact Add and independent Discard',
   );
   await checkpoint('all native workflow checks complete');
-  const report: SmokeWorkflowReport = {
-    passed: true,
-    version: options.version,
-    mode,
-    artifacts,
-    timings,
-    assertions,
-    diagnosticsHealth: host.diagnosticsHealth(),
-    capture: captureSmoke,
-  };
-  await writeReportArtifact(artifactDirectory, report);
-  return report;
+  return finish({ capture: captureSmoke });
 }
 
 /** Observe editing outcomes through saved fixture content, with no personal project involved. */

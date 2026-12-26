@@ -324,6 +324,16 @@ function assertForeignBytes(controller: OwnedSmokeFaultController, bytes: Buffer
   );
 }
 
+function metadataCas(events: readonly Record<string, unknown>[]) {
+  return events.filter(
+    (event) => event.event === 'ipc-invocation' && event.channel === 'workflow:project-watch:cas',
+  );
+}
+
+function pressSave(driver: NativeUiDriver) {
+  return driver.press('S', [process.platform === 'darwin' ? 'meta' : 'control']);
+}
+
 async function restoreCase(
   driver: NativeUiDriver,
   host: SmokeWorkflowHost,
@@ -485,9 +495,7 @@ async function restoreCase(
       event.event === 'ipc-result' &&
       ['screenshots:undo-delete', 'content:undo-delete'].includes(String(event.channel)),
   );
-  const cas = events.filter(
-    (event) => event.event === 'ipc-invocation' && event.channel === 'workflow:project-watch:cas',
-  );
+  const cas = metadataCas(events);
   if (success) {
     requireThat(
       results.length === 1 && results[0].revision === faultDigest(restored),
@@ -508,9 +516,7 @@ async function restoreCase(
         event.event === 'renderer' &&
         (event.value as { acceptedRevision?: string }).acceptedRevision === faultDigest(restored),
     );
-    const firstCas = events.findIndex(
-      (event) => event.event === 'ipc-invocation' && event.channel === 'workflow:project-watch:cas',
-    );
+    const firstCas = events.indexOf(cas[0]);
     requireThat(
       adoption >= 0 && firstCas > adoption,
       'Restore revision adoption was not observed before the first metadata CAS invocation.',
@@ -536,9 +542,7 @@ async function restoreCase(
   if (!success) {
     // Exercise the actual save shortcut against the refusal, never a synthetic flush result.
     if (!adoptionRefusal) await driver.press('Escape');
-    await observedSave(controller, false, () =>
-      driver.press('S', [process.platform === 'darwin' ? 'meta' : 'control']),
-    );
+    await observedSave(controller, false, () => pressSave(driver));
     const retained = await controller.command('observe');
     {
       requireThat(
@@ -552,9 +556,7 @@ async function restoreCase(
       if (controller.proof.caseSet === 'restore-later-change' || caseId.endsWith('changed'))
         assertForeignBytes(controller, await fs.readFile(path.join(snapshot.projectPath, 'project.json')));
       requireThat(
-        !controller.caseEvents.some(
-          (event) => event.event === 'ipc-invocation' && event.channel === 'workflow:project-watch:cas',
-        ),
+        metadataCas(controller.caseEvents).length === 0,
         'Refused Restore retry attempted metadata CAS.',
       );
     }
@@ -620,17 +622,13 @@ async function restoreCase(
     assertSearch(updatedSearch, snapshot.projectPath, externalItem.id, true);
     assertSearch(invalidatedSearch, snapshot.projectPath, externalItem.id, false);
     await controller.command('queue-fixture-metadata');
-    await observedSave(controller, false, () =>
-      driver.press('S', [process.platform === 'darwin' ? 'meta' : 'control']),
-    );
+    await observedSave(controller, false, () => pressSave(driver));
     const retained = await waitObservation(
       controller,
       (value) => value.pendingMetadata && Boolean(value.externalChange),
     );
     requireThat(
-      !controller.caseEvents
-        .slice(start)
-        .some((event) => event.event === 'ipc-invocation' && event.channel === 'workflow:project-watch:cas'),
+      metadataCas(controller.caseEvents.slice(start)).length === 0,
       'External member change did not block metadata saving.',
     );
     externalEvidence = {
@@ -751,9 +749,7 @@ async function recoveryCase(
       'Real independent commits did not form one revision chain.',
     );
     requireThat(
-      !controller.caseEvents.some(
-        (event) => event.event === 'ipc-invocation' && event.channel === 'workflow:project-watch:cas',
-      ),
+      metadataCas(controller.caseEvents).length === 0,
       'First failed recovery attempted metadata CAS.',
     );
     requireThat(
@@ -761,8 +757,7 @@ async function recoveryCase(
       'Recovery did not retain its real durability warning and watch outage.',
     );
     if (caseId.startsWith('foreign-')) await controller.writeForeignMetadata();
-  }
-  if (!lineage) {
+  } else {
     const journals = firstFiles.filter(
       (file) => file.relative.startsWith('.imnota-transactions/') && file.relative.endsWith('/manifest.json'),
     );
@@ -778,7 +773,7 @@ async function recoveryCase(
         }>;
       };
       requireThat(
-        ['staged', 'applying', 'rolled-back'].includes(manifest.phase),
+        ['staged', 'applying'].includes(manifest.phase),
         'Failed precommit journal is not recoverable.',
       );
       for (const entry of manifest.entries)
@@ -824,12 +819,7 @@ async function recoveryCase(
     const refused = await controller.command('observe');
     requireThat(refused.pendingMetadata, 'Foreign recovery lost the queued draft.');
     assertForeignBytes(controller, await fs.readFile(path.join(snapshot.projectPath, 'project.json')));
-    requireThat(
-      !controller.caseEvents.some(
-        (event) => event.event === 'ipc-invocation' && event.channel === 'workflow:project-watch:cas',
-      ),
-      'Foreign recovery permitted CAS.',
-    );
+    requireThat(metadataCas(controller.caseEvents).length === 0, 'Foreign recovery permitted CAS.');
   } else {
     await observeRecoveryReload(driver, retry, { selector: `[data-testid="screenshot-${text.id}"]` });
     const project = JSON.parse(await fs.readFile(path.join(snapshot.projectPath, 'project.json'), 'utf8'));
@@ -843,8 +833,6 @@ async function recoveryCase(
         FAULT_DESCRIPTION,
       'Retry did not preserve screenshot bytes.',
     );
-  }
-  if (!foreign) {
     const beforeOpen = await fs.readFile(path.join(snapshot.projectPath, 'project.json'));
     const reopened = await host.restoreRecovery(snapshot.projectPath);
     requireThat(
@@ -884,9 +872,7 @@ async function recoveryCase(
         writes.filter((event) => event.channel === 'projects:save-screenshot').length === 1,
       'Recovery replayed an independently committed draft.',
     );
-    const cas = controller.caseEvents.filter(
-      (event) => event.event === 'ipc-invocation' && event.channel === 'workflow:project-watch:cas',
-    );
+    const cas = metadataCas(controller.caseEvents);
     if (!foreign) {
       const transition = writes.find((event) => event.channel === 'projects:save-screenshot')!.transition as {
         after: string;
@@ -897,13 +883,9 @@ async function recoveryCase(
         'Healthy recovery metadata did not CAS against the exact last own draft revision.',
       );
       await waitObservation(controller, (state) => Boolean(state.acceptedRevision) && !state.pendingMetadata);
-      await observedSave(controller, true, () =>
-        driver.press('S', [process.platform === 'darwin' ? 'meta' : 'control']),
-      );
+      await observedSave(controller, true, () => pressSave(driver));
       requireThat(
-        controller.caseEvents.filter(
-          (event) => event.event === 'ipc-invocation' && event.channel === 'workflow:project-watch:cas',
-        ).length === 1,
+        metadataCas(controller.caseEvents).length === 1,
         'A clean guard save repeated the metadata CAS.',
       );
     }
@@ -983,7 +965,8 @@ async function uiCase(
     if (caseId === 'undo-hover')
       driver.browserWindow.webContents.sendInputEvent({
         type: 'mouseMove',
-        ...{ x: Math.round(bounds.x + bounds.width / 2), y: Math.round(bounds.y + bounds.height / 2) },
+        x: Math.round(bounds.x + bounds.width / 2),
+        y: Math.round(bounds.y + bounds.height / 2),
       });
     else {
       // Actual keyboard traversal; never element.focus() or a scripted click.
@@ -996,7 +979,7 @@ async function uiCase(
         await driver.press('Tab');
       }
       requireThat(focused, 'Undo was not reachable through native keyboard traversal.');
-      driver.browserWindow.webContents.sendInputEvent({ type: 'mouseMove', ...{ x: 10, y: 10 } });
+      driver.browserWindow.webContents.sendInputEvent({ type: 'mouseMove', x: 10, y: 10 });
     }
     await driver.waitFor({
       selector: caseId === 'undo-hover' ? '.toast-action:hover' : '.toast-action:focus',
@@ -1120,8 +1103,9 @@ export async function exerciseNativeFaultCases(
         events: controller.events.slice(start),
         disarmed: true,
       };
-      await fs.writeFile(path.join(directory, 'case.json'), json(result, null, 2), { flag: 'wx' });
-      cases.push({ caseId, passed: true, disarmed: true, sha256: faultDigest(json(result, null, 2)) });
+      const source = json(result, null, 2);
+      await fs.writeFile(path.join(directory, 'case.json'), source, { flag: 'wx' });
+      cases.push({ caseId, passed: true, disarmed: true, sha256: faultDigest(source) });
       artifacts.push(...evidence.captures);
       await receipt(caseId, 'passed');
     } catch (error) {

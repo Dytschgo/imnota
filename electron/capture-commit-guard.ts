@@ -1,4 +1,4 @@
-export type CaptureAdmissionAssertion = () => void | Promise<void>;
+type CaptureAdmissionAssertion = () => void | Promise<void>;
 
 /** Revoke a capture immediately after any asynchronous read that precedes a write. */
 export async function readWithCaptureAdmission<T>(

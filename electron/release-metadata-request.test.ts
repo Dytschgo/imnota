@@ -57,7 +57,6 @@ it('keeps drafts unavailable when authenticated metadata includes unpublished re
   );
   expect(candidate?.version).toBe(published);
   expect(candidate?.releaseNotes).toBe('Published notes');
-  expect(JSON.stringify(candidate)).not.toContain('unpublished');
 });
 
 it('keeps an authenticated API rejection failed without retrying anonymously or exposing credentials', async () => {

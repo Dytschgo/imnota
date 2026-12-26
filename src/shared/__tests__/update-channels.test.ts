@@ -18,6 +18,31 @@ function release(version = '0.3.0', prerelease = false) {
     })),
   };
 }
+function nativeUpdater(version: string, urls: readonly string[], digestCharacter = 'a') {
+  let channel: string | null = null;
+  return {
+    get channel() {
+      return channel;
+    },
+    set channel(value: string | null) {
+      channel = value;
+      this.allowDowngrade = true;
+    },
+    allowPrerelease: false,
+    allowDowngrade: false,
+    autoDownload: true,
+    autoInstallOnAppQuit: true,
+    setFeedURL: vi.fn(),
+    checkForUpdates: vi.fn(async () => ({
+      isUpdateAvailable: true,
+      updateInfo: {
+        version,
+        files: urls.map((url) => ({ url, sha512: digestCharacter.repeat(86) + '==' })),
+      },
+    })),
+  };
+}
+
 const nightlyVersion = '0.3.0-nightly.20260905.1234';
 it('accepts all API-listed Linux installer entries from the pinned manifest', async () => {
   const base = 'https://github.com/Dytschgo/imnota/releases/download/v0.3.0/';
@@ -28,22 +53,12 @@ it('accepts all API-listed Linux installer entries from the pinned manifest', as
   }));
   const candidate = selectRelease({ ...release(), assets }, 'stable', 'linux')!;
   expect(candidate.assetUrls).toEqual(assets.slice(1).map((asset) => asset.browser_download_url));
-  const updater = {
-    autoDownload: true,
-    autoInstallOnAppQuit: true,
-    allowPrerelease: false,
-    allowDowngrade: true,
-    channel: 'latest',
-    setFeedURL: vi.fn(),
-    checkForUpdates: vi.fn().mockResolvedValue({
-      isUpdateAvailable: true,
-      updateInfo: {
-        version: '0.3.0',
-        files: assets.slice(1).map((asset) => ({ url: asset.name, sha512: 'A'.repeat(86) + '==' })),
-      },
-    }),
-  };
-  await expect(prepareNativeUpdate(updater, candidate, 'stable')).resolves.toBeUndefined();
+  const updater = nativeUpdater(
+    '0.3.0',
+    assets.slice(1).map((asset) => asset.name),
+    'A',
+  );
+  await expect(prepareNativeUpdate(updater, candidate)).resolves.toBeUndefined();
 });
 it('validates channel settings and rejects the retired theme mirror', () => {
   expect(settingsPatchSchema.safeParse({ theme: 'dark' }).success).toBe(false);
@@ -483,29 +498,8 @@ it('waits for a background refresh before downloading the current candidate', as
 });
 it('sets native channel before resetting downgrades and rejects a mismatched manifest', async () => {
   const { candidate } = controller();
-  let channel: string | null = null;
-  const native = {
-    get channel() {
-      return channel;
-    },
-    set channel(value: string | null) {
-      channel = value;
-      this.allowDowngrade = true;
-    },
-    allowPrerelease: false,
-    allowDowngrade: false,
-    autoDownload: true,
-    autoInstallOnAppQuit: true,
-    setFeedURL: vi.fn(),
-    checkForUpdates: vi.fn(async () => ({
-      isUpdateAvailable: true,
-      updateInfo: {
-        version: candidate.version,
-        files: [{ url: candidate.assetUrls[0], sha512: 'a'.repeat(86) + '==' }],
-      },
-    })),
-  };
-  await prepareNativeUpdate(native, candidate, 'nightly');
+  const native = nativeUpdater(candidate.version, candidate.assetUrls);
+  await prepareNativeUpdate(native, candidate);
   expect(native.allowDowngrade).toBe(false);
   expect(native.autoDownload).toBe(false);
   expect(native.autoInstallOnAppQuit).toBe(false);
@@ -518,7 +512,7 @@ it('sets native channel before resetting downgrades and rejects a mismatched man
     isUpdateAvailable: true,
     updateInfo: { version: '9.0.0', files: [] },
   });
-  await expect(prepareNativeUpdate(native, candidate, 'nightly')).rejects.toThrow(/manifest/);
+  await expect(prepareNativeUpdate(native, candidate)).rejects.toThrow(/manifest/);
   native.checkForUpdates.mockResolvedValue({
     isUpdateAvailable: false,
     updateInfo: {
@@ -526,7 +520,7 @@ it('sets native channel before resetting downgrades and rejects a mismatched man
       files: [{ url: candidate.assetUrls[0], sha512: 'a'.repeat(86) + '==' }],
     },
   });
-  await expect(prepareNativeUpdate(native, candidate, 'nightly')).rejects.toThrow(/manifest/);
+  await expect(prepareNativeUpdate(native, candidate)).rejects.toThrow(/manifest/);
   for (const url of [
     'https://example.com/installer.exe',
     '../v0.2.0/installer.exe',
@@ -536,28 +530,17 @@ it('sets native channel before resetting downgrades and rejects a mismatched man
       isUpdateAvailable: true,
       updateInfo: { version: candidate.version, files: [{ url, sha512: 'a'.repeat(86) + '==' }] },
     });
-    await expect(prepareNativeUpdate(native, candidate, 'nightly')).rejects.toThrow(/installer/);
+    await expect(prepareNativeUpdate(native, candidate)).rejects.toThrow(/installer/);
   }
 });
 
 it('uses the stable manifest when Nightly discovery selects a stable fallback', async () => {
   const stable = selectRelease(release('0.2.2'), 'stable', 'darwin')!;
-  const native = {
-    channel: 'nightly' as string | null,
-    allowPrerelease: true,
-    allowDowngrade: true,
-    autoDownload: true,
-    autoInstallOnAppQuit: true,
-    setFeedURL: vi.fn(),
-    checkForUpdates: vi.fn(async () => ({
-      isUpdateAvailable: true,
-      updateInfo: {
-        version: stable.version,
-        files: [{ url: stable.assetUrls[0], sha512: 'a'.repeat(86) + '==' }],
-      },
-    })),
-  };
-  await prepareNativeUpdate(native, stable, 'nightly');
+  const native = nativeUpdater(stable.version, stable.assetUrls);
+  native.channel = 'nightly';
+  native.allowPrerelease = true;
+  native.allowDowngrade = true;
+  await prepareNativeUpdate(native, stable);
   expect(native.channel).toBe('latest');
   expect(native.allowPrerelease).toBe(false);
   expect(native.allowDowngrade).toBe(false);

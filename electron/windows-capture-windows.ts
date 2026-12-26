@@ -1,6 +1,6 @@
 import type { CaptureRectangle } from '../src/shared/capture.js';
 import type { NativeCaptureWindow } from './capture-windows.js';
-import { loadKoffi, type KoffiLibrary } from './koffi.js';
+import { loadKoffi } from './koffi.js';
 
 const GWL_EXSTYLE = -20;
 const WS_EX_TOOLWINDOW = 0x00000080;
@@ -33,13 +33,9 @@ function truthyHandle(handle: NativeHandle): boolean {
   return handle !== null && handle !== undefined && handle !== 0 && handle !== 0n;
 }
 
-function numberResult(value: unknown): number {
-  return typeof value === 'bigint' ? Number(value) : Number(value);
-}
-
 function handleId(handle: NativeHandle): string {
   if (typeof handle === 'bigint' || typeof handle === 'number') return String(handle);
-  return String(numberResult(handle));
+  return String(Number(handle));
 }
 
 function loadWindowsWindowApi(): WindowsWindowApi {
@@ -49,25 +45,23 @@ function loadWindowsWindowApi(): WindowsWindowApi {
   const user32 = koffi.load('user32.dll');
   const kernel32 = koffi.load('kernel32.dll');
   const dwmapi = koffi.load('dwmapi.dll');
-  const fn = (library: KoffiLibrary, name: string, result: string, parameters: readonly string[]) =>
-    library.func(name, result, parameters);
-  const GetDesktopWindow = fn(user32, 'GetDesktopWindow', 'void *', []);
-  const GetTopWindow = fn(user32, 'GetTopWindow', 'void *', ['void *']);
-  const GetWindow = fn(user32, 'GetWindow', 'void *', ['void *', 'uint32_t']);
-  const IsWindowVisible = fn(user32, 'IsWindowVisible', 'bool', ['void *']);
-  const IsIconic = fn(user32, 'IsIconic', 'bool', ['void *']);
-  const GetWindowRect = fn(user32, 'GetWindowRect', 'bool', ['void *', 'void *']);
-  const DwmGetWindowAttribute = fn(dwmapi, 'DwmGetWindowAttribute', 'long', [
+  const GetDesktopWindow = user32.func('GetDesktopWindow', 'void *', []);
+  const GetTopWindow = user32.func('GetTopWindow', 'void *', ['void *']);
+  const GetWindow = user32.func('GetWindow', 'void *', ['void *', 'uint32_t']);
+  const IsWindowVisible = user32.func('IsWindowVisible', 'bool', ['void *']);
+  const IsIconic = user32.func('IsIconic', 'bool', ['void *']);
+  const GetWindowRect = user32.func('GetWindowRect', 'bool', ['void *', 'void *']);
+  const DwmGetWindowAttribute = dwmapi.func('DwmGetWindowAttribute', 'long', [
     'void *',
     'uint32_t',
     'void *',
     'uint32_t',
   ]);
-  const GetWindowTextW = fn(user32, 'GetWindowTextW', 'int', ['void *', 'void *', 'int']);
-  const GetClassNameW = fn(user32, 'GetClassNameW', 'int', ['void *', 'void *', 'int']);
-  const GetWindowLongPtrW = fn(user32, 'GetWindowLongPtrW', 'intptr_t', ['void *', 'int']);
-  const GetWindowThreadProcessId = fn(user32, 'GetWindowThreadProcessId', 'uint32_t', ['void *', 'void *']);
-  const GetCurrentProcessId = fn(kernel32, 'GetCurrentProcessId', 'uint32_t', []);
+  const GetWindowTextW = user32.func('GetWindowTextW', 'int', ['void *', 'void *', 'int']);
+  const GetClassNameW = user32.func('GetClassNameW', 'int', ['void *', 'void *', 'int']);
+  const GetWindowLongPtrW = user32.func('GetWindowLongPtrW', 'intptr_t', ['void *', 'int']);
+  const GetWindowThreadProcessId = user32.func('GetWindowThreadProcessId', 'uint32_t', ['void *', 'void *']);
+  const GetCurrentProcessId = kernel32.func('GetCurrentProcessId', 'uint32_t', []);
   apiCache = {
     getDesktopWindow: () => GetDesktopWindow(),
     getTopWindow: (hwnd) => GetTopWindow(hwnd),
@@ -76,12 +70,12 @@ function loadWindowsWindowApi(): WindowsWindowApi {
     isIconic: (hwnd) => Boolean(IsIconic(hwnd)),
     getWindowRect: (hwnd, output) => Boolean(GetWindowRect(hwnd, output)),
     dwmGetWindowAttribute: (hwnd, attribute, output, bytes) =>
-      numberResult(DwmGetWindowAttribute(hwnd, attribute, output, bytes)),
-    getWindowText: (hwnd, output, characters) => numberResult(GetWindowTextW(hwnd, output, characters)),
-    getClassName: (hwnd, output, characters) => numberResult(GetClassNameW(hwnd, output, characters)),
-    getWindowLongPtr: (hwnd, index) => numberResult(GetWindowLongPtrW(hwnd, index)),
-    getWindowThreadProcessId: (hwnd, processId) => numberResult(GetWindowThreadProcessId(hwnd, processId)),
-    getCurrentProcessId: () => numberResult(GetCurrentProcessId()),
+      Number(DwmGetWindowAttribute(hwnd, attribute, output, bytes)),
+    getWindowText: (hwnd, output, characters) => Number(GetWindowTextW(hwnd, output, characters)),
+    getClassName: (hwnd, output, characters) => Number(GetClassNameW(hwnd, output, characters)),
+    getWindowLongPtr: (hwnd, index) => Number(GetWindowLongPtrW(hwnd, index)),
+    getWindowThreadProcessId: (hwnd, processId) => Number(GetWindowThreadProcessId(hwnd, processId)),
+    getCurrentProcessId: () => Number(GetCurrentProcessId()),
   };
   return apiCache;
 }

@@ -20,14 +20,11 @@ const runWindowsOcrIntegration =
   process.platform === 'win32' && process.env.IMNOTA_WINDOWS_OCR_INTEGRATION === '1';
 
 function host(overrides: Partial<WindowsOcrHost> = {}): WindowsOcrHost {
-  const files = new Map<string, string | Uint8Array>();
   return {
     platform: 'win32',
     powershellPath: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
     mkdtemp: async (prefix) => `${prefix}test`,
-    writeFile: async (filePath, contents) => {
-      files.set(filePath, contents);
-    },
+    writeFile: async () => undefined,
     rm: async () => undefined,
     execFile: async () => ({ stdout: 'Submit order\r\n' }),
     ...overrides,

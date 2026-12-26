@@ -28,17 +28,12 @@ const UPDATE_PENDING = 'Imnota is restarting to install an update.';
  * single serial queue, so concurrent read/modify/write handlers cannot lose updates.
  */
 export class IpcRouter {
-  private pending: Promise<unknown> = Promise.resolve();
   private readonly lanes: Array<() => Promise<unknown>> = [];
 
   constructor(private readonly options: IpcRouterOptions) {}
 
   /** Run after every earlier queued operation settles. Failures do not block later work. */
-  enqueue<T>(run: () => T | Promise<T>): Promise<T> {
-    const result = this.pending.then(run);
-    this.pending = result.catch(() => undefined);
-    return result;
-  }
+  readonly enqueue = this.lane();
 
   /**
    * A separate serial queue for long network work. Its operations stay ordered among
@@ -59,9 +54,9 @@ export class IpcRouter {
   async drain(): Promise<void> {
     // A lane operation may queue file work and the reverse, so wait until both are quiet.
     for (;;) {
-      const waiting = [this.pending, ...this.lanes.map((current) => current())];
+      const waiting = this.lanes.map((current) => current());
       await Promise.all(waiting);
-      const latest = [this.pending, ...this.lanes.map((current) => current())];
+      const latest = this.lanes.map((current) => current());
       if (latest.every((current, index) => current === waiting[index])) return;
     }
   }
@@ -74,7 +69,11 @@ export class IpcRouter {
     return (this.options.contracts[channel] ?? this.options.defaultContract).parse(args);
   }
 
-  private traced(channel: string, invoke: () => unknown): () => unknown {
+  private traced(channel: string, event: IpcMainInvokeEvent, args: unknown[], listener: Listener) {
+    const invoke = () =>
+      this.options.verificationInvocation
+        ? this.options.verificationInvocation(channel, args, () => listener(event, ...args))
+        : listener(event, ...args);
     return () => (this.options.tracesChannel(channel) ? this.options.trace(channel, invoke) : invoke());
   }
 
@@ -88,13 +87,7 @@ export class IpcRouter {
       // Search is read-only and owns a single cancellable scan. Do not queue obsolete queries
       // behind mutations or block saves while the workspace text is being indexed.
       if (channel === 'projects:search-content') return listener(event, ...validated);
-      return this.enqueue(
-        this.traced(channel, () =>
-          this.options.verificationInvocation
-            ? this.options.verificationInvocation(channel, validated, () => listener(event, ...validated))
-            : listener(event, ...validated),
-        ),
-      );
+      return this.enqueue(this.traced(channel, event, validated, listener));
     });
   };
 
@@ -112,13 +105,8 @@ export class IpcRouter {
   handleWorkflow = (channel: string, listener: Listener, queued = false): void => {
     this.options.register(channel, (event, ...args) =>
       workflowOutcome(async () => {
-        this.assertTrusted(event);
-        if (this.options.updateInstallPending()) throw new Error(UPDATE_PENDING);
-        const invoke = this.traced(channel, () =>
-          this.options.verificationInvocation
-            ? this.options.verificationInvocation(channel, args, () => listener(event, ...args))
-            : listener(event, ...args),
-        );
+        this.assertCallable(event);
+        const invoke = this.traced(channel, event, args, listener);
         return queued ? this.enqueue(invoke) : invoke();
       }),
     );

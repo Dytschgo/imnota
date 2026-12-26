@@ -1,4 +1,3 @@
-import type { UpdateChannel } from '../src/shared/types.js';
 import { parseReleaseVersion, type ReleaseCandidate } from './releases.js';
 
 interface NativeUpdater {
@@ -19,13 +18,9 @@ interface NativeUpdater {
   } | null>;
 }
 
-export async function prepareNativeUpdate(
-  updater: NativeUpdater,
-  release: ReleaseCandidate,
-  channel: UpdateChannel,
-) {
+export async function prepareNativeUpdate(updater: NativeUpdater, release: ReleaseCandidate) {
   const inferredChannel = parseReleaseVersion(release.version)[3] === undefined ? 'stable' : 'nightly';
-  const sourceChannel = release.sourceChannel ?? (channel === inferredChannel ? channel : inferredChannel);
+  const sourceChannel = release.sourceChannel ?? inferredChannel;
   if (sourceChannel !== inferredChannel)
     throw new Error('The update source channel does not match the selected release.');
   updater.autoDownload = false;

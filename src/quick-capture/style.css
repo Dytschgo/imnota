@@ -1,12 +1,5 @@
-html,
-body,
-#root {
-  block-size: 100%;
-  margin: 0;
-}
 body {
   background: var(--surface, oklch(0.22 none none));
-  color: var(--ink, oklch(0.95 none none));
 }
 .quick-captures {
   display: flex;
@@ -26,7 +19,6 @@ body {
   justify-content: space-between;
 }
 .quick-capture-hint {
-  margin: 0;
   font-size: 11px;
 }
 .quick-capture-list {
@@ -52,7 +44,6 @@ body {
   object-fit: contain;
 }
 .quick-capture-card p {
-  margin: 0;
   font-size: 11px;
 }
 .quick-capture-destination {

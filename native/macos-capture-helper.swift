@@ -14,17 +14,13 @@ guard arguments.count == 3, let excludedPid = Int(arguments[2]), excludedPid >= 
     exit(2)
 }
 
-func onScreenWindows() -> [NSDictionary]? {
-    CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-        as? [NSDictionary]
-}
-
 guard arguments[1] == "windows" else {
     fputs("Unknown capture helper mode.\n", stderr)
     exit(2)
 }
 
-guard let windows = onScreenWindows() else {
+guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+    as? [NSDictionary] else {
     fputs("WindowServer did not return an on-screen window list.\n", stderr)
     exit(3)
 }
@@ -58,8 +54,7 @@ for window in windows {
     ])
 }
 
-guard JSONSerialization.isValidJSONObject(result),
-      let data = try? JSONSerialization.data(withJSONObject: result),
+guard let data = try? JSONSerialization.data(withJSONObject: result),
       let text = String(data: data, encoding: .utf8) else {
     fputs("Could not encode window metadata.\n", stderr)
     exit(4)

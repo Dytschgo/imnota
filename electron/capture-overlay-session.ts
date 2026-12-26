@@ -3,12 +3,15 @@ import type {
   CaptureDisplay,
   CaptureOverlayMode,
   CaptureRectangle,
+  CaptureSelectionState,
   LastCaptureRegion,
 } from '../src/shared/capture.js';
 import { WINDOW_CAPTURE_UNAVAILABLE_MESSAGE } from '../src/shared/capture.js';
 import {
   captureWindowAtPoint,
   clipRectangleToDisplays,
+  desktopBounds,
+  intersectCaptureRectangles,
   type CaptureWindowCandidate,
 } from './capture-windows.js';
 import { resolveLastCaptureRegion } from './last-capture-region.js';
@@ -82,14 +85,7 @@ export function closeCaptureOverlayWindows(
   for (const window of windows) if (!window.isDestroyed()) window.destroy();
 }
 
-export interface CaptureSelectionState {
-  selection: CaptureRectangle | null;
-  complete: boolean;
-  actionsDisplayId: number | null;
-  mode: CaptureOverlayMode;
-  windowTitle: string | null;
-  windowMessage: string | null;
-}
+export type { CaptureSelectionState } from '../src/shared/capture.js';
 
 export function capturePointerGlobalPoint(
   display: CaptureDisplay,
@@ -109,17 +105,21 @@ export function capturePointerGlobalPoint(
   return nativeCursorPoint();
 }
 
-function desktopBounds(displays: readonly CaptureDisplay[]): CaptureRectangle {
-  const left = Math.min(...displays.map((display) => display.bounds.x));
-  const top = Math.min(...displays.map((display) => display.bounds.y));
-  const right = Math.max(...displays.map((display) => display.bounds.x + display.bounds.width));
-  const bottom = Math.max(...displays.map((display) => display.bounds.y + display.bounds.height));
-  return { x: left, y: top, width: right - left, height: bottom - top };
-}
-
 function clamp(value: number, minimum: number, maximum: number): number {
   return Math.min(Math.max(value, minimum), maximum);
 }
+
+type Selection = Omit<CaptureSelectionState, 'mode' | 'windowMessage'> & {
+  /** Kept in the main process only; the overlay renderer never receives window ids. */
+  windowId: string | null;
+};
+const EMPTY_SELECTION: Selection = {
+  selection: null,
+  complete: false,
+  actionsDisplayId: null,
+  windowTitle: null,
+  windowId: null,
+};
 
 /** Coordinates pointer capture across one exact-bound overlay per display. */
 export class CaptureSelectionCoordinator {
@@ -127,27 +127,14 @@ export class CaptureSelectionCoordinator {
   private activeDisplayId: number;
   private start: { x: number; y: number } | null = null;
   private mode: CaptureOverlayMode = 'region';
-  private state: {
-    selection: CaptureRectangle | null;
-    complete: boolean;
-    actionsDisplayId: number | null;
-    windowTitle: string | null;
-    /** Kept in the main process only; the overlay renderer never receives window ids. */
-    windowId: string | null;
-  } = {
-    selection: null,
-    complete: false,
-    actionsDisplayId: null,
-    windowTitle: null,
-    windowId: null,
-  };
+  private state: Selection = { ...EMPTY_SELECTION };
 
   constructor(
     private readonly displays: readonly CaptureDisplay[],
     private readonly windows: readonly CaptureWindowCandidate[] = [],
   ) {
     if (!displays.length) throw new Error('Capture selection needs at least one display.');
-    this.desktop = desktopBounds(displays);
+    this.desktop = desktopBounds(displays)!;
     this.activeDisplayId = displays[0]!.id;
   }
 
@@ -164,17 +151,12 @@ export class CaptureSelectionCoordinator {
   }
 
   applyLastRegion(remembered: LastCaptureRegion | null, preferredDisplayId?: number): CaptureSelectionState {
-    if (!remembered) return this.current();
     const resolved = resolveLastCaptureRegion(remembered, this.displays);
     if (!resolved.ok) return this.current();
     this.start = null;
     this.mode = 'region';
-    const intersecting = this.displays.filter(
-      (display) =>
-        resolved.selection.x < display.bounds.x + display.bounds.width &&
-        resolved.selection.x + resolved.selection.width > display.bounds.x &&
-        resolved.selection.y < display.bounds.y + display.bounds.height &&
-        resolved.selection.y + resolved.selection.height > display.bounds.y,
+    const intersecting = this.displays.filter((display) =>
+      intersectCaptureRectangles(resolved.selection, display.bounds),
     );
     this.state = {
       selection: resolved.selection,
@@ -228,24 +210,13 @@ export class CaptureSelectionCoordinator {
       height: Math.abs(point.y - this.start.y),
     };
     const validSelection = selection.width >= 1 && selection.height >= 1 ? selection : null;
-    if (phase === 'end') {
-      this.start = null;
-      this.state = {
-        selection: validSelection,
-        complete: Boolean(validSelection),
-        actionsDisplayId: validSelection ? this.displayIdAt(point, displayId) : null,
-        windowTitle: null,
-        windowId: null,
-      };
-    } else {
-      this.state = {
-        selection: validSelection,
-        complete: false,
-        actionsDisplayId: null,
-        windowTitle: null,
-        windowId: null,
-      };
-    }
+    if (phase === 'end') this.start = null;
+    this.state = {
+      ...EMPTY_SELECTION,
+      selection: validSelection,
+      complete: phase === 'end' && Boolean(validSelection),
+      actionsDisplayId: phase === 'end' && validSelection ? this.displayIdAt(point, displayId) : null,
+    };
     return this.current();
   }
 
@@ -267,13 +238,7 @@ export class CaptureSelectionCoordinator {
   }
 
   private clearSelection(): void {
-    this.state = {
-      selection: null,
-      complete: false,
-      actionsDisplayId: null,
-      windowTitle: null,
-      windowId: null,
-    };
+    this.state = { ...EMPTY_SELECTION };
   }
 
   private displayIdAt(point: { x: number; y: number }, fallbackId: number): number {
@@ -288,11 +253,7 @@ export class CaptureSelectionCoordinator {
   }
 
   private selectDisplay(displayId: number): void {
-    const display = this.displays.find((candidate) => candidate.id === displayId);
-    if (!display) {
-      this.clearSelection();
-      return;
-    }
+    const display = this.displays.find((candidate) => candidate.id === displayId)!;
     this.activeDisplayId = display.id;
     this.state = {
       selection: { ...display.bounds },
@@ -346,7 +307,6 @@ export function createOverlayReadinessGuard(
 ): { ready(): boolean; dispose(): void } {
   let finished = false;
   const handle = timer.set(() => {
-    if (finished) return;
     finished = true;
     onTimeout();
   }, timeoutMilliseconds);

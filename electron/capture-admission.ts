@@ -1,16 +1,14 @@
 export interface CaptureAdmission {
-  readonly id: number;
   revoked: boolean;
 }
 
 /** One main-process admission spans queued IPC, source capture, and overlay selection. */
 export class CaptureAdmissionGate {
   private active: CaptureAdmission | null = null;
-  private nextId = 1;
 
   acquire(): CaptureAdmission | null {
     if (this.active) return null;
-    const admission: CaptureAdmission = { id: this.nextId++, revoked: false };
+    const admission: CaptureAdmission = { revoked: false };
     this.active = admission;
     return admission;
   }

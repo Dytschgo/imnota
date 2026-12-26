@@ -27,7 +27,7 @@ export function registerCaptureIpc(
 ): void {
   const { handleWorkflow } = router;
   // Source details and time of a capture buffered until the renderer picks a collection.
-  let pendingCaptureSource: { details: CaptureSourceDetails; capturedAt: Date } | null = null;
+  let pendingCapture: { png: Buffer; details: CaptureSourceDetails; capturedAt: Date } | null = null;
   const {
     assertLiveCaptureAdmission,
     assertProjectPath,
@@ -44,6 +44,76 @@ export function registerCaptureIpc(
     readProjectMetadata,
     sendCaptureRequest,
   } = host;
+  async function captureStableDisplays(
+    service: ReturnType<typeof captureService>,
+    displays: Parameters<typeof captureAllDisplaysWithStableGeometry>[0],
+    changedMessage: string,
+  ) {
+    try {
+      const stableCapture = await captureAllDisplaysWithStableGeometry(
+        displays,
+        (current) => service.captureDisplays(current),
+        () => screen.getAllDisplays(),
+      );
+      if (!stableCapture) throw new NativeWorkflowError('capture-sources-unavailable', changedMessage, true);
+      return stableCapture;
+    } catch (error) {
+      if (error instanceof NativeWorkflowError) throw error;
+      if (error instanceof CaptureServiceError) {
+        if (process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('screen') !== 'granted')
+          throw new NativeWorkflowError('capture-permission-denied', MAC_CAPTURE_PERMISSION_MESSAGE);
+        throw new NativeWorkflowError(
+          'capture-sources-unavailable',
+          `${error.message} Use Import or Paste instead.`,
+          true,
+        );
+      }
+      throw new NativeWorkflowError(
+        'capture-sources-unavailable',
+        'The screen capture source could not be read. Use Import or Paste instead.',
+        true,
+      );
+    }
+  }
+  function throwCapturePreparationError(error: unknown): never {
+    if (error instanceof CaptureServiceError)
+      throw new NativeWorkflowError(
+        error.kind === 'empty-region' ? 'capture-empty-region' : 'capture-sources-unavailable',
+        `${error.message} Use Import or Paste instead.`,
+        error.kind !== 'empty-region',
+      );
+    throw new NativeWorkflowError(
+      'capture-sources-unavailable',
+      'The selected screen area could not be prepared. Use Import or Paste instead.',
+      true,
+    );
+  }
+  async function capturePreflight(input: { projectPath?: string; collectionId?: string }) {
+    if (process.platform === 'linux')
+      throw new NativeWorkflowError(
+        'capture-unavailable',
+        'Screen capture is unavailable on Linux in this experimental release. Use Import or Paste instead.',
+      );
+    if (process.platform !== 'win32' && process.platform !== 'darwin')
+      throw new NativeWorkflowError(
+        'capture-unavailable',
+        'Screen capture is unavailable on this platform. Use Import or Paste instead.',
+      );
+    if (process.platform === 'darwin') {
+      const permission = systemPreferences.getMediaAccessStatus('screen');
+      if (permission === 'denied' || permission === 'restricted')
+        throw new NativeWorkflowError('capture-permission-denied', MAC_CAPTURE_PERMISSION_MESSAGE);
+    }
+    let safeProjectPath: string | undefined;
+    if (input.projectPath && input.collectionId) {
+      safeProjectPath = await assertProjectPath(input.projectPath);
+      const beforeCapture = await readProjectMetadata(safeProjectPath);
+      const beforeCollection = beforeCapture.collections.find((item) => item.id === input.collectionId);
+      if (!beforeCollection)
+        throw new NativeWorkflowError('collection-not-found', 'Choose a collection before capturing.');
+    }
+    return safeProjectPath;
+  }
   handleWorkflow('workflow:capture:repair-permission', async (_event, ...args) => {
     z.tuple([]).parse(args);
     if (process.platform !== 'darwin')
@@ -88,33 +158,8 @@ export function registerCaptureIpc(
       .parse(args);
     assertLiveCaptureAdmission(event, admission);
     if (host.quickCaptureAccess?.enabled) host.quickCaptureAccess.store.assertCanCapture();
-    else {
-      host.pendingCapturePng = null;
-      pendingCaptureSource = null;
-    }
-    if (process.platform === 'linux')
-      throw new NativeWorkflowError(
-        'capture-unavailable',
-        'Screen capture is unavailable on Linux in this experimental release. Use Import or Paste instead.',
-      );
-    if (process.platform !== 'win32' && process.platform !== 'darwin')
-      throw new NativeWorkflowError(
-        'capture-unavailable',
-        'Screen capture is unavailable on this platform. Use Import or Paste instead.',
-      );
-    if (process.platform === 'darwin') {
-      const permission = systemPreferences.getMediaAccessStatus('screen');
-      if (permission === 'denied' || permission === 'restricted')
-        throw new NativeWorkflowError('capture-permission-denied', MAC_CAPTURE_PERMISSION_MESSAGE);
-    }
-    let safeProjectPath: string | undefined;
-    if (input.projectPath && input.collectionId) {
-      safeProjectPath = await assertProjectPath(input.projectPath);
-      const beforeCapture = await readProjectMetadata(safeProjectPath);
-      const beforeCollection = beforeCapture.collections.find((item) => item.id === input.collectionId);
-      if (!beforeCollection)
-        throw new NativeWorkflowError('collection-not-found', 'Choose a collection before capturing.');
-    }
+    else pendingCapture = null;
+    const safeProjectPath = await capturePreflight(input);
     // The renderer flushes before it invokes this workflow and rechecks its
     // project/collection identity. Recheck the originating renderer here as
     // well because this request may have waited in the shared IPC queue.
@@ -126,7 +171,6 @@ export function registerCaptureIpc(
         'No display is available to capture. Use Import or Paste instead.',
         true,
       );
-    assertLiveCaptureAdmission(event, admission);
     const wasVisible = Boolean(
       host.mainWindow && !host.mainWindow.isDestroyed() && host.mainWindow.isVisible(),
     );
@@ -185,40 +229,12 @@ export function registerCaptureIpc(
           }
           assertLiveCaptureAdmission(event, admission);
         }
-        try {
-          const stableCapture = await captureAllDisplaysWithStableGeometry(
-            displays,
-            (current) => service.captureDisplays(current),
-            () => screen.getAllDisplays(),
-          );
-          if (!stableCapture)
-            throw new NativeWorkflowError(
-              'capture-sources-unavailable',
-              'The display layout changed while capture was being prepared. Try again after the displays settle.',
-              true,
-            );
-          captured = stableCapture;
-          capturedAt = new Date();
-        } catch (error) {
-          if (error instanceof NativeWorkflowError) throw error;
-          if (error instanceof CaptureServiceError) {
-            if (
-              process.platform === 'darwin' &&
-              systemPreferences.getMediaAccessStatus('screen') !== 'granted'
-            )
-              throw new NativeWorkflowError('capture-permission-denied', MAC_CAPTURE_PERMISSION_MESSAGE);
-            throw new NativeWorkflowError(
-              error.kind === 'empty-region' ? 'capture-empty-region' : 'capture-sources-unavailable',
-              `${error.message} Use Import or Paste instead.`,
-              true,
-            );
-          }
-          throw new NativeWorkflowError(
-            'capture-sources-unavailable',
-            'The screen capture source could not be read. Use Import or Paste instead.',
-            true,
-          );
-        }
+        captured = await captureStableDisplays(
+          service,
+          displays,
+          'The display layout changed while capture was being prepared. Try again after the displays settle.',
+        );
+        capturedAt = new Date();
         assertLiveCaptureAdmission(event, admission);
         try {
           captureWindows = await listIdentifiableCaptureWindows(captured.map(({ display }) => display));
@@ -262,17 +278,7 @@ export function registerCaptureIpc(
           service.compose(captured, selection),
         );
       } catch (error) {
-        if (error instanceof CaptureServiceError)
-          throw new NativeWorkflowError(
-            error.kind === 'empty-region' ? 'capture-empty-region' : 'capture-sources-unavailable',
-            `${error.message} Use Import or Paste instead.`,
-            error.kind !== 'empty-region',
-          );
-        throw new NativeWorkflowError(
-          'capture-sources-unavailable',
-          'The selected screen area could not be prepared. Use Import or Paste instead.',
-          true,
-        );
+        throwCapturePreparationError(error);
       }
       lastCaptureRegionMemory.remember(
         captured.map(({ display }) => display),
@@ -282,7 +288,7 @@ export function registerCaptureIpc(
       assertLiveCaptureAdmission(event, admission);
       const details = captureSourceDetails({
         selection,
-        windowId: outcome.mode === 'window' ? outcome.windowId : undefined,
+        windowId: outcome.windowId,
         windows: captureWindows,
         displays: captured.map(({ display }) => display),
       });
@@ -295,8 +301,7 @@ export function registerCaptureIpc(
         return { quickAccess: true as const, captureId };
       }
       if (!safeProjectPath || !input.collectionId) {
-        host.pendingCapturePng = png;
-        pendingCaptureSource = { details, capturedAt };
+        pendingCapture = { png, details, capturedAt };
         return { buffered: true as const, overlayAction: host.lastOverlayCommit };
       }
       const inserted = await insertCapturedPng(
@@ -325,26 +330,7 @@ export function registerCaptureIpc(
       .parse(args);
     assertLiveCaptureAdmission(event, admission);
     if (host.quickCaptureAccess?.enabled) host.quickCaptureAccess.store.assertCanCapture();
-    if (process.platform === 'linux')
-      throw new NativeWorkflowError(
-        'capture-unavailable',
-        'Screen capture is unavailable on Linux in this experimental release. Use Import or Paste instead.',
-      );
-    if (process.platform !== 'win32' && process.platform !== 'darwin')
-      throw new NativeWorkflowError(
-        'capture-unavailable',
-        'Screen capture is unavailable on this platform. Use Import or Paste instead.',
-      );
-    if (process.platform === 'darwin') {
-      const permission = systemPreferences.getMediaAccessStatus('screen');
-      if (permission === 'denied' || permission === 'restricted')
-        throw new NativeWorkflowError('capture-permission-denied', MAC_CAPTURE_PERMISSION_MESSAGE);
-    }
-    const safeProjectPath = await assertProjectPath(input.projectPath);
-    const beforeCapture = await readProjectMetadata(safeProjectPath);
-    const beforeCollection = beforeCapture.collections.find((item) => item.id === input.collectionId);
-    if (!beforeCollection)
-      throw new NativeWorkflowError('collection-not-found', 'Choose a collection before capturing.');
+    const safeProjectPath = (await capturePreflight(input))!;
     assertLiveCaptureAdmission(event, admission);
     const resolved = lastCaptureRegionMemory.resolve(screen.getAllDisplays());
     if (!resolved.ok)
@@ -362,61 +348,24 @@ export function registerCaptureIpc(
     try {
       await host.quickCaptureAccess?.suspend();
       if (wasVisible) await hideWindowForCapture(host.mainWindow);
-      let captured: CapturedDisplayImage[];
       const service = captureService();
-      try {
-        const stableCapture = await captureAllDisplaysWithStableGeometry(
-          resolved.displays,
-          (displays) => service.captureDisplays(displays),
-          () => screen.getAllDisplays(),
-        );
-        if (!stableCapture)
-          throw new NativeWorkflowError(
-            'capture-sources-unavailable',
-            'The display layout changed while the last area was being prepared. Capture a new area, or reconnect the displays.',
-            true,
-          );
-        captured = stableCapture;
-      } catch (error) {
-        if (error instanceof NativeWorkflowError) throw error;
-        if (error instanceof CaptureServiceError) {
-          if (process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('screen') !== 'granted')
-            throw new NativeWorkflowError('capture-permission-denied', MAC_CAPTURE_PERMISSION_MESSAGE);
-          throw new NativeWorkflowError(
-            error.kind === 'empty-region' ? 'capture-empty-region' : 'capture-sources-unavailable',
-            `${error.message} Use Import or Paste instead.`,
-            true,
-          );
-        }
-        throw new NativeWorkflowError(
-          'capture-sources-unavailable',
-          'The screen capture source could not be read. Use Import or Paste instead.',
-          true,
-        );
-      }
+      const captured = await captureStableDisplays(
+        service,
+        resolved.displays,
+        'The display layout changed while the last area was being prepared. Capture a new area, or reconnect the displays.',
+      );
       assertLiveCaptureAdmission(event, admission);
       let png: Buffer;
       try {
         png = service.compose(captured, resolved.selection);
       } catch (error) {
-        if (error instanceof CaptureServiceError)
-          throw new NativeWorkflowError(
-            error.kind === 'empty-region' ? 'capture-empty-region' : 'capture-sources-unavailable',
-            `${error.message} Use Import or Paste instead.`,
-            error.kind !== 'empty-region',
-          );
-        throw new NativeWorkflowError(
-          'capture-sources-unavailable',
-          'The selected screen area could not be prepared. Use Import or Paste instead.',
-          true,
-        );
+        throwCapturePreparationError(error);
       }
       lastCaptureRegionMemory.remember(
         captured.map(({ display }) => display),
         resolved.selection,
         'region',
       );
-      assertLiveCaptureAdmission(event, admission);
       const details = captureSourceDetails({
         selection: resolved.selection,
         windows: [],
@@ -461,17 +410,17 @@ export function registerCaptureIpc(
       const [input] = z
         .tuple([z.object({ projectPath: pathInput, collectionId: filenameSchema }).strict()])
         .parse(args);
-      const png = host.pendingCapturePng;
-      if (!png)
+      const safeProjectPath = await assertProjectPath(input.projectPath);
+      const capture = pendingCapture;
+      if (!capture)
         throw new NativeWorkflowError(
           'capture-failed',
           'The captured screenshot is no longer available. Capture the region again.',
         );
-      const safeProjectPath = await assertProjectPath(input.projectPath);
       const inserted = await insertCapturedPng(
         safeProjectPath,
         input.collectionId,
-        png,
+        capture.png,
         () => {
           if (
             event.sender.isDestroyed() ||
@@ -481,11 +430,10 @@ export function registerCaptureIpc(
           )
             throw new NativeWorkflowError('capture-cancelled', 'Screen capture cancelled.');
         },
-        pendingCaptureSource?.details,
-        pendingCaptureSource?.capturedAt,
+        capture.details,
+        capture.capturedAt,
       );
-      host.pendingCapturePng = null;
-      pendingCaptureSource = null;
+      pendingCapture = null;
       return inserted;
     },
     true,
@@ -494,7 +442,7 @@ export function registerCaptureIpc(
     'workflow:capture:discard-buffered',
     (_event, ...args) => {
       z.tuple([]).parse(args);
-      host.pendingCapturePng = null;
+      pendingCapture = null;
     },
     true,
   );

@@ -68,7 +68,6 @@ async function* projectSearchDocuments(
   readText: SearchDependencies['readText'],
   textLimit: number,
   unavailable: () => void,
-  checkCurrent: () => void,
 ): AsyncGenerator<ContentSearchDocument> {
   const identity = {
     projectPath,
@@ -86,7 +85,6 @@ async function* projectSearchDocuments(
   if (project.schemaVersion === 1 || project.schemaVersion === 2) return;
   const current = project as ProjectData;
   const text = async (relativePath: string, fallback: string) => {
-    checkCurrent();
     try {
       return await readText(projectPath, relativePath, textLimit);
     } catch {
@@ -95,7 +93,6 @@ async function* projectSearchDocuments(
     }
   };
   for (const collection of current.collections) {
-    checkCurrent();
     const location = { ...identity, collectionId: collection.id, collectionName: collection.name };
     yield {
       ...location,
@@ -104,7 +101,6 @@ async function* projectSearchDocuments(
       fields: { name: collection.name, context: collection.overallContext },
     };
     for (const item of orderedCollectionItems(current, collection.id)) {
-      checkCurrent();
       if (item.kind === 'screenshot') {
         yield {
           ...location,
@@ -163,7 +159,7 @@ export class WorkspaceContentSearch {
     }
     const generation = this.generation;
     const checkCurrent = () => {
-      if (generation !== this.generation || workspace !== this.workspace)
+      if (generation !== this.generation)
         throw new Error('Search changed while loading. Retry to search the current workspace.');
     };
     if (!input.query.trim()) return { results: [], warnings: [], totalMatches: 0 };
@@ -172,7 +168,7 @@ export class WorkspaceContentSearch {
     checkCurrent();
     if (!this.index) {
       const scan = this.build(workspace, generation).then((index) => {
-        if (generation === this.generation && workspace === this.workspace) this.index = index;
+        if (generation === this.generation) this.index = index;
       });
       this.scan = scan;
       try {
@@ -206,8 +202,7 @@ export class WorkspaceContentSearch {
   private async build(workspace: string, generation: number): Promise<SearchIndex> {
     await assertNoLinks(workspace);
     const checkCurrent = () => {
-      if (this.generation !== generation || this.workspace !== workspace)
-        throw new Error('Search workspace changed while indexing.');
+      if (this.generation !== generation) throw new Error('Search workspace changed while indexing.');
     };
     const { readText, limits } = this.dependencies;
     const documents: ContentSearchDocument[] = [];
@@ -255,7 +250,6 @@ export class WorkspaceContentSearch {
         readText,
         limits.textBytes,
         () => (unavailable += 1),
-        checkCurrent,
       )) {
         checkCurrent();
         const size =

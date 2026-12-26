@@ -4,7 +4,7 @@ export interface KoffiLibrary {
   func(name: string, result: string, parameters: readonly string[]): (...args: unknown[]) => unknown;
 }
 
-export interface KoffiModule {
+interface KoffiModule {
   load(name: string): KoffiLibrary;
 }
 

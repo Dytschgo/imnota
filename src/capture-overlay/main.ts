@@ -1,15 +1,11 @@
-import type { CaptureOverlayMode, CaptureRectangle } from '../shared/capture';
+import type {
+  CaptureOverlayMode,
+  CaptureRectangle,
+  CaptureOverlayPayload,
+  CaptureSelectionState,
+} from '../shared/capture';
 import { LAST_CAPTURE_REGION_UNAVAILABLE_MESSAGE } from '../shared/capture';
 import './style.css';
-
-interface CaptureSelectionState {
-  selection: CaptureRectangle | null;
-  complete: boolean;
-  actionsDisplayId: number | null;
-  mode: CaptureOverlayMode;
-  windowTitle: string | null;
-  windowMessage: string | null;
-}
 
 declare global {
   interface Window {
@@ -24,16 +20,7 @@ declare global {
       cancel(): Promise<void>;
       retakeAfter(delaySeconds: 3 | 5): Promise<void>;
       onCountdown(handler: (payload: { remainingSeconds: number }) => void): () => void;
-      onPayload(
-        handler: (payload: {
-          displayId: number;
-          displayBounds: CaptureRectangle;
-          imageDataUrl: string;
-          lastRegion: CaptureRectangle | null;
-          lastRegionAvailable: boolean;
-          quickAccess?: boolean;
-        }) => void,
-      ): () => void;
+      onPayload(handler: (payload: CaptureOverlayPayload) => void): () => void;
       onSelection(handler: (state: CaptureSelectionState) => void): () => void;
     };
   }
@@ -250,19 +237,15 @@ function setupRegionSelection() {
 
   function presentCapturedStill(imageDataUrl: string): void {
     let settled = false;
-    const succeed = () => {
+    const settle = (ready: boolean) => {
       if (settled) return;
       settled = true;
       freezeFrame.removeEventListener('load', succeed);
       freezeFrame.removeEventListener('error', fail);
-      void window.imnotaCapture.ready();
+      if (ready) void window.imnotaCapture.ready();
     };
-    const fail = () => {
-      if (settled) return;
-      settled = true;
-      freezeFrame.removeEventListener('load', succeed);
-      freezeFrame.removeEventListener('error', fail);
-    };
+    const succeed = () => settle(true);
+    const fail = () => settle(false);
     freezeFrame.addEventListener('load', succeed);
     freezeFrame.addEventListener('error', fail);
     freezeFrame.src = imageDataUrl;

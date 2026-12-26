@@ -27,7 +27,9 @@ export function registerPreferenceIpc(router: IpcRouter, host: IpcHost): void {
     async (_event, ...args) => {
       const [input] = z.tuple([preferenceSettingsUpdateSchema]).parse(args);
       const captureBinding = input.shortcuts?.bindings?.['capture.region'];
-      if (captureBinding != null && !toElectronAccelerator(captureBinding))
+      // Settings sends every binding, so an older unsupported key must not block other changes.
+      const savedBinding = host.preferenceSettingsResult.settings.shortcuts.bindings['capture.region'];
+      if (captureBinding != null && captureBinding !== savedBinding && !toElectronAccelerator(captureBinding))
         throw new Error(
           'Capture screen area requires a key supported by the operating system. Choose an ASCII key or a standard function or navigation key.',
         );

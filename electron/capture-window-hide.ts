@@ -32,10 +32,7 @@ export async function hideWindowForCapture(
   }
   window.setOpacity(0);
   await new Promise<void>((resolve) => {
-    let done = false;
     const finish = () => {
-      if (done) return;
-      done = true;
       window.removeListener('hide', finish);
       resolve();
     };
@@ -47,7 +44,6 @@ export async function hideWindowForCapture(
   return true;
 }
 
-/** Bring a window hidden for capture back with full opacity. */
 export function restoreWindowAfterCapture(window: HideableWindow | null | undefined): void {
   if (!window || window.isDestroyed()) return;
   window.show();

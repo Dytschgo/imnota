@@ -189,13 +189,7 @@ export const nativeClipboard = {
             }
           : {}),
       });
-      const files = await (async () => {
-        try {
-          return await readWindowsClipboardFilesWhenAvailable(owner);
-        } catch {
-          return [];
-        }
-      })();
+      const files = await readWindowsClipboardFilesWhenAvailable(owner).catch(() => []);
       const filesMatch =
         files.length === pair.length &&
         files.every((file, index) => path.resolve(file).toLowerCase() === pair[index].toLowerCase());

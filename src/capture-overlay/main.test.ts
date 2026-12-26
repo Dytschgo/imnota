@@ -1,5 +1,10 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import type { CaptureOverlayMode, CaptureRectangle } from '../shared/capture';
+import type {
+  CaptureOverlayMode,
+  CaptureRectangle,
+  CaptureOverlayPayload,
+  CaptureSelectionState,
+} from '../shared/capture';
 import {
   LAST_CAPTURE_REGION_UNAVAILABLE_MESSAGE,
   WINDOW_CAPTURE_UNAVAILABLE_MESSAGE,
@@ -17,16 +22,7 @@ function pointer(
   target.dispatchEvent(event);
 }
 
-function selectionState(
-  partial: Partial<{
-    selection: CaptureRectangle | null;
-    complete: boolean;
-    actionsDisplayId: number | null;
-    mode: CaptureOverlayMode;
-    windowTitle: string | null;
-    windowMessage: string | null;
-  }> = {},
-) {
+function selectionState(partial: Partial<CaptureSelectionState> = {}) {
   return {
     selection: null,
     complete: false,
@@ -41,20 +37,9 @@ function selectionState(
 const STILL = 'data:image/png;base64,cG5n';
 
 async function setup(
-  displayId = 2,
-  displayBounds = { x: 0, y: 0, width: 800, height: 600 },
   extra: { lastRegion?: CaptureRectangle | null; lastRegionAvailable?: boolean; quickAccess?: boolean } = {},
 ) {
-  let payloadHandler:
-    | ((payload: {
-        displayId: number;
-        displayBounds: CaptureRectangle;
-        imageDataUrl: string;
-        lastRegion: CaptureRectangle | null;
-        lastRegionAvailable: boolean;
-        quickAccess?: boolean;
-      }) => void)
-    | undefined;
+  let payloadHandler: ((payload: CaptureOverlayPayload) => void) | undefined;
   let selectionHandler: ((state: ReturnType<typeof selectionState>) => void) | undefined;
   window.imnotaCapture.onPayload = vi.fn((handler) => {
     payloadHandler = handler;
@@ -71,8 +56,8 @@ async function setup(
   surface.hasPointerCapture = () => true;
   surface.releasePointerCapture = vi.fn();
   payloadHandler!({
-    displayId,
-    displayBounds,
+    displayId: 2,
+    displayBounds: { x: 0, y: 0, width: 800, height: 600 },
     imageDataUrl: STILL,
     lastRegion: extra.lastRegion ?? null,
     lastRegionAvailable: extra.lastRegionAvailable ?? extra.lastRegion != null,
@@ -102,7 +87,7 @@ beforeEach(() => {
 });
 
 it.each([false, true])('labels capture completion honestly when quick access is %s', async (quickAccess) => {
-  const { selectionHandler } = await setup(2, { x: 0, y: 0, width: 800, height: 600 }, { quickAccess });
+  const { selectionHandler } = await setup({ quickAccess });
   selectionHandler(
     selectionState({
       selection: { x: 10, y: 10, width: 200, height: 100 },
@@ -169,7 +154,7 @@ it('reports uncapped pointer-capture coordinates for a cross-monitor reverse dra
 });
 
 it('continues a pressed drag routed in from another display overlay', async () => {
-  const { surface } = await setup(2, { x: 0, y: 0, width: 800, height: 600 });
+  const { surface } = await setup();
   pointer(surface, 'pointermove', 40, 50, { buttons: 1 });
   pointer(surface, 'pointerup', 60, 70, { button: 0 });
   expect(window.imnotaCapture.pointer).toHaveBeenNthCalledWith(1, {
@@ -183,7 +168,7 @@ it('continues a pressed drag routed in from another display overlay', async () =
 });
 
 it('draws only this display intersection and saves the coordinated selection once', async () => {
-  const { selectionHandler } = await setup(2, { x: 0, y: 0, width: 800, height: 600 });
+  const { selectionHandler } = await setup();
   selectionHandler(
     selectionState({
       selection: { x: -200, y: -100, width: 500, height: 250 },
@@ -203,7 +188,7 @@ it('draws only this display intersection and saves the coordinated selection onc
 });
 
 it('asks for a fresh capture after 3 or 5 seconds from the toolbar timer', async () => {
-  await setup(2, { x: 0, y: 0, width: 800, height: 600 });
+  await setup();
   const timer = document.querySelector('.capture-timer')!;
   expect(timer.getAttribute('role')).toBe('group');
   document.querySelector<HTMLButtonElement>('[data-delay="5"]')!.click();
@@ -214,7 +199,7 @@ it('asks for a fresh capture after 3 or 5 seconds from the toolbar timer', async
 });
 
 it('copies the image without saving and can annotate instead of save', async () => {
-  const { selectionHandler } = await setup(2, { x: 0, y: 0, width: 800, height: 600 });
+  const { selectionHandler } = await setup();
   selectionHandler(
     selectionState({
       selection: { x: 10, y: 10, width: 40, height: 40 },
@@ -277,7 +262,7 @@ it('explains when windows cannot be identified and keeps Area available', async 
 });
 
 it('selects the full display without a drag and saves once', async () => {
-  const { selectionHandler } = await setup(2, { x: 0, y: 0, width: 800, height: 600 });
+  const { selectionHandler } = await setup();
   document.querySelector<HTMLButtonElement>('[data-mode=display]')!.click();
   expect(window.imnotaCapture.setMode).toHaveBeenCalledWith('display');
   selectionHandler(
@@ -306,14 +291,10 @@ it('keeps Last region disabled until this session has a region on this display',
 });
 
 it('applies the last region from the overlay when this display has one', async () => {
-  await setup(
-    2,
-    { x: 0, y: 0, width: 800, height: 600 },
-    {
-      lastRegion: { x: 20, y: 30, width: 200, height: 150 },
-      lastRegionAvailable: true,
-    },
-  );
+  await setup({
+    lastRegion: { x: 20, y: 30, width: 200, height: 150 },
+    lastRegionAvailable: true,
+  });
   const button = document.querySelector<HTMLButtonElement>('[data-action=last-region]')!;
   const still = document.querySelector<HTMLImageElement>('.capture-freeze-frame')!;
   expect(still.getAttribute('src')).toBe(STILL);

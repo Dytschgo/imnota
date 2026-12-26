@@ -106,16 +106,7 @@ export function registerPromptExportIpc(router: IpcRouter, host: IpcHost): void 
             .strict(),
         ])
         .parse(args);
-      // The export worker owns this method's optional fifth argument; keep this worktree
-      // compatible with the pre-integration class type while forwarding the validated assets.
-      const writeWithSources = host.promptBundleWorkflow!.write.bind(host.promptBundleWorkflow!) as (
-        sessionId: string,
-        bundleNumber: number,
-        pngDataUrl: string | undefined,
-        markdown: string,
-        sourceAssets?: readonly { filename: string; source: string }[],
-      ) => Promise<unknown>;
-      return writeWithSources(
+      return host.promptBundleWorkflow!.write(
         input.sessionId,
         input.bundleNumber,
         input.pngDataUrl,

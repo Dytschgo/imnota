@@ -1,11 +1,10 @@
 import type { PromptExportBundleContent } from '../src/shared/workflow-bridge.js';
 import type { HostedShareArtifacts } from './hosted-share-client.js';
 import { NativeWorkflowError } from './workflow-errors.js';
+import { HOSTED_BUNDLE_COUNT, HOSTED_IMAGE_PIXELS } from '../src/shared/hosted-share-limits.js';
 
-const MAX_BUNDLES = 20;
 const MAX_DIMENSION = 10_000;
 const MAX_PIXELS = 16_000_000;
-const MAX_BUNDLE_PIXELS = 64_000_000;
 const MAX_TITLE_CHARACTERS = 200;
 const FALLBACK_TITLE = 'Imnota prompt';
 
@@ -13,7 +12,7 @@ export interface HostedShareBundleReader {
   read(sessionId: string, bundleNumber: number): Promise<PromptExportBundleContent>;
 }
 
-export interface NormalizedHostedPng {
+interface NormalizedHostedPng {
   width: number;
   height: number;
   dataBase64: string;
@@ -53,7 +52,7 @@ export async function collectHostedShareArtifacts(
   normalizePng: NormalizeHostedPng,
 ): Promise<HostedShareArtifacts> {
   const unique = [...new Set(bundleNumbers)].sort((left, right) => left - right);
-  if (unique.length === 0 || unique.length > MAX_BUNDLES)
+  if (unique.length === 0 || unique.length > HOSTED_BUNDLE_COUNT)
     throw new NativeWorkflowError('invalid-input', 'Choose between 1 and 20 finalized prompt bundles.');
   if (unique.length !== bundleNumbers.length)
     throw new NativeWorkflowError('invalid-input', 'Each finalized prompt bundle can be shared once.');
@@ -88,7 +87,7 @@ export async function collectHostedShareArtifacts(
         'A finalized PNG exceeds the hosted-sharing limit of 16 million pixels and 10,000 pixels per side.',
       );
     totalPixels += normalized.width * normalized.height;
-    if (totalPixels > MAX_BUNDLE_PIXELS)
+    if (totalPixels > HOSTED_IMAGE_PIXELS)
       throw new NativeWorkflowError(
         'invalid-input',
         'The finalized PNGs exceed the hosted-sharing aggregate limit of 64 million pixels.',

@@ -15,7 +15,7 @@ export type ScreenshotImportHost = Pick<
   | 'nextScreenshotPosition'
   | 'readProjectMutationBaseline'
   | 'uniqueStoredName'
-> & { discardFileTransaction(projectPath: string, token: string): Promise<void> };
+> & { discardFileTransaction(projectPath: string, token: string): Promise<unknown> };
 
 /**
  * Add one image through the save journal that screen capture uses. An interrupted import is

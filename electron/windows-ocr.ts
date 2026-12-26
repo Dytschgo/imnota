@@ -1,3 +1,4 @@
+import type { CaptureRectangle } from '../src/shared/capture.js';
 import { execFile as execFileCallback } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -47,21 +48,14 @@ export const WINDOWS_OCR_SCRIPT = [
   '[Console]::Out.Write($result.Text)',
 ].join('\n');
 
-export interface WindowsOcrExecResult {
+interface WindowsOcrExecResult {
   stdout: string;
-  stderr?: string;
 }
 
-export interface OcrCropRect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
+export type OcrCropRect = CaptureRectangle;
 
 export interface WindowsOcrHost {
   platform?: NodeJS.Platform;
-  timeoutMs?: number;
   powershellPath?: string;
   crop?: OcrCropRect;
   cropPng?(png: Uint8Array, crop: OcrCropRect): Uint8Array;
@@ -90,7 +84,6 @@ function windowsPowershellPath(): string {
 }
 
 export function decodePngDataUrlForOcr(pngDataUrl: string): Uint8Array | undefined {
-  if (typeof pngDataUrl !== 'string' || pngDataUrl.length > MAX_OCR_DATA_URL_CHARACTERS) return undefined;
   const png = decodePngDataUrl(pngDataUrl, MAX_OCR_DATA_URL_CHARACTERS);
   return png && png.length <= MAX_OCR_PNG_BYTES && hasPngSignature(png) ? png : undefined;
 }
@@ -121,7 +114,6 @@ export async function recognizePngWithWindowsOcr(
   );
   const pngPath = path.join(directory, 'source.png');
   const scriptPath = path.join(directory, 'recognize.ps1');
-  const timeoutMs = host.timeoutMs ?? WINDOWS_OCR_TIMEOUT_MS;
   try {
     const writeFile = host.writeFile ?? ((filePath, contents) => fs.writeFile(filePath, contents));
     await writeFile(pngPath, bytes);
@@ -139,11 +131,11 @@ export async function recognizePngWithWindowsOcr(
         '-File',
         scriptPath,
         pngPath,
-        String(timeoutMs),
+        String(WINDOWS_OCR_TIMEOUT_MS),
       ],
-      { timeout: timeoutMs, windowsHide: true, encoding: 'utf8' },
+      { timeout: WINDOWS_OCR_TIMEOUT_MS, windowsHide: true, encoding: 'utf8' },
     );
-    return String(stdout ?? '')
+    return stdout
       .replace(/^\uFEFF/, '')
       .replace(/\r\n?/g, '\n')
       .trim();

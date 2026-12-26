@@ -1,17 +1,22 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import type {
+  PromptExportBundleManifest,
+  PromptExportSessionInfo,
+  PromptExportSourceAsset,
+} from '../src/shared/workflow-bridge.js';
 import { validatePng, type PngValidationFailure } from '../src/shared/png.js';
 import { portableFilename } from '../src/shared/utils.js';
 import { assertNoLinks, atomicWrite, isWithin } from './files.js';
 import { filesystemFailure, NativeWorkflowError } from './workflow-errors.js';
 
 export const MAX_PROMPT_BUNDLE_PNG_BYTES = 100_000_000;
-export const MAX_PROMPT_BUNDLE_PNG_EDGE = 16_384;
-export const MAX_PROMPT_BUNDLE_PNG_PIXELS = 64_000_000;
+const MAX_PROMPT_BUNDLE_PNG_EDGE = 16_384;
+const MAX_PROMPT_BUNDLE_PNG_PIXELS = 64_000_000;
 export const MAX_PROMPT_BUNDLE_MARKDOWN_CHARACTERS = 2_000_000;
 export const MAX_PROMPT_BUNDLE_MARKDOWN_BYTES = 8_000_000;
-export const MAX_PROMPT_BUNDLE_SOURCE_BYTES = 20_000_000;
+const MAX_PROMPT_BUNDLE_SOURCE_BYTES = 20_000_000;
 const MAX_TIMESTAMP_ATTEMPTS = 86_400;
 const MAX_OWNERSHIP_RECORD_BYTES = 4_096;
 const MAX_RECOVERY_ENTRIES = 10_000;
@@ -19,7 +24,7 @@ const OWNERSHIP_RECORD_FILENAME = '.imnota-prompt-export.json';
 const OWNERSHIP_RECORD_KIND = 'imnota-prompt-export-session';
 const WINDOWS_FRIENDLY_PATH_UNITS = 240;
 
-export interface StartPromptBundleSessionInput {
+interface StartPromptBundleSessionInput {
   /** Main integration must first authorize project membership and collection ownership. */
   projectPath: string;
   collectionId: string;
@@ -27,27 +32,13 @@ export interface StartPromptBundleSessionInput {
   bundles: readonly PromptBundleManifestItem[];
 }
 
-export interface PromptBundleManifestItem {
-  bundleNumber: number;
-  /** False reserves a Markdown-only bundle and intentionally no PNG file. */
-  hasImage?: boolean;
-  width: number;
-  height: number;
-}
+export type PromptBundleManifestItem = PromptExportBundleManifest;
 
-export interface PromptBundleSourceAsset {
-  filename: string;
-  source: string;
-}
+export type PromptBundleSourceAsset = PromptExportSourceAsset;
 
-export interface PromptBundleSessionInfo {
-  sessionId: string;
-  collectionId: string;
-  timestamp: string;
-  setName: string;
-}
+export type PromptBundleSessionInfo = PromptExportSessionInfo;
 
-export interface CommitPromptBundleInput {
+interface CommitPromptBundleInput {
   sessionId: string;
   bundleNumber: number;
   png?: Uint8Array;
@@ -74,7 +65,7 @@ export interface FinalizedPromptBundleSession {
   warnings: string[];
 }
 
-export interface FinishPromptBundleSessionOptions {
+interface FinishPromptBundleSessionOptions {
   /** Optional inspection artifact. It is never used by the primary clipboard action. */
   masterMarkdown?: string;
 }
@@ -97,8 +88,6 @@ type PromptBundleStoreOptions = Pick<PromptBundleStoreDependencies, 'validateDec
 
 interface StoredSession {
   sessionId: string;
-  collectionId: string;
-  timestamp: string;
   setName: string;
   exportsDirectory: string;
   stagingDirectory: string;
@@ -145,17 +134,7 @@ export function sanitizePromptCollectionName(value: string): string {
     .replace(/\s+/g, ' ')
     .replace(/^[. ]+|[. ]+$/g, '');
   if (!clean) clean = 'Untitled collection';
-  clean = Array.from(clean)
-    .slice(0, 120)
-    .join('')
-    .replace(/[. ]+$/g, '');
-  return portableFilename(clean || 'Untitled collection');
-}
-
-function maximumPublishedPath(exportsDirectory: string, setName: string): string {
-  const bundlePath = path.join(exportsDirectory, setName, `${setName} - 999.png`);
-  const overviewPath = path.join(exportsDirectory, setName, `${setName} - overview.md`);
-  return bundlePath.length >= overviewPath.length ? bundlePath : overviewPath;
+  return portableFilename(Array.from(clean).slice(0, 120).join(''));
 }
 
 export function budgetPromptCollectionName(
@@ -173,7 +152,8 @@ export function budgetPromptCollectionName(
     const candidate = characters.join('').replace(/[. ]+$/g, '');
     if (candidate) {
       const setName = `${candidate} - ${timestamp}`;
-      if (maximumPublishedPath(exportsDirectory, setName).length <= maximumPathUnits) return candidate;
+      if (path.join(exportsDirectory, setName, `${setName} - overview.md`).length <= maximumPathUnits)
+        return candidate;
     }
     characters.pop();
   }
@@ -191,12 +171,6 @@ export function formatPromptTimestamp(date: Date): string {
   if (Number.isNaN(date.getTime()))
     throw new NativeWorkflowError('invalid-input', 'Export timestamp is invalid.');
   return `${two(date.getFullYear() % 100)}${two(date.getMonth() + 1)}${two(date.getDate())}-${two(date.getHours())}${two(date.getMinutes())}${two(date.getSeconds())}`;
-}
-
-function bundleSuffix(bundleNumber: number): string {
-  if (!Number.isSafeInteger(bundleNumber) || bundleNumber < 1 || bundleNumber > 999)
-    throw new NativeWorkflowError('invalid-input', 'Bundle number must be between 1 and 999.');
-  return String(bundleNumber).padStart(2, '0');
 }
 
 function promptBundlePngMessage(failure: PngValidationFailure): string {
@@ -231,8 +205,6 @@ export function validatePromptBundlePng(
   png: Uint8Array,
   expected: Pick<PromptBundleManifestItem, 'width' | 'height'>,
 ): void {
-  if (!(png instanceof Uint8Array))
-    throw new NativeWorkflowError('invalid-input', 'Prompt PNG is empty, damaged, or too large to store.');
   const result = validatePng(png, {
     minBytes: 57,
     maxBytes: MAX_PROMPT_BUNDLE_PNG_BYTES,
@@ -295,12 +267,7 @@ function defaultProcessAlive(processId: number): boolean {
 }
 
 function parseOwnershipRecord(value: string): PromptBundleOwnershipRecord | undefined {
-  let candidate: unknown;
-  try {
-    candidate = JSON.parse(value);
-  } catch {
-    return undefined;
-  }
+  const candidate: unknown = JSON.parse(value);
   if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return undefined;
   const record = candidate as Record<string, unknown>;
   if (
@@ -314,13 +281,9 @@ function parseOwnershipRecord(value: string): PromptBundleOwnershipRecord | unde
     (record.ownerProcessId as number) < 1
   )
     return undefined;
-  try {
-    validatePathSegment(record.sessionId, 'Session ID');
-    validatePathSegment(record.collectionId, 'Collection ID');
-    validatePathSegment(record.setName, 'Export set name');
-  } catch {
-    return undefined;
-  }
+  validatePathSegment(record.sessionId, 'Session ID');
+  validatePathSegment(record.collectionId, 'Collection ID');
+  validatePathSegment(record.setName, 'Export set name');
   return record as unknown as PromptBundleOwnershipRecord;
 }
 
@@ -349,10 +312,20 @@ async function readOwnershipRecord(filePath: string): Promise<PromptBundleOwners
   }
 }
 
+async function assertStagingInsideExports(exportsDirectory: string, stagingDirectory: string): Promise<void> {
+  const [realExports, realStaging] = await Promise.all([
+    fs.realpath(exportsDirectory),
+    fs.realpath(stagingDirectory),
+  ]);
+  if (!isWithin(realExports, realStaging) || realExports === realStaging)
+    throw new NativeWorkflowError(
+      'linked-path',
+      'Prompt staging directory escaped its collection exports folder.',
+    );
+}
+
 function sameOwnershipRecord(left: PromptBundleOwnershipRecord, right: PromptBundleOwnershipRecord): boolean {
   return (
-    left.kind === right.kind &&
-    left.version === right.version &&
     left.sessionId === right.sessionId &&
     left.collectionId === right.collectionId &&
     left.setName === right.setName &&
@@ -533,15 +506,7 @@ export class PromptBundleStore {
       await assertNoLinks(stagingDirectory);
       await fs.mkdir(stagingDirectory, { recursive: false });
       createdStaging = true;
-      const [realExports, realStaging] = await Promise.all([
-        fs.realpath(exportsDirectory),
-        fs.realpath(stagingDirectory),
-      ]);
-      if (!isWithin(realExports, realStaging) || realExports === realStaging)
-        throw new NativeWorkflowError(
-          'linked-path',
-          'Prompt staging directory escaped its collection exports folder.',
-        );
+      await assertStagingInsideExports(exportsDirectory, stagingDirectory);
       const reservationRecord = await readOwnershipRecord(reservationPath);
       if (!reservationRecord)
         throw new NativeWorkflowError('io-failure', 'Prompt export ownership reservation is invalid.');
@@ -558,8 +523,6 @@ export class PromptBundleStore {
 
     this.sessions.set(sessionId, {
       sessionId,
-      collectionId,
-      timestamp,
       setName,
       exportsDirectory,
       stagingDirectory,
@@ -580,8 +543,7 @@ export class PromptBundleStore {
   private async recoverOwnedSessions(exportsDirectory: string, collectionId: string): Promise<void> {
     const entries = await fs.readdir(exportsDirectory, { withFileTypes: true });
     for (const entry of entries) {
-      if (!entry.name.startsWith('.prompt-staging-') || !entry.isDirectory() || entry.isSymbolicLink())
-        continue;
+      if (!entry.name.startsWith('.prompt-staging-') || !entry.isDirectory()) continue;
       const sessionId = entry.name.slice('.prompt-staging-'.length);
       if (!/^[a-zA-Z0-9_-]+$/.test(sessionId) || this.sessions.has(sessionId)) continue;
       const stagingDirectory = path.join(exportsDirectory, entry.name);
@@ -657,14 +619,8 @@ export class PromptBundleStore {
         `Text-only Prompt ${input.bundleNumber} must not include a PNG.`,
       );
     if (input.png) validatePromptBundlePng(input.png, expected);
-    if (
-      typeof input.markdown !== 'string' ||
-      !input.markdown.trim() ||
-      input.markdown.length > MAX_PROMPT_BUNDLE_MARKDOWN_CHARACTERS ||
-      Buffer.byteLength(input.markdown, 'utf8') > MAX_PROMPT_BUNDLE_MARKDOWN_BYTES
-    )
+    if (!input.markdown.trim() || input.markdown.length > MAX_PROMPT_BUNDLE_MARKDOWN_CHARACTERS)
       throw new NativeWorkflowError('invalid-input', 'Prompt Markdown is empty or too large to store.');
-    const suffix = bundleSuffix(input.bundleNumber);
     return await this.enqueue(session, async () => {
       if (session.cancelRequested)
         throw new NativeWorkflowError('session-cancelled', 'Prompt export was cancelled.');
@@ -675,20 +631,12 @@ export class PromptBundleStore {
         throw new NativeWorkflowError('session-cancelled', 'Prompt export was cancelled.');
       if (session.completed.has(input.bundleNumber))
         throw new NativeWorkflowError('invalid-input', `Prompt ${input.bundleNumber} is already stored.`);
-      const base = `${session.setName} - ${suffix}`;
+      const base = `${session.setName} - ${two(input.bundleNumber)}`;
       const pngFilename = hasImage ? `${base}.png` : '';
       const markdownFilename = `${base}.md`;
       const pngPath = hasImage ? path.join(session.stagingDirectory, pngFilename) : undefined;
       const markdownPath = path.join(session.stagingDirectory, markdownFilename);
-      const [realExports, realStaging] = await Promise.all([
-        fs.realpath(session.exportsDirectory),
-        fs.realpath(session.stagingDirectory),
-      ]);
-      if (!isWithin(realExports, realStaging) || realExports === realStaging)
-        throw new NativeWorkflowError(
-          'linked-path',
-          'Prompt staging directory escaped its collection exports folder.',
-        );
+      await assertStagingInsideExports(session.exportsDirectory, session.stagingDirectory);
       await assertNoLinks(session.stagingDirectory);
       if (pngPath) await assertNoLinks(pngPath);
       await assertNoLinks(markdownPath);
@@ -808,11 +756,7 @@ export class PromptBundleStore {
       const filename = validatePathSegment(asset.filename, 'Source filename');
       if (!filename.endsWith('.json'))
         throw new NativeWorkflowError('invalid-input', 'Drawing source filename must end in .json.');
-      if (
-        typeof asset.source !== 'string' ||
-        !asset.source.trim() ||
-        Buffer.byteLength(asset.source, 'utf8') > MAX_PROMPT_BUNDLE_SOURCE_BYTES
-      )
+      if (!asset.source.trim() || Buffer.byteLength(asset.source, 'utf8') > MAX_PROMPT_BUNDLE_SOURCE_BYTES)
         throw new NativeWorkflowError('invalid-input', 'Drawing source is empty or too large to store.');
       const prior = session.sourceAssets.get(filename) ?? addedSources.get(filename);
       if (prior !== undefined) {
@@ -872,10 +816,8 @@ export class PromptBundleStore {
       }
       if (options.masterMarkdown !== undefined) {
         if (
-          typeof options.masterMarkdown !== 'string' ||
           !options.masterMarkdown.trim() ||
-          options.masterMarkdown.length > MAX_PROMPT_BUNDLE_MARKDOWN_CHARACTERS ||
-          Buffer.byteLength(options.masterMarkdown, 'utf8') > MAX_PROMPT_BUNDLE_MARKDOWN_BYTES
+          options.masterMarkdown.length > MAX_PROMPT_BUNDLE_MARKDOWN_CHARACTERS
         )
           warnings.push('Master overview was not stored because it was empty or too large.');
         else {
@@ -895,15 +837,7 @@ export class PromptBundleStore {
       }
       await assertNoLinks(session.stagingDirectory);
       await assertNoLinks(session.finalDirectory);
-      const [realExports, realStaging] = await Promise.all([
-        fs.realpath(session.exportsDirectory),
-        fs.realpath(session.stagingDirectory),
-      ]);
-      if (!isWithin(realExports, realStaging) || realExports === realStaging)
-        throw new NativeWorkflowError(
-          'linked-path',
-          'Prompt staging directory escaped its collection exports folder.',
-        );
+      await assertStagingInsideExports(session.exportsDirectory, session.stagingDirectory);
       if (await fs.stat(session.finalDirectory).catch(() => null)) {
         warnings.push(
           'The reserved destination appeared before publication. Complete bundle pairs remain in the reported recovery folder; nothing was overwritten.',

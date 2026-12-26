@@ -49,14 +49,9 @@ describe('capture delay', () => {
     const ticks: number[] = [];
     const session = new CaptureDelaySession(seconds, clock.timer, (remaining) => ticks.push(remaining));
     expect(ticks).toEqual([seconds]);
-    if (seconds === 3) {
-      for (let elapsed = 1; elapsed < seconds; elapsed += 1) {
-        clock.advance(1000);
-        expect(ticks).toEqual(Array.from({ length: elapsed + 1 }, (_, index) => seconds - index));
-      }
-    } else {
-      clock.advance((seconds - 1) * 1000);
-      expect(ticks).toEqual(Array.from({ length: seconds }, (_, index) => seconds - index));
+    for (let elapsed = 1; elapsed < seconds; elapsed += 1) {
+      clock.advance(1000);
+      expect(ticks).toEqual(Array.from({ length: elapsed + 1 }, (_, index) => seconds - index));
     }
     clock.advance(1000);
     await expect(session.result).resolves.toBe('elapsed');
