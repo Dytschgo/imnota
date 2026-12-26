@@ -4,13 +4,14 @@ import {
   NOTE_BADGE_GAP,
   NOTE_BADGE_HEIGHT,
   noteBadgeWidth,
+  normalizeAnnotationBounds,
   textAnnotationLayout,
   type TextWidthMeasurer,
 } from '../shared/annotation-geometry';
 import { EXPORT_SAFETY_MARGIN, expandedExportBounds, exportBounds, type ImageBounds } from '../shared/crop';
 import type { Annotation, ImagePayload } from '../shared/types';
 import { createBrowserTextMeasurer, exportContrastColor } from './canvas/annotation-layout';
-import { pixelatedRegion } from './pixelate';
+import { pixelatedRegion, pixelationSample } from './pixelate';
 
 export interface AnnotatedImageRender {
   dataUrl: string;
@@ -156,12 +157,11 @@ function addPixelation(
   layer: Konva.Layer,
   bitmap: HTMLImageElement,
   annotation: Annotation,
-  image: ImagePayload,
   bounds: ImageBounds,
   sourceBounds: ImageBounds,
   surfaces: HTMLCanvasElement[],
 ) {
-  const sampledBounds = exportBounds(image.width, image.height, [{ ...annotation, kind: 'crop' }]);
+  const { bounds: sampledBounds } = pixelationSample(bitmap, annotation);
   const group = new Konva.Group({
     clipX: sourceBounds.x - bounds.x,
     clipY: sourceBounds.y - bounds.y,
@@ -388,11 +388,28 @@ function addAnnotation(
       addStep(layer, annotation, bounds);
       return;
     case 'pixelate':
-      addPixelation(layer, bitmap, annotation, image, bounds, sourceBounds, surfaces);
+      addPixelation(layer, bitmap, annotation, bounds, sourceBounds, surfaces);
       return;
-    case 'blur':
-      layer.add(new Konva.Rect({ ...config, width, height, fill: '#0b0d12', opacity: 1 }));
+    case 'blur': {
+      const mask = annotation.rotation
+        ? null
+        : exportBounds(image.width, image.height, [
+            { ...normalizeAnnotationBounds(annotation), kind: 'crop' },
+          ]);
+      layer.add(
+        new Konva.Rect({
+          ...config,
+          width,
+          height,
+          ...(mask
+            ? { x: mask.x - bounds.x, y: mask.y - bounds.y, width: mask.width, height: mask.height }
+            : {}),
+          fill: '#0b0d12',
+          opacity: 1,
+        }),
+      );
       return;
+    }
     default:
       layer.add(
         new Konva.Rect({

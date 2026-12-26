@@ -210,7 +210,7 @@ export function CollectionControls({
       const createdId = action === 'create' ? snapshot.project.collections.at(-1)?.id : undefined;
       await (onSnapshot ?? ((next) => store.setProject(next)))(
         snapshot,
-        createdId ? undefined : (store.activeScreenshotId ?? undefined),
+        createdId ? undefined : (useAppStore.getState().activeScreenshotId ?? undefined),
       );
       if (createdId) await (onSelectCollection ?? ((id) => store.setActiveCollection(id)))(createdId);
       if (action === 'rename') closeRename();
@@ -396,7 +396,7 @@ export function CollectionControls({
           }}
         />
       </details>
-      {error && (
+      {error && !renaming && (
         <p className="modal-error" role="alert">
           {error}
         </p>
@@ -421,6 +421,11 @@ export function CollectionControls({
               value={name}
               onChange={(event) => setName(event.target.value)}
             />
+            {error && (
+              <p className="modal-error" role="alert">
+                {error}
+              </p>
+            )}
             <div className="modal-actions">
               <Button type="button" variant="ghost" disabled={busy} onClick={closeRename}>
                 Cancel

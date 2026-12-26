@@ -77,8 +77,9 @@ export function QuickCaptures() {
     const card = state.cards.find((item) => item.id === id);
     if (!card) return;
     requestedEditor.current = id;
+    if (editor) return;
     void annotate(card);
-  }, [state.editorCaptureId, state.cards]);
+  }, [state.editorCaptureId, state.cards, editor]);
 
   if (editor)
     return (

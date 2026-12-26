@@ -53,6 +53,8 @@ export function useContentPersistence(options: Options) {
       draft.current = null;
       setContent(null);
       setLoading(false);
+      setError('');
+      setSaveState('saved');
       return;
     }
     // An authoritative snapshot after our own save must not overwrite newer typing.
@@ -133,7 +135,11 @@ export function useContentPersistence(options: Options) {
             current.savedVersion = pending.version;
             current.pendingAdoption = undefined;
             if (draft.current === current) setContent(current.content);
-            setError('');
+            setError(
+              pending.saved.conflictCreated
+                ? 'External edits were preserved. Your changes were saved as an excluded conflict copy.'
+                : '',
+            );
             continue;
           }
           if (!(await callbacks.current.beforeSave()))
@@ -241,6 +247,9 @@ export function useContentPersistence(options: Options) {
     reset() {
       draft.current = null;
       setContent(null);
+      setError('');
+      setSaveState('saved');
+      setLoading(false);
       setGeneration(0);
       setReloadGeneration((value) => value + 1);
     },

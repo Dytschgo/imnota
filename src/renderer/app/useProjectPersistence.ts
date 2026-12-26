@@ -611,6 +611,8 @@ export function useProjectPersistence({
     const identity = ++loadIdentity.current;
     if (!snapshot || !activeScreenshot || !activeKey) {
       setDraft(null);
+      setFailedLoadKey(null);
+      if (!hasDirtyDrafts()) setSaveState('saved');
       evictCleanDrafts();
       return;
     }
@@ -670,7 +672,16 @@ export function useProjectPersistence({
         setSaveState('error');
         setError(workflowMessage(reason, 'The screenshot could not be loaded.'));
       });
-  }, [activeKey, activeScreenshot, evictCleanDrafts, loadAttempt, setCurrentDraft, setError, snapshot]);
+  }, [
+    activeKey,
+    activeScreenshot,
+    evictCleanDrafts,
+    hasDirtyDrafts,
+    loadAttempt,
+    setCurrentDraft,
+    setError,
+    snapshot,
+  ]);
 
   const saveKey = useCallback(
     (key: string): Promise<boolean> => {

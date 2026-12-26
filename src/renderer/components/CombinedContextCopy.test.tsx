@@ -42,7 +42,7 @@ it('names missing Markdown after image-only retention', async () => {
   render(<CombinedContextCopy markdown="# Brief" images={images} onBusyChange={() => undefined} />);
   fireEvent.click(screen.getByRole('button'));
   const status = await screen.findByRole('status');
-  expect(status).toHaveTextContent('image was confirmed on the clipboard');
+  expect(status).toHaveTextContent('Image was confirmed on the clipboard');
   expect(status).toHaveTextContent('Markdown was not confirmed');
   expect(status).toHaveTextContent('Copy Markdown only');
 });

@@ -106,7 +106,7 @@ describe('collection order properties', () => {
   // depends on their order inside project.json rather than on the documented deterministic
   // tie-break. Schema 4 is unaffected because mixed positions must be unique.
   // Assert both observed orders, so unrelated throws fail and a product fix requires inversion.
-  it('records known storage-dependent ordering for schema 3 collation-equal IDs', () => {
+  it('orders schema 3 collation-equal IDs independently of storage order', () => {
     const project = emptyProject('Tie', '');
     const shot = (id: string, storedFilename: string) => ({
       collectionId: '001-collection',
@@ -133,7 +133,7 @@ describe('collection order properties', () => {
     expect(backward.schemaVersion).toBe(3);
     expect(first.id.localeCompare(second.id)).toBe(0);
     expect(orderedIds(forward, '001-collection')).toEqual(['a', 'a\u0000']);
-    expect(orderedIds(backward, '001-collection')).toEqual(['a\u0000', 'a']);
+    expect(orderedIds(backward, '001-collection')).toEqual(['a', 'a\u0000']);
   });
 
   it('is a fixed point once positions are renumbered from the order', () => {

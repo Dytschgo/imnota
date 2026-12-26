@@ -90,6 +90,12 @@ export function ShortcutSettings({
   };
 
   const resetToDefault = async (actionId: ShortcutActionId) => {
+    const binding = defaults[actionId];
+    const issue = binding ? validateShortcut(actionId, binding, bindings, platform) : undefined;
+    if (issue) {
+      setNotice({ actionId, kind: issue.kind, message: issue.message });
+      return;
+    }
     if (await save({ bindings: { ...value.bindings, [actionId]: defaults[actionId] } })) {
       stopRecording();
       setNotice({

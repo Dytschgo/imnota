@@ -7,6 +7,7 @@ import { Button, IconButton, Modal } from '../components/ui';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '../store';
 import { renderAnnotatedImageWithDimensions, type AnnotatedImageRender } from '../export-image';
+import { reasonMessage } from '../user-facing-error';
 import './screenshot-comparison.css';
 
 interface Props {
@@ -83,14 +84,16 @@ function ComparisonDialog({ onFlush, onSaveProject, onClose }: Props & { onClose
   const shots = store
     .snapshot!.project.screenshots.filter((shot) => shot.collectionId === identity.collectionId)
     .sort((a, b) => a.position - b.position);
-  const [pair, setPair] = useState<Pair>(
-    () =>
+  const [pair, setPair] = useState<Pair>(() => {
+    const leftId = shots.find((shot) => shot.id === store.activeScreenshotId)?.id ?? shots[0]?.id ?? '';
+    return (
       collection.comparison ?? {
         kind: 'current-expected',
-        leftId: shots.find((shot) => shot.id === store.activeScreenshotId)?.id ?? shots[0]?.id ?? '',
-        rightId: shots.find((shot) => shot.id !== (store.activeScreenshotId ?? shots[0]?.id))?.id ?? '',
-      },
-  );
+        leftId,
+        rightId: shots.find((shot) => shot.id !== leftId)?.id ?? '',
+      }
+    );
+  });
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const alive = useRef(true);
@@ -281,8 +284,7 @@ function ComparisonImages({
       }
       setImages(rendered);
     })().catch((reason: unknown) => {
-      if (active)
-        setError(reason instanceof Error ? reason.message : 'Comparison images could not be loaded.');
+      if (active) setError(reasonMessage(reason, 'Comparison images could not be loaded.'));
     });
     return () => {
       active = false;

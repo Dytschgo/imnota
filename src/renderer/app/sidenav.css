@@ -285,6 +285,10 @@
     padding: 0 0 0 4px;
   }
 
+  .platform-mac .side-nav .sidebar-top {
+    padding-left: calc(var(--window-controls-inset) - 12px);
+  }
+
   .side-nav .logo,
   .side-nav .nav-item span,
   .side-nav .side-nav-scroll,

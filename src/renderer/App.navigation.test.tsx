@@ -90,9 +90,11 @@ describe('feedback controls', () => {
     act(() => changeViewport(true));
     expect(screen.getByRole('dialog', { name: 'Inspector' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Close inspector' })).toHaveFocus();
+    const description = screen.getByRole('textbox', { name: /description/i });
+    description.focus();
     act(() => changeViewport(false));
     expect(screen.queryByRole('dialog', { name: 'Inspector' })).not.toBeInTheDocument();
-    expect(trigger).toHaveFocus();
+    expect(description).toHaveFocus();
     act(() => changeViewport(true));
     fireEvent.click(screen.getByRole('button', { name: 'Close inspector' }));
     expect(screen.getByRole('button', { name: 'Expand inspector' })).toHaveFocus();
@@ -211,6 +213,10 @@ describe('feedback controls', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Projects' }));
     await screen.findByRole('heading', { name: 'Projects' });
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Appearance' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    await screen.findByRole('heading', { name: 'Projects' });
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     await screen.findByTestId('settings-view');
     expect(screen.getByRole('button', { name: 'Shortcuts' })).toHaveAttribute('aria-current', 'page');
@@ -273,3 +279,59 @@ describe('feedback controls', () => {
     expect(loadProject).toHaveBeenCalledTimes(2);
   });
 });
+
+it('omits unset navigation and search shortcut hints', async () => {
+  renderApp({
+    getPreferenceSettings: async () => ({
+      ok: true,
+      value: {
+        settings: {
+          ...DEFAULT_PREFERENCE_SETTINGS,
+          shortcuts: {
+            bindings: {
+              'navigation.projects': null,
+              'navigation.recent': null,
+              'navigation.favourites': null,
+              'project.search': null,
+            },
+          },
+        },
+        profile: { settingsFileExists: true, migratedFromLegacyProfile: false },
+      },
+    }),
+  });
+  await screen.findByTestId('library-full-search');
+  await waitFor(() => expect(screen.getByTestId('search-trigger')).toHaveAccessibleName('Search'));
+  expect(screen.getByTestId('search-trigger').querySelector('kbd')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Projects' })).toHaveAttribute('title', 'Projects');
+  expect(screen.getByRole('button', { name: 'View all recent' })).toHaveAttribute('title', 'Recent');
+});
+
+it.each([false, true])(
+  'restores the Archived checkpoint and search with projects=%s',
+  async (hasProjects) => {
+    localStorage.setItem(
+      'imnota:last-session',
+      JSON.stringify({
+        workspacePath: '/workspace',
+        view: 'archived',
+        projectPath: null,
+        collectionId: '001-collection',
+        itemId: null,
+        search: 'archived phrase',
+        savedAt: new Date().toISOString(),
+      }),
+    );
+    const loadProject = vi.fn(async () => snapshot);
+    renderApp({
+      listProjects: async () =>
+        hasProjects ? [{ ...snapshot.project, projectPath: snapshot.projectPath }] : [],
+      loadProject,
+    });
+    await screen.findByRole('heading', { name: 'Archived', level: 1 });
+    expect(useAppStore.getState().view).toBe('archived');
+    expect(useAppStore.getState().search).toBe('archived phrase');
+    expect(loadProject).not.toHaveBeenCalled();
+    expect(localStorage.getItem('imnota:last-session')).toBeNull();
+  },
+);

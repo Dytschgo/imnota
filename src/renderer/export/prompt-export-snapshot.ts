@@ -19,7 +19,7 @@ import type { SavedPromptExportContext } from './prompt-export-controller-core';
  * Versioned identity for the saved content represented by a prompt plan.
  * This is an in-memory cache key; it is not persisted or sent outside the app.
  */
-export const PROMPT_EXPORT_SNAPSHOT_VERSION = 3;
+export const PROMPT_EXPORT_SNAPSHOT_VERSION = 4;
 
 /** OCR is optional metadata: all screenshots in one Copy Bundle share this wait budget. */
 const OCR_EXPORT_BUDGET_MS = 10_000;
@@ -253,7 +253,11 @@ export async function capturePromptExportSnapshot(
     screenshots: hasMixedContentItems ? [] : (promptItems as PromptScreenshotInput[]),
     items: hasMixedContentItems ? promptItems : undefined,
   }) as Readonly<PromptCollectionInput>;
-  const snapshotFingerprint = await fingerprintPromptExportSnapshot(input, imageFingerprints);
+  const snapshotFingerprint = await fingerprintPromptExportSnapshot(
+    input,
+    imageFingerprints,
+    options.includeRecognisedText,
+  );
   throwIfAborted(signal);
   assertActive();
   // The caller plans included items once it has this snapshot. Only an empty
@@ -283,8 +287,23 @@ export async function fingerprintPromptExportImage(image: ImagePayload): Promise
 export async function fingerprintPromptExportSnapshot(
   input: PromptCollectionInput,
   imageFingerprints: readonly (readonly [string, string])[] = [],
+  includeRecognisedText = false,
 ): Promise<string> {
-  const serialized = JSON.stringify({ input, imageFingerprints });
+  const withoutRecognisedText = (item: PromptCollectionItemInput) => {
+    if (item.kind === 'text' || item.kind === 'drawing') return item;
+    const saved = { ...item };
+    delete saved.visibleText;
+    return saved;
+  };
+  const serialized = JSON.stringify({
+    input: {
+      ...input,
+      screenshots: input.screenshots.map(withoutRecognisedText),
+      items: input.items?.map(withoutRecognisedText),
+    },
+    imageFingerprints,
+    includeRecognisedText,
+  });
   const bytes = new TextEncoder().encode(
     `imnota-prompt-export-v${PROMPT_EXPORT_SNAPSHOT_VERSION}\0${serialized}`,
   );

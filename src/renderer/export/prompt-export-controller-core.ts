@@ -377,6 +377,7 @@ export class PromptBundleControllerEngine {
                 ...card,
                 state: primaryCopy && outcome ? 'copied' : 'idle',
                 outcome,
+                copyRevision: (card.copyRevision ?? 0) + 1,
                 opened: undefined,
                 error: undefined,
                 warning,
@@ -685,7 +686,10 @@ export class PromptBundleControllerEngine {
         this.applyArtifact(run.plan, run.session, result.value, new Map());
       if (this.pendingCleanup === run) {
         this.pendingCleanup = undefined;
-        this.emit({ cleanupPending: false });
+        this.emit({
+          cleanupPending: false,
+          ...(this.state.error?.code === 'cleanup-pending' ? { error: undefined, progress: undefined } : {}),
+        });
       }
       return result.value;
     } catch (error) {
@@ -720,6 +724,7 @@ export class PromptBundleControllerEngine {
       ),
       grants: new Map(finalized.bundles.map((grant) => [grant.bundleNumber, grant])),
     };
+    this.latestPlan = prepared;
     this.latestArtifact = artifact;
     const firstBundle = finalized.bundles[0].bundleNumber;
     this.emit({
@@ -1567,7 +1572,7 @@ export class PromptBundleControllerEngine {
           this.latestPlan = prepared;
           this.emit({ cards: cardsForPlan(prepared) });
         }
-        this.deliveryCompleted(bundle.number, 'markdown');
+        this.deliveryCompleted(bundle.number, 'markdown', true);
         this.activeRun = undefined;
         return { ok: true, bundleNumber: bundle.number };
       } catch (error) {
@@ -1807,7 +1812,10 @@ export class PromptBundleControllerEngine {
       return { ok: false, error: detail };
     }
     const run = this.pendingCleanup;
-    if (!run) return { ok: true };
+    if (!run) {
+      if (this.state.error?.code === 'cleanup-pending') this.emit({ error: undefined, progress: undefined });
+      return { ok: true };
+    }
     try {
       await this.cleanupRun(run);
       this.emit({

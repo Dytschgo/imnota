@@ -1205,3 +1205,28 @@ describe('feedback controls', () => {
     expect(useAppStore.getState().activeScreenshotId).toBeNull();
   });
 });
+
+it.each([false, true])(
+  'normalizes archived collection labels while preserving collisions (%s)',
+  async (collision) => {
+    const current = structuredClone(snapshot);
+    current.projectPath = '/Work/Imnota/project';
+    current.project.collections[0].name = 'Imnota / Collection 01';
+    current.project.collections[0].archived = true;
+    if (collision)
+      current.project.collections.push({
+        ...current.project.collections[0],
+        id: 'other',
+        name: 'Collection 01',
+        archived: false,
+      });
+    renderApp({ listProjects: async () => [{ ...current.project, projectPath: current.projectPath }] });
+    const filter = within(await screen.findByRole('group', { name: 'Show projects' }));
+    fireEvent.click(filter.getByRole('button', { name: 'Archived' }));
+    const row = await screen.findByTestId('archived-collection-project-id-001-collection');
+    expect(row.querySelector('strong')).toHaveTextContent(
+      collision ? 'Imnota / Collection 01' : /^Collection 01$/,
+    );
+    expect(current.project.collections[0].name).toBe('Imnota / Collection 01');
+  },
+);

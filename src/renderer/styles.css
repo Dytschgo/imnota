@@ -974,7 +974,7 @@ button.icon-button:is(.new-collection-button, .comparison-trigger) svg {
   top: -1px;
   z-index: 2;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 5px;
   padding: 9px;
   margin-bottom: 16px;
@@ -1781,8 +1781,8 @@ button.icon-button:is(.new-collection-button, .comparison-trigger) svg {
   width: 100%;
   margin: 0 auto;
 }
-.settings-view .btn-default,
-.settings-view .btn-soft {
+:where(.settings-view) .btn-default,
+:where(.settings-view) .btn-soft {
   background: var(--surface-2);
   border-color: var(--line);
   color: var(--ink);
@@ -2605,6 +2605,10 @@ kbd {
   }
 }
 @media (max-width: 950px) {
+  .platform-mac .sidebar.side-nav {
+    width: 200px;
+    flex-basis: 200px;
+  }
   .sidebar {
     width: 60px;
     flex-basis: 60px;
@@ -2614,7 +2618,7 @@ kbd {
     width: 60px;
     flex-basis: 60px;
   }
-  .sidebar .logo,
+  .sidebar:not(.side-nav) .logo,
   .nav-label,
   .nav-item kbd {
     display: none;

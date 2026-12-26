@@ -23,8 +23,20 @@ it('restores the full suite for platform investigations, including runner-specif
 });
 
 it.each([
+  'src/renderer/App.search.test.tsx',
+  'src/renderer/app/useProjectPersistence.restore.test.tsx',
+  'src/renderer/export/prompt-export-controller-core.sequence.test.ts',
+])('accepts an exact existing dotted renderer path: %s', async (file) => {
+  vi.stubEnv('IMNOTA_FULL_PLATFORM_TESTS', '0');
+  vi.doMock('./platform-test-policy.json', () => ({ default: { linuxQualityOnly: [file] } }));
+  const { default: platform } = await import('../vitest.platform.config');
+  expect(platform.test?.exclude).toContain(file);
+});
+
+it.each([
   ['duplicate', [policy.linuxQualityOnly[0], policy.linuxQualityOnly[0]]],
   ['wildcard', ['src/renderer/**/*.test.tsx']],
+  ['parent traversal', ['src/renderer/../../electron/project-watch.test.ts']],
   ['missing', ['src/renderer/missing-policy-fixture.test.ts']],
   ['native', ['electron/project-watch.test.ts']],
   ['shared', ['src/shared/__tests__/schema.test.ts']],

@@ -389,6 +389,7 @@ export function Toolbar({
     };
   }, [moreFocusedIndex, moreOpen]);
 
+  const hasColorSelect = Boolean(onColorSelect);
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
     const primary = primaryRef.current;
@@ -448,7 +449,7 @@ export function Toolbar({
     // View labels, optional colors and UI scaling can change the reserved width.
     for (const child of toolbar.children) observer.observe(child);
     return () => observer.disconnect();
-  }, [visibleCount, onColorSelect]);
+  }, [visibleCount, hasColorSelect]);
 
   return (
     <div ref={toolbarRef} className="toolbar annotation-toolbar" role="toolbar" aria-label="Annotation tools">

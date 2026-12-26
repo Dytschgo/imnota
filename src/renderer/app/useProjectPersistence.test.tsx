@@ -827,6 +827,7 @@ describe('useProjectPersistence', () => {
       expect(mock.value.saveProjectCompareAndSwap).toHaveBeenCalledWith(
         expect.objectContaining({
           watchId: 'new-watch',
+          expectedRevision: externalEdit ? 'external' : 'project-1',
           project: expect.objectContaining({ description: 'Pending details' }),
         }),
       );
@@ -2020,4 +2021,30 @@ describe('useProjectPersistence', () => {
       }
     },
   );
+});
+
+it('clears a screenshot load error after leaving for non-screenshot content without drafts', async () => {
+  const mock = bridge();
+  mock.value.loadScreenshotContent.mockRejectedValueOnce(new Error('File is locked'));
+  window.imnota = mock.value as never;
+  const source = snapshot();
+  const hook = renderHook(
+    ({ active }: { active: ScreenshotRecord | null }) =>
+      useProjectPersistence({
+        snapshot: source,
+        activeScreenshot: active,
+        onProject: vi.fn(),
+        onSnapshot: vi.fn(),
+        onSelectScreenshot: vi.fn(),
+      }),
+    { initialProps: { active: source.project.screenshots[0] as ScreenshotRecord | null } },
+  );
+  await waitFor(() => expect(hook.result.current.imageLoadFailed).toBe(true));
+  expect(hook.result.current.saveState).toBe('error');
+  expect(await hook.result.current.flushProjectDrafts()).toBe(true);
+  hook.rerender({ active: null });
+  await waitFor(() => expect(hook.result.current.saveState).toBe('saved'));
+  expect(hook.result.current.hasUnsavedChanges).toBe(false);
+  expect(hook.result.current.imageLoadFailed).toBe(false);
+  hook.unmount();
 });

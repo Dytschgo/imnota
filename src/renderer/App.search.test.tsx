@@ -535,29 +535,76 @@ describe('feedback controls', () => {
     },
   );
 
-  it('rejects a changed project identity or missing item without applying a search selection', async () => {
-    const found: ContentSearchResult = {
-      projectPath: snapshot.projectPath,
-      projectId: 'original-id',
-      projectName: 'Old project',
-      collectionId: '001-collection',
-      itemId: 'removed',
-      kind: 'text',
-      label: 'Old item',
-      matchSource: 'markdown',
-    };
-    renderApp({
-      searchContent: async () => ({ results: [found], warnings: [], totalMatches: 1 }),
-      loadProject: async () => snapshot,
-    });
-    fireEvent.change(await screen.findByRole('textbox', { name: 'Search projects' }), {
-      target: { value: 'old' },
-    });
-    fireEvent.click(await screen.findByRole('button', { name: /Old item/ }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'This search result changed or is no longer available',
-    );
-    expect(useAppStore.getState().snapshot).toBeNull();
-    expect(useAppStore.getState().activeScreenshotId).toBeNull();
+  it.each(['project identity', 'missing item'])(
+    'rejects %s without applying a search selection',
+    async (invalid) => {
+      const item = {
+        id: 'removed',
+        kind: 'text' as const,
+        collectionId: '001-collection',
+        position: 0,
+        includeInExport: true,
+        createdAt: 'now',
+        updatedAt: 'now',
+        markdownFilename: 'text.md',
+      };
+      const found: ContentSearchResult = {
+        projectPath: snapshot.projectPath,
+        projectId: invalid === 'project identity' ? 'original-id' : snapshot.project.id,
+        projectName: 'Old project',
+        collectionId: '001-collection',
+        itemId: 'removed',
+        kind: 'text',
+        label: 'Old item',
+        matchSource: 'markdown',
+      };
+      renderApp({
+        searchContent: async () => ({ results: [found], warnings: [], totalMatches: 1 }),
+        loadContentItem: async () => ({ item, markdown: '', contentRevision: 'content-1' }),
+        loadProject: async () => ({
+          ...snapshot,
+          project: {
+            ...snapshot.project,
+            contentItems: invalid === 'project identity' ? [item] : [],
+          },
+        }),
+      });
+      fireEvent.change(await screen.findByRole('textbox', { name: 'Search projects' }), {
+        target: { value: 'old' },
+      });
+      fireEvent.click(await screen.findByRole('button', { name: /Old item/ }));
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'This search result changed or is no longer available',
+      );
+      expect(useAppStore.getState().snapshot).toBeNull();
+      expect(useAppStore.getState().activeScreenshotId).toBeNull();
+    },
+  );
+});
+
+it('returns to the library query after opening a content result, then reopens it with Forward', async () => {
+  const found: ContentSearchResult = {
+    projectPath: snapshot.projectPath,
+    projectId: snapshot.project.id,
+    projectName: 'Project',
+    collectionId: '001-collection',
+    kind: 'collection',
+    label: 'Search destination',
+    matchSource: 'context',
+  };
+  renderApp({
+    searchContent: async () => ({ results: [found], warnings: [], totalMatches: 1 }),
+    loadProject: async () => snapshot,
   });
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Search projects' }), {
+    target: { value: 'context phrase' },
+  });
+  fireEvent.click(await screen.findByRole('button', { name: /Search destination/ }));
+  await waitFor(() => expect(useAppStore.getState().view).toBe('workspace'));
+  expect(screen.getByRole('button', { name: 'Back' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  expect(await screen.findByRole('textbox', { name: 'Search projects' })).toHaveValue('context phrase');
+  fireEvent.click(screen.getByRole('button', { name: 'Forward' }));
+  await waitFor(() => expect(useAppStore.getState().view).toBe('workspace'));
+  expect(useAppStore.getState().activeCollectionId).toBe('001-collection');
 });

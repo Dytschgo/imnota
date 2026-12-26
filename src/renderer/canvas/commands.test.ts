@@ -54,3 +54,14 @@ describe('canvas commands', () => {
     expect(viewportForCanvasCommand(current, 'zoom-out', canvas, image).scale).toBeCloseTo(0.5 / 1.1);
   });
 });
+
+it('manual Fit uses automatic fitting margins for a tall image', () => {
+  expect(
+    viewportForCanvasCommand(
+      { x: 0, y: 0, scale: 1 },
+      'fit',
+      { width: 900, height: 600 },
+      { width: 800, height: 2000 },
+    ),
+  ).toEqual({ x: 349.2, y: 48, scale: 0.252 });
+});

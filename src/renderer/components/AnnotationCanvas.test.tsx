@@ -46,6 +46,7 @@ function mountCanvas(
   initialTool: ToolChoice = 'rectangle',
   initialAnnotations: Annotation[] = [],
   revealAnnotationId?: string,
+  initialSelectedId: string | null = null,
 ) {
   const image = document.createElement('img');
   Object.defineProperties(image, { naturalWidth: { value: 900 }, naturalHeight: { value: 600 } });
@@ -57,7 +58,7 @@ function mountCanvas(
   let selection: string | null = null;
   function Harness() {
     const [annotations, setAnnotations] = useState<Annotation[]>(initialAnnotations);
-    const [selectedId, setSelectedId] = useState<string | null>(null);
+    const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
     const [tool, setTool] = useState(initialTool);
     return (
       <AnnotationCanvas
@@ -808,4 +809,88 @@ test('a search reveal queued before a pan frame centres the match in the stage',
   const rect = (f.stage.findOne(`#${existingRectangle.id}`) as Konva.Shape).getClientRect();
   expect(rect.x + rect.width / 2).toBeCloseTo(f.stage.width() / 2);
   expect(rect.y + rect.height / 2).toBeCloseTo(f.stage.height() / 2);
+});
+
+test('a newly drawn mask stays above a surviving annotation with a larger layer index', () => {
+  const f = mountCanvas('blur', [{ ...existingRectangle, zIndex: 9 }]);
+  f.pointer('pointerdown', 200, 200);
+  f.pointer('pointermove', 270, 230);
+  f.pointer('pointerup', 270, 230);
+  expect(f.saved()[1].zIndex).toBe(10);
+});
+
+test.each([
+  [[{ ...existingRectangle, zIndex: 3 }], 1],
+  [[{ ...existingRectangle, kind: 'step' as const, zIndex: 3 }], 2],
+  [[{ ...existingRectangle, kind: 'step' as const, stepNumber: 4, zIndex: 3 }], 5],
+])('new step numbers follow existing steps independently of other marks (%s)', (annotations, next) => {
+  const f = mountCanvas('step', annotations);
+  f.pointer('pointerdown', 200, 200);
+  f.pointer('pointerup', 200, 200);
+  expect(f.saved().at(-1)?.stepNumber).toBe(next);
+});
+
+test('crop shortcuts preserve Enter activation on buttons and modal controls', () => {
+  const f = mountCanvas('crop');
+  f.pointer('pointerdown', 200, 200);
+  f.pointer('pointermove', 270, 230);
+  f.pointer('pointerup', 270, 230);
+  const cancel = screen.getByRole('button', { name: 'Cancel crop' });
+  expect(fireEvent.keyDown(cancel, { key: 'Enter' })).toBe(true);
+  expect(f.saved()).toEqual([]);
+  render(
+    <div role="dialog">
+      <button>Dialog action</button>
+    </div>,
+  );
+  expect(fireEvent.keyDown(screen.getByRole('button', { name: 'Dialog action' }), { key: 'Enter' })).toBe(
+    true,
+  );
+  fireEvent.click(cancel);
+  expect(f.saved()).toEqual([]);
+});
+
+test('Space preserves native button activation while a canvas is mounted', () => {
+  mountCanvas();
+  render(<button>Toolbar action</button>);
+  expect(
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Toolbar action' }), { key: ' ', code: 'Space' }),
+  ).toBe(true);
+});
+
+test('selection handles attach when the selected image finishes decoding', () => {
+  const f = mountCanvas('select', [existingRectangle], undefined, existingRectangle.id);
+  expect(transformedNodes(f.stage).map((node) => node.id())).toEqual([existingRectangle.id]);
+});
+
+test('dragging a full-image crop snaps the mutable outline back to its clamped bounds', () => {
+  const f = mountCanvas('crop');
+  fireEvent.click(screen.getByRole('button', { name: 'Reset to full image' }));
+  const node = f.stage.findOne('#crop-preview')!;
+  act(() => {
+    node.position({ x: 50, y: 30 });
+    node.fire('dragend', { target: node });
+  });
+  expect(node.position()).toEqual({ x: 0, y: 0 });
+  fireEvent.click(screen.getByRole('button', { name: 'Apply crop' }));
+  expect(f.saved()[0]).toMatchObject({ x: 0, y: 0, width: 900, height: 600 });
+});
+
+test('Escape still cancels a crop from a crop button and leaves modal Escape alone', () => {
+  const f = mountCanvas('crop');
+  f.pointer('pointerdown', 200, 200);
+  f.pointer('pointermove', 270, 230);
+  f.pointer('pointerup', 270, 230);
+  render(
+    <div role="dialog">
+      <button>Dismiss dialog</button>
+    </div>,
+  );
+  expect(fireEvent.keyDown(screen.getByRole('button', { name: 'Dismiss dialog' }), { key: 'Escape' })).toBe(
+    true,
+  );
+  const cancel = screen.getByRole('button', { name: 'Cancel crop' });
+  fireEvent.keyDown(cancel, { key: 'Escape' });
+  expect(screen.queryByRole('button', { name: 'Apply crop' })).not.toBeInTheDocument();
+  expect(f.saved()).toEqual([]);
 });

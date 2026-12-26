@@ -35,6 +35,7 @@ afterEach(() => {
     recentCollections: [],
   });
   if (navigatorPlatformDescriptor) Object.defineProperty(navigator, 'platform', navigatorPlatformDescriptor);
+  else Reflect.deleteProperty(navigator, 'platform');
 });
 
 export const snapshot: ProjectSnapshot = {

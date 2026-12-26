@@ -1,6 +1,7 @@
 import * as promptBundles from '../../shared/prompt-bundles';
 import { createElement } from 'react';
 import { act, fireEvent, render, renderHook, within } from '@testing-library/react';
+import { PromptBundleCard } from './PromptBundleCard';
 import { PromptSharingDialog } from './PromptSharingDialog';
 import { usePromptBundleController } from './usePromptBundleController';
 import { describe, expect, test, vi } from 'vitest';
@@ -361,6 +362,155 @@ function engine(
 }
 
 describe('prompt export controller orchestration', () => {
+  test('reuses an unchanged saved artifact despite optional OCR result differences', async () => {
+    let recognized = true;
+    const native = fakeBridge({
+      recognizeScreenshotText: async () => {
+        if (!recognized) throw new Error('Optional OCR timeout');
+        return 'Recognized label';
+      },
+    });
+    const context = savedContext([screenshot(0)]);
+    const controller = engine(async () => context, native.bridge, fakeRendering().rendering, {
+      getIncludeRecognisedText: () => true,
+    });
+    expect((await controller.copyFresh(1)).ok).toBe(true);
+    recognized = false;
+    expect((await controller.copyPaths(controller.getState().cards[0])).ok).toBe(true);
+    expect((await controller.openFiles(controller.getState().cards[0])).ok).toBe(true);
+    expect((await controller.copyFresh(controller.getState().cards[0])).ok).toBe(true);
+    expect(native.starts).toHaveLength(1);
+    context.snapshot.project.screenshots[0].description = 'A real saved edit';
+    expect(await controller.copyPaths(controller.getState().cards[0])).toMatchObject({
+      ok: false,
+      error: { code: 'content-changed' },
+    });
+  });
+
+  test.each(['copyFresh', 'openFiles'] as const)(
+    'does not celebrate a cancelled repeat %s',
+    async (action) => {
+      let pause = false;
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const native = fakeBridge();
+      const controller = engine(
+        async () => {
+          if (pause) await gate;
+          return savedContext([screenshot(0)]);
+        },
+        native.bridge,
+        fakeRendering().rendering,
+      );
+      expect((await controller.copyFresh(1)).ok).toBe(true);
+      const props = { onCopyFresh: vi.fn(), onPrepareFreshFiles: vi.fn() };
+      const view = render(
+        createElement(PromptBundleCard, { bundle: controller.getState().cards[0], ...props }),
+      );
+      try {
+        pause = true;
+        const pending = controller[action](controller.getState().cards[0]);
+        view.rerender(createElement(PromptBundleCard, { bundle: controller.getState().cards[0], ...props }));
+        await act(async () => {
+          await controller.cancel();
+        });
+        view.rerender(createElement(PromptBundleCard, { bundle: controller.getState().cards[0], ...props }));
+        expect(view.container.querySelector('[data-celebrate]')).toBeNull();
+        expect(view.getByText('Last copied: Text + image')).toBeInTheDocument();
+        release();
+        expect(await pending).toMatchObject({ ok: false, error: { code: 'cancelled' } });
+      } finally {
+        release();
+        view.unmount();
+      }
+    },
+  );
+
+  test('keeps only the latest direct Markdown copy marked across planned bundles', async () => {
+    const native = fakeBridge();
+    native.bridge.copyPromptExportMarkdown = vi.fn(async () => ok(undefined));
+    const controller = engine(
+      async () => savedContext([screenshot(0), screenshot(1)]),
+      native.bridge,
+      fakeRendering({ preflightSize: { width: 7000, height: 5000 } }).rendering,
+    );
+    await controller.open();
+    expect(controller.getState().cards).toHaveLength(2);
+    expect((await controller.copyMarkdown(controller.getState().cards[0])).ok).toBe(true);
+    expect((await controller.copyMarkdown(controller.getState().cards[1])).ok).toBe(true);
+    expect(controller.getState().cards.map((card) => card.outcome)).toEqual([undefined, 'markdown']);
+    expect(native.starts).toHaveLength(0);
+  });
+
+  test('restores the recovered plan identity after replanning before cleanup retry', async () => {
+    const native = fakeBridge({ failFinish: true });
+    const cancel = native.bridge.cancelPromptExport;
+    let attempts = 0;
+    native.bridge.cancelPromptExport = async (input) => {
+      if (++attempts === 1) throw new Error('Unavailable');
+      return cancel(input);
+    };
+    const controller = engine(
+      async () => savedContext([screenshot(0)]),
+      native.bridge,
+      fakeRendering().rendering,
+    );
+    expect(await controller.prepareFreshFiles()).toMatchObject({
+      ok: false,
+      error: { code: 'cleanup-pending' },
+    });
+    const oldPlan = controller.getState().cards[0].planId;
+    controller.close();
+    expect((await controller.open()).ok).toBe(true);
+    expect(controller.getState().cards[0].planId).not.toBe(oldPlan);
+    expect((await controller.retryCleanup()).ok).toBe(true);
+    expect((await controller.copyFresh(controller.getState().cards[0])).ok).toBe(true);
+    expect(native.starts).toHaveLength(1);
+  });
+
+  test('clears cleanup recovery feedback when cancellation races a failing finish', async () => {
+    const native = fakeBridge();
+    let finish!: (value: WorkflowResult<PromptExportFinalized>) => void;
+    const finishing = new Promise<WorkflowResult<PromptExportFinalized>>((resolve) => {
+      finish = resolve;
+    });
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    native.bridge.finishPromptExport = () => {
+      entered();
+      return finishing;
+    };
+    const cancelNative = native.bridge.cancelPromptExport;
+    let release!: () => void;
+    const cleanup = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    native.bridge.cancelPromptExport = async (input) => {
+      await cleanup;
+      return cancelNative(input);
+    };
+    const controller = engine(
+      async () => savedContext([screenshot(0)]),
+      native.bridge,
+      fakeRendering().rendering,
+    );
+    const exporting = controller.prepareFreshFiles();
+    await started;
+    const cancelling = controller.cancel();
+    finish({ ok: false, error: { code: 'io-failure', message: 'Finish failed', retryable: true } });
+    expect(await cancelling).toMatchObject({ ok: false, error: { code: 'cleanup-pending' } });
+    release();
+    await exporting;
+    expect(controller.getState().cleanupPending).toBe(false);
+    expect(controller.getState().error).toBeUndefined();
+    expect((await controller.retryCleanup()).ok).toBe(true);
+    expect(controller.getState().error).toBeUndefined();
+  });
+
   test('reviews the exact saved handoff after edits and opens its original files without regeneration', async () => {
     const context = savedContext([screenshot(0)]);
     const fake = fakeBridge();
