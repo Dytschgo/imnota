@@ -447,7 +447,6 @@ describe('prompt export controller orchestration', () => {
     expect(native.writes).toHaveLength(1);
     expect(native.writes[0].markdown).toContain('## Picture 1 — Picture title 1');
     expect(native.writes[0].markdown).toContain('## Picture 3 — Picture title 3');
-    expect(native.writes[0].markdown).toContain('Picture 2 was intentionally excluded');
     expect(native.writes[0].markdown.indexOf('Picture 1 / Note 1')).toBeLessThan(
       native.writes[0].markdown.indexOf('Picture 1 / Note 2'),
     );
@@ -464,7 +463,12 @@ describe('prompt export controller orchestration', () => {
     );
     expect(native.writes[0].markdown).not.toContain('Note 3');
     expect(native.writes[0].markdown).not.toContain('opaque-project-grant');
-    expect(native.finishes[0].masterMarkdown).toContain('Picture 2 — Picture title 2');
+    for (const markdown of [native.writes[0].markdown, native.finishes[0].masterMarkdown]) {
+      expect(markdown).toContain('Excluded: Picture 2');
+      expect(markdown).not.toMatch(/Picture title 2|Description 2/);
+      expect(markdown).toContain('Picture 1 / Note 1');
+      expect(markdown).toContain('Picture 3 — Picture title 3');
+    }
     expect(native.finishes[0].masterMarkdown).toContain('Keep the checkout accessible.');
     expect(native.finishes[0].masterMarkdown).not.toContain('opaque-project-grant');
   });
@@ -602,7 +606,7 @@ describe('prompt export controller orchestration', () => {
     await controller.prepareFreshFiles();
 
     const overview = native.finishes[0].masterMarkdown;
-    expect(overview).toContain('## Overall context\n\n    const enabled = true;\n        return enabled;\n');
+    expect(overview).toContain('## Context\n\n    const enabled = true;\n        return enabled;\n');
     expect(overview).toContain('Run this command:\n\n    corepack pnpm test\n');
     expect(overview).not.toContain('\r');
   });
@@ -626,7 +630,7 @@ describe('prompt export controller orchestration', () => {
     expect(result.ok).toBe(true);
     expect(native.writes[0].markdown).toContain('Latest saved title');
     expect(native.writes[0].markdown).not.toContain('Picture title 1');
-    expect(native.writes[0].markdown).toContain('Export set: Checkout review - 260907-184205-1');
+    expect(native.writes[0].markdown).toContain('Bundle reference: Checkout review - 260907-184205-1 - 01');
     expect(native.copies).toEqual([{ sessionId: 'session-1', bundleNumber: 1, target: 'rich' }]);
   });
 
@@ -685,8 +689,8 @@ describe('prompt export controller orchestration', () => {
     ]);
     expect(native.writes).toHaveLength(2);
     expect(native.writes[0].markdown).toContain('Bundle 1 of 2');
-    expect(native.writes[1].markdown).toContain('Shared collection context is included in Bundle 1.');
-    expect(native.writes[1].markdown).not.toContain('## Overall context');
+    expect(native.writes[1].markdown).toContain('See Bundle 1 for context.');
+    expect(native.writes[1].markdown).not.toContain('## Context');
   });
 
   test('does not copy a changed bundle after an encoded split and reuses finalized files on retry', async () => {
@@ -1041,6 +1045,168 @@ describe('prompt export controller orchestration', () => {
     expect(controller.getState().cards[0].outcome).toBe('markdown');
   });
 
+  test('direct Markdown omits the unpublished reference after a failed bundle write', async () => {
+    const native = fakeBridge();
+    native.bridge.copyPromptExportMarkdown = vi.fn(async () => ok(undefined));
+    native.bridge.writePromptExportBundle = async () => ({
+      ok: false,
+      error: { code: 'io-failure', message: 'Could not write bundle.', retryable: true },
+    });
+    const context = savedContext([screenshot(0)]);
+    const controller = engine(async () => context, native.bridge, fakeRendering().rendering);
+    await controller.open();
+    expect((await controller.copyFresh(controller.getState().cards[0])).ok).toBe(false);
+    expect((await controller.copyMarkdown(controller.getState().cards[0])).ok).toBe(true);
+    expect(native.bridge.copyPromptExportMarkdown).toHaveBeenCalledWith(
+      expect.stringContaining('Description 1'),
+    );
+    expect(native.bridge.copyPromptExportMarkdown).not.toHaveBeenCalledWith(
+      expect.stringContaining('Bundle reference:'),
+    );
+  });
+
+  test.each(['context', 'collection', 'project', 'revision'] as const)(
+    'direct Markdown copy refuses a saved %s change during verification and can retry',
+    async (change) => {
+      let context = savedContext([screenshot(0)]);
+      context.snapshot.projectRevision = 'saved-one';
+      const native = fakeBridge();
+      const load = native.bridge.loadScreenshotContent.bind(native.bridge);
+      let loads = 0;
+      let verificationStarted!: () => void;
+      let resume!: () => void;
+      const started = new Promise<void>((resolve) => {
+        verificationStarted = resolve;
+      });
+      const pending = new Promise<void>((resolve) => {
+        resume = resolve;
+      });
+      native.bridge.loadScreenshotContent = vi.fn(async (input) => {
+        if (++loads === 2) {
+          verificationStarted();
+          await pending;
+        }
+        return load(input);
+      });
+      native.bridge.copyPromptExportMarkdown = vi.fn(async () => ok(undefined));
+      const renderer = fakeRendering();
+      const controller = engine(async () => context, native.bridge, renderer.rendering);
+      const copying = controller.copyMarkdown(1);
+      await started;
+      context = structuredClone(context);
+      if (change === 'context')
+        context.snapshot.project.collections[0].overallContext = 'Use the latest saved context.';
+      if (change === 'collection') {
+        context.collectionId = 'other';
+        context.snapshot.project.collections.push({
+          ...context.snapshot.project.collections[0],
+          id: 'other',
+          overallContext: 'Other context.',
+        });
+        context.snapshot.project.screenshots[0].collectionId = 'other';
+      }
+      if (change === 'project') context.snapshot.projectPath = 'P:/another-project';
+      if (change === 'revision') context.snapshot.projectRevision = 'saved-two';
+      resume();
+      expect(await copying).toMatchObject({ ok: false, error: { code: 'content-changed' } });
+      expect(native.bridge.copyPromptExportMarkdown).not.toHaveBeenCalled();
+      expect((await controller.copyMarkdown(1)).ok).toBe(true);
+      expect(native.bridge.copyPromptExportMarkdown).toHaveBeenCalledWith(
+        expect.stringContaining(
+          context.snapshot.project.collections.find((c) => c.id === context.collectionId)!.overallContext,
+        ),
+      );
+      expect(native.starts).toEqual([]);
+      expect(renderer.stats.renderCount).toBe(0);
+    },
+  );
+
+  test('direct Markdown copy rechecks saved context for an all-text collection', async () => {
+    let context = savedContext([]);
+    context.snapshot.project.contentItems = [
+      {
+        id: 'text-1',
+        collectionId: 'collection',
+        kind: 'text',
+        position: 0,
+        includeInExport: true,
+        createdAt: '2026-09-07T10:00:00.000Z',
+        updatedAt: '2026-09-07T10:00:00.000Z',
+        markdownFilename: 'text-1.md',
+      },
+    ];
+    const native = fakeBridge();
+    const load = native.bridge.loadContentItem!;
+    let loads = 0;
+    native.bridge.loadContentItem = vi.fn(async (input) => {
+      if (++loads === 2) {
+        context = structuredClone(context);
+        context.snapshot.project.collections[0].overallContext = 'New saved text-only context.';
+      }
+      return load(input);
+    });
+    native.bridge.copyPromptExportMarkdown = vi.fn(async () => ok(undefined));
+    const renderer = fakeRendering();
+    const controller = engine(async () => context, native.bridge, renderer.rendering);
+    expect(await controller.copyMarkdown(1)).toMatchObject({ ok: false, error: { code: 'content-changed' } });
+    expect(native.bridge.copyPromptExportMarkdown).not.toHaveBeenCalled();
+    expect((await controller.copyMarkdown(1)).ok).toBe(true);
+    expect(native.bridge.copyPromptExportMarkdown).toHaveBeenCalledWith(
+      expect.stringContaining('New saved text-only context.'),
+    );
+    expect(renderer.stats.renderCount).toBe(0);
+    expect(native.starts).toEqual([]);
+  });
+
+  test('direct Markdown copy keeps the clipboard unchanged when the final save check fails', async () => {
+    const context = savedContext([screenshot(0)]);
+    const getSavedContext = vi.fn().mockResolvedValue(context);
+    getSavedContext
+      .mockResolvedValueOnce(context)
+      .mockRejectedValueOnce(
+        new Error('Project details could not be saved. Prompt preparation was cancelled.'),
+      );
+    const native = fakeBridge();
+    native.bridge.copyPromptExportMarkdown = vi.fn(async () => ok(undefined));
+    const controller = engine(getSavedContext, native.bridge, fakeRendering().rendering);
+    expect(await controller.copyMarkdown(1)).toMatchObject({
+      ok: false,
+      error: { code: 'save-failed' },
+    });
+    expect(native.bridge.copyPromptExportMarkdown).not.toHaveBeenCalled();
+    expect((await controller.copyMarkdown(1)).ok).toBe(true);
+    expect(native.bridge.copyPromptExportMarkdown).toHaveBeenCalledOnce();
+  });
+
+  test('direct Markdown copy can be cancelled during the final saved-context check', async () => {
+    const context = savedContext([screenshot(0)]);
+    let entered!: () => void;
+    let resume!: () => void;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const pending = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    const getSavedContext = vi
+      .fn()
+      .mockResolvedValueOnce(context)
+      .mockImplementationOnce(async () => {
+        entered();
+        await pending;
+        return context;
+      });
+    const native = fakeBridge();
+    native.bridge.copyPromptExportMarkdown = vi.fn(async () => ok(undefined));
+    const controller = engine(getSavedContext, native.bridge, fakeRendering().rendering);
+    const copying = controller.copyMarkdown(1);
+    await started;
+    await controller.cancel();
+    resume();
+    expect(await copying).toMatchObject({ ok: false, error: { code: 'cancelled' } });
+    expect(native.bridge.copyPromptExportMarkdown).not.toHaveBeenCalled();
+  });
+
   test('direct Markdown fallback refreshes a changed card without copying or rendering', async () => {
     let context = savedContext([screenshot(0)]);
     const native = fakeBridge();
@@ -1118,6 +1284,21 @@ describe('prompt export controller orchestration', () => {
     await controller.openFiles(controller.getState().cards[0]);
     expect(controller.getState().cards[0]).toMatchObject({ state: 'idle', opened: 'files' });
     expect(controller.getState().cards[1].outcome).toBe('markdown');
+  });
+
+  test('a confirmed file copy needs no recovery actions on first copy or reuse', async () => {
+    const native = fakeBridge({ placed: { files: true, text: false, html: false, image: false } });
+    const controller = engine(
+      async () => savedContext([screenshot(0)]),
+      native.bridge,
+      fakeRendering().rendering,
+    );
+    await controller.open();
+    for (let i = 0; i < 2; i++) {
+      expect((await controller.copyVariant(controller.getState().cards[0], 'files')).ok).toBe(true);
+      expect(controller.getState().cards[0]).toMatchObject({ outcome: 'files', warning: undefined });
+    }
+    expect(native.starts).toHaveLength(1);
   });
 
   test('opening files and the folder preserves the current Last copied result', async () => {
@@ -3150,5 +3331,412 @@ describe('Try again with the real export engine', () => {
     } finally {
       unmount();
     }
+  });
+});
+describe('background bundle preparation', () => {
+  function fixture() {
+    const context = savedContext([screenshot(0)]);
+    const native = fakeBridge();
+    const renderer = fakeRendering({ reflectSourceImage: true });
+    const saved = vi.fn(async () => context);
+    const controller = engine(saved, native.bridge, renderer.rendering, {
+      getIncludeRecognisedText: () => false,
+    });
+    return { context, native, renderer, saved, controller };
+  }
+
+  test('prepares once in memory, then publishes once for Files and Rich copy', async () => {
+    const { context, native, renderer, saved, controller } = fixture();
+    const planner = vi.spyOn(promptBundles, 'planPromptBundles');
+    try {
+      await controller.preload(context);
+      expect(saved).not.toHaveBeenCalled();
+      expect(controller.getState()).toEqual({ cards: [], isOpen: false, cleanupPending: false });
+      expect(renderer.stats.renderCount).toBe(1);
+      expect((await controller.open()).ok).toBe(true);
+      expect(native.starts).toHaveLength(0);
+      expect(native.writes).toHaveLength(0);
+      expect(native.copies).toHaveLength(0);
+      expect((await controller.copyVariant(controller.getState().cards[0], 'files')).ok).toBe(true);
+      expect(native.loadCounts.get('shot-1')).toBeLessThanOrEqual(5);
+      expect((await controller.copyFresh(controller.getState().cards[0])).ok).toBe(true);
+      expect(renderer.stats.renderCount).toBe(1);
+      expect(planner).toHaveBeenCalledTimes(1);
+      expect(native.starts).toHaveLength(1);
+      expect(native.writes).toHaveLength(1);
+      expect(native.finishes).toHaveLength(1);
+      expect(native.copies.map((copy) => copy.sessionId)).toEqual(['session-1', 'session-1']);
+    } finally {
+      planner.mockRestore();
+    }
+  });
+
+  test.each([false, true])('does no idle reads after unchanged close (copied: %s)', async (copied) => {
+    const { context, native, renderer, saved } = fixture();
+    const preload = vi.spyOn(PromptBundleControllerEngine.prototype, 'preload');
+    vi.useFakeTimers();
+    vi.stubGlobal('requestIdleCallback', (callback: IdleRequestCallback) => {
+      callback({ didTimeout: false, timeRemaining: () => 30 });
+      return 1;
+    });
+    vi.stubGlobal('cancelIdleCallback', vi.fn());
+    const hook = renderHook(() =>
+      usePromptBundleController({
+        getSavedContext: saved,
+        bridge: native.bridge,
+        rendering: renderer.rendering,
+        getIncludeRecognisedText: () => false,
+        preload: { ...context, revision: 'one', includeSourceContext: false, includeRecognisedText: false },
+      }),
+    );
+    try {
+      await act(async () => {
+        await hook.result.current.open();
+      });
+      expect(preload).toHaveBeenCalled();
+      await act(async () => {
+        await preload.mock.results[0].value;
+      });
+      if (copied)
+        await act(async () => {
+          expect((await hook.result.current.copyFresh(hook.result.current.cards[0])).ok).toBe(true);
+        });
+      const reads = native.loadCounts.get('shot-1');
+      const saves = saved.mock.calls.length;
+      const starts = native.starts.length;
+      act(() => hook.result.current.close());
+      await act(async () => {
+        vi.advanceTimersByTime(10_000);
+      });
+      expect(native.loadCounts.get('shot-1')).toBe(reads);
+      expect(saved).toHaveBeenCalledTimes(saves);
+      expect(native.starts).toHaveLength(starts);
+      expect(renderer.stats.renderCount).toBe(1);
+      await act(async () => {
+        expect((await hook.result.current.open()).ok).toBe(true);
+        expect((await hook.result.current.copyFresh(hook.result.current.cards[0])).ok).toBe(true);
+      });
+      expect(native.loadCounts.get('shot-1')).toBeGreaterThan(reads!);
+      expect(renderer.stats.renderCount).toBe(1);
+      expect(native.starts).toHaveLength(1);
+    } finally {
+      hook.unmount();
+      preload.mockRestore();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  test('retains completed preparation across close without speculative reads or publication', async () => {
+    const { context, native, renderer, controller } = fixture();
+    await controller.preload(context);
+    await controller.open();
+    const reads = native.loadCounts.get('shot-1');
+    controller.close();
+    expect(native.loadCounts.get('shot-1')).toBe(reads);
+    expect(native.starts).toHaveLength(0);
+    await controller.open();
+    expect((await controller.copyFresh(controller.getState().cards[0])).ok).toBe(true);
+    expect(renderer.stats.renderCount).toBe(1);
+    expect(native.starts).toHaveLength(1);
+  });
+
+  test('still detects a same-size external replacement after retaining preparation on close', async () => {
+    const { context, native, renderer, controller } = fixture();
+    await controller.preload(context);
+    await controller.open();
+    controller.close();
+    const read = native.bridge.loadScreenshotContent;
+    native.bridge.loadScreenshotContent = async (input) => ({
+      ...(await read(input)),
+      image: { filename: 'shot-1.png', dataUrl: 'data:image/png;base64,REVG', width: 100, height: 80 },
+    });
+    await controller.open();
+    expect((await controller.copyFresh(controller.getState().cards[0])).ok).toBe(true);
+    expect(renderer.stats.renderCount).toBe(2);
+    expect(native.writes[0].pngDataUrl).toBe('data:image/png;base64,REVG');
+  });
+
+  test.each(['pixel', 'annotation', 'description', 'project'] as const)(
+    'rebuilds on a changed %s between opening and copying',
+    async (change) => {
+      const { context, native, renderer, controller } = fixture();
+      await controller.preload(context);
+      await controller.open();
+      const read = native.bridge.loadScreenshotContent;
+      native.bridge.loadScreenshotContent = async (input) => {
+        const result = await read(input);
+        if (change === 'pixel') result.image.dataUrl = 'data:image/png;base64,REVG';
+        if (change === 'annotation')
+          result.annotations = [{ id: 'a', kind: 'text', x: 1, y: 1, text: 'Updated', zIndex: 0 }];
+        if (change === 'description') result.description = 'Updated description';
+        return result;
+      };
+      if (change === 'project') context.snapshot.projectPath = '/other';
+      const result = await controller.copyFresh(controller.getState().cards[0]);
+      expect(renderer.stats.renderCount).toBe(2);
+      if (change === 'project') {
+        expect(result).toMatchObject({ ok: false, error: { code: 'content-changed' } });
+        expect(native.copies).toHaveLength(0);
+      } else {
+        expect(result.ok).toBe(true);
+        expect(native.copies).toHaveLength(1);
+        if (change === 'pixel') expect(native.writes[0].pngDataUrl).toBe('data:image/png;base64,REVG');
+        else expect(native.writes[0].markdown).toContain('Updated');
+      }
+    },
+  );
+
+  test('rechecks the image after opening the session even on a warm hit', async () => {
+    const { context, native, controller } = fixture();
+    await controller.preload(context);
+    const read = native.bridge.loadScreenshotContent;
+    native.bridge.loadScreenshotContent = async (input) => {
+      const result = await read(input);
+      if (native.starts.length) result.image.dataUrl = 'data:image/png;base64,REVG';
+      return result;
+    };
+    expect(await controller.copyFresh(1)).toMatchObject({ ok: false, error: { code: 'content-changed' } });
+    expect(native.cancellations).toEqual(['session-1']);
+    expect(native.writes).toHaveLength(0);
+    expect(native.copies).toHaveLength(0);
+  });
+
+  test('joins an in-flight preload and keeps Copy cancellable', async () => {
+    const { context, native } = fixture();
+    let signal!: () => void;
+    let release!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      signal = resolve;
+    });
+    const resume = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const slow = fakeRendering({
+      compose: async (_number, _ids, _options, complete) => {
+        signal();
+        await resume;
+        return complete();
+      },
+    });
+    const pending = engine(async () => context, native.bridge, slow.rendering, {
+      getIncludeRecognisedText: () => false,
+    });
+    const preload = pending.preload(context);
+    await entered;
+    const copying = pending.copyFresh(1);
+    expect(pending.getState().progress?.phase).toBe('checking');
+    expect(native.starts).toHaveLength(0);
+    release();
+    await preload;
+    expect((await copying).ok).toBe(true);
+    expect(slow.stats.composeCount).toBe(1);
+    expect(native.starts).toHaveLength(1);
+  });
+
+  test.each(['edit', 'cancel', 'close', 'dispose'] as const)('drops held work on %s', async (action) => {
+    const { context, native, renderer, controller } = fixture();
+    const read = native.bridge.loadScreenshotContent;
+    let release!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    native.bridge.loadScreenshotContent = async (input) => {
+      const loaded = await read(input);
+      await waiting;
+      return loaded;
+    };
+    const pending = controller.preload(context);
+    expect(native.loadCounts.get('shot-1')).toBe(1);
+    const copying = action === 'cancel' ? controller.copyFresh(1) : undefined;
+    if (action === 'edit') {
+      controller.cancelPreload();
+      context.snapshot.project.screenshots[0].description = 'Changed';
+    } else if (action === 'cancel') await controller.cancel();
+    else if (action === 'close') controller.close();
+    else controller.dispose();
+    release();
+    await pending;
+    if (copying) expect(await copying).toMatchObject({ ok: false, error: { code: 'cancelled' } });
+    expect(renderer.stats.renderCount).toBe(0);
+    expect(native.starts).toHaveLength(0);
+    if (action === 'edit') {
+      await controller.preload(context);
+      expect((await controller.copyFresh(1)).ok).toBe(true);
+      expect(native.writes[0].markdown).toContain('Changed');
+      expect(renderer.stats.renderCount).toBe(1);
+    }
+  });
+
+  test('reuses a verified warm preview without losing the prepared copy', async () => {
+    const { context, controller, renderer, native } = fixture();
+    await controller.preload(context);
+    await controller.open();
+    const card = controller.getState().cards[0];
+    expect((await controller.loadPreview(card)).ok).toBe(true);
+    expect(controller.getState().preview?.dataUrl).toBe(PNG);
+    expect(native.starts).toHaveLength(0);
+    controller.clearPreview();
+    expect((await controller.copyFresh(card)).ok).toBe(true);
+    expect(renderer.stats.renderCount).toBe(1);
+  });
+
+  test('skips expensive collections and never runs OCR before an explicit action', async () => {
+    const { context, native, renderer, controller } = fixture();
+    const ocr = vi.fn(async () => 'text');
+    native.bridge.recognizeScreenshotText = ocr;
+    await engine(async () => context, native.bridge, renderer.rendering).preload(context);
+    await controller.preload(savedContext(Array.from({ length: 101 }, (_, i) => screenshot(i))));
+    await controller.preload(savedContext([{ ...screenshot(0), originalWidth: 5000, originalHeight: 5000 }]));
+    expect(ocr).not.toHaveBeenCalled();
+    expect(native.loadCounts.size).toBe(0);
+  });
+
+  test('quietly drops failed speculation and lets Copy prepare normally', async () => {
+    const { context, native, renderer, controller } = fixture();
+    vi.spyOn(native.bridge, 'loadScreenshotContent').mockRejectedValueOnce(new Error('read failed'));
+    await controller.preload(context);
+    expect(controller.getState().error).toBeUndefined();
+    expect(native.starts).toHaveLength(0);
+    expect((await controller.copyFresh(1)).ok).toBe(true);
+    expect(renderer.stats.renderCount).toBe(1);
+  });
+
+  test('uses one retention budget and recomposes only the uncached bundle', async () => {
+    const { native } = fixture();
+    const context = savedContext([screenshot(0), screenshot(1)]);
+    const renderer = fakeRendering({
+      preflightSize: { width: 600, height: 5000 },
+      compose: async (_number, _ids, _options, complete) => {
+        const result = await complete();
+        if (result.kind === 'composed') result.dataUrl = 'x'.repeat(MAX_RETAINED_EXPORT_CHARACTERS / 2 + 1);
+        return result;
+      },
+    });
+    const controller = engine(async () => context, native.bridge, renderer.rendering, {
+      getIncludeRecognisedText: () => false,
+    });
+    await controller.preload(context);
+    expect(renderer.stats.renderCount).toBe(2);
+    expect((await controller.copyFresh(1)).ok).toBe(true);
+    expect(native.writes).toHaveLength(2);
+    expect(renderer.stats.renderCount).toBe(3);
+    expect(renderer.stats.maxActiveRenders).toBe(1);
+  });
+
+  test('drains a cancelled composition before fresh files acquire another canvas', async () => {
+    const { context, native } = fixture();
+    let release!: () => void;
+    let entered!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let active = 0;
+    let peak = 0;
+    const renderer = fakeRendering({
+      compose: async (_number, _ids, options, complete) => {
+        active++;
+        peak = Math.max(peak, active);
+        entered();
+        try {
+          await blocked;
+          if (options.signal.aborted) throw new Error('aborted');
+          return await complete();
+        } finally {
+          active--;
+        }
+      },
+    });
+    const controller = engine(async () => context, native.bridge, renderer.rendering, {
+      getIncludeRecognisedText: () => false,
+    });
+    const preloading = controller.preload(context);
+    await started;
+    let rendering!: () => void;
+    const next = new Promise<void>((resolve) => {
+      rendering = resolve;
+    });
+    controller.subscribe(() => {
+      if (controller.getState().progress?.phase === 'rendering') rendering();
+    });
+    const fresh = controller.prepareFreshFiles();
+    await next;
+    release();
+    await preloading;
+    expect((await fresh).ok).toBe(true);
+    expect(peak).toBe(1);
+    expect(renderer.stats.composeCount).toBe(2);
+    expect(native.starts).toHaveLength(1);
+  });
+
+  function splitFixture() {
+    const context = savedContext([screenshot(0), screenshot(1)]);
+    const native = fakeBridge();
+    const renderer = fakeRendering({
+      compose: async (_number, ids, _options, complete) =>
+        ids.length === 2
+          ? {
+              kind: 'encoded-overflow',
+              encodedCharacters: 40_000_000,
+              breakBeforeScreenshotId: ids[1],
+              message: 'split',
+            }
+          : complete(),
+    });
+    return { context, native, renderer };
+  }
+
+  test('Copy Markdown keeps the selected split after background preparation', async () => {
+    const { context, native, renderer } = splitFixture();
+    let saved = context;
+    const controller = engine(async () => saved, native.bridge, renderer.rendering, {
+      getIncludeRecognisedText: () => false,
+    });
+    native.bridge.copyPromptExportMarkdown = vi.fn(async () => ok(undefined));
+    await controller.preload(context);
+    await controller.open();
+    const cards = controller.getState().cards;
+    expect(cards.map((card) => card.pictureNumbers)).toEqual([[1], [2]]);
+    const renders = renderer.stats.composeCount;
+
+    expect((await controller.copyMarkdown(cards[1])).ok).toBe(true);
+    expect(native.bridge.copyPromptExportMarkdown).toHaveBeenCalledWith(
+      expect.stringContaining('Description 2'),
+    );
+    expect(native.bridge.copyPromptExportMarkdown).not.toHaveBeenCalledWith(
+      expect.stringContaining('Description 1'),
+    );
+    expect(controller.getState().cards.map((card) => card.pictureNumbers)).toEqual([[1], [2]]);
+    expect(renderer.stats.composeCount).toBe(renders);
+    expect(native.starts).toHaveLength(0);
+
+    saved = savedContext([screenshot(0)]);
+    expect(await controller.copyMarkdown(cards[1])).toMatchObject({
+      ok: false,
+      error: { code: 'content-changed' },
+    });
+    expect(native.bridge.copyPromptExportMarkdown).toHaveBeenCalledTimes(1);
+    expect(controller.getState().cards).toHaveLength(1);
+  });
+
+  test('a split during dialog preparation requires a new choice before copying', async () => {
+    const { context, native, renderer } = splitFixture();
+    const controller = engine(async () => context, native.bridge, renderer.rendering);
+    await controller.open();
+    const card = controller.getState().cards[0];
+    await controller.preload();
+    expect(native.starts).toHaveLength(0);
+    expect(card.pictureNumbers).toEqual([1, 2]);
+    expect(await controller.copyFresh(card)).toMatchObject({ ok: false, error: { code: 'content-changed' } });
+    expect(native.copies).toHaveLength(0);
+    const cards = controller.getState().cards;
+    expect(cards.map((item) => item.pictureNumbers)).toEqual([[1], [2]]);
+    expect((await controller.copyFresh(cards[1])).ok).toBe(true);
+    expect(native.copies[0].bundleNumber).toBe(2);
+    expect(native.starts).toHaveLength(1);
+    expect(renderer.stats.composeCount).toBe(3);
   });
 });

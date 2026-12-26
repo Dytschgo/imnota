@@ -89,10 +89,7 @@ export function PromptBundleDialogHost({
     <>
       <PromptSharingDialog
         hidden={Boolean(controller.preview || hostedArtifacts || agentReview)}
-        savedHandoffLabel={controller.savedHandoff?.collectionName}
-        onSavedAgentHandoff={
-          controller.savedHandoff ? () => inspectHandoff(controller.savedHandoff!.selection) : undefined
-        }
+        savedHandoff={controller.savedHandoff}
         onAgentHandoff={controller.inspectAgentHandoff ? inspectHandoff : undefined}
         bundles={controller.cards}
         fileClipboardAvailable={fileClipboardAvailable}

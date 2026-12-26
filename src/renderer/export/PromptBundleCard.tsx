@@ -29,14 +29,18 @@ export type PromptBundleCardState =
 export type PromptDeliveryOutcome =
   'combined' | 'markdown' | 'image' | 'paths' | 'terminal' | 'files' | 'opened';
 
+export type BundleDeliveryOutcome = PromptDeliveryOutcome | 'files-text' | 'files-rich';
+
 /** What the last copy put on the clipboard, shown as "Last copied: …". */
-const outcomeLabels: Record<PromptDeliveryOutcome, string> = {
+const outcomeLabels: Record<BundleDeliveryOutcome, string> = {
   combined: 'Text + image',
   markdown: 'Markdown',
   image: 'Image',
   paths: 'File paths',
   terminal: 'Terminal hand-off',
   files: 'Files',
+  'files-text': 'Files + text',
+  'files-rich': 'Files + rich copy',
   opened: 'Files opened',
 };
 
@@ -57,7 +61,7 @@ export interface PromptBundleCardModel {
   warning?: string;
   state: PromptBundleCardState;
   error?: string;
-  outcome?: PromptDeliveryOutcome;
+  outcome?: BundleDeliveryOutcome;
   /** The last Open action: the bundle's files or the export folder. */
   opened?: 'files' | 'folder';
   filenames?: readonly string[];
@@ -146,8 +150,16 @@ function formatBytes(bytes: number | undefined): string {
 }
 
 function pictureLabel(numbers: readonly number[]): string {
-  if (!numbers.length) return 'No pictures';
-  return `${numbers.length === 1 ? 'Picture' : 'Pictures'} ${numbers.join(', ')}`;
+  const parts: string[] = [];
+  for (let start = 0; start < numbers.length; start++) {
+    let end = start;
+    while (end + 1 < numbers.length && numbers[end + 1] === numbers[end] + 1) end++;
+    if (end - start >= 2) {
+      parts.push(`${numbers[start]}–${numbers[end]}`);
+      start = end;
+    } else parts.push(String(numbers[start]));
+  }
+  return `${numbers.length === 1 ? 'Picture' : 'Pictures'} ${parts.join(', ')}`;
 }
 
 export function PromptBundleCard({
@@ -172,7 +184,7 @@ export function PromptBundleCard({
   onAgentHandoff,
 }: PromptBundleCardProps) {
   const [optionsOpen, setOptionsOpen] = useState(false);
-  const [menuPosition, setMenuPosition] = useState<{ left: number; top: number }>();
+  const [menuPosition, setMenuPosition] = useState<{ left: number; top: number; maxHeight: number }>();
   const optionsRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const restoreFocusAfterOption = useRef(false);
@@ -232,21 +244,28 @@ export function PromptBundleCard({
       const bounds = {
         left: Math.max(inset, dialogBounds.left),
         right: Math.min(window.innerWidth - inset, dialogBounds.right),
-        top: Math.max(inset, dialogBounds.top),
-        bottom: Math.min(window.innerHeight - inset, dialogBounds.bottom),
+        top: nativePopoverOpen ? inset : Math.max(inset, dialogBounds.top),
+        bottom: nativePopoverOpen
+          ? window.innerHeight - inset
+          : Math.min(window.innerHeight - inset, dialogBounds.bottom),
       };
       const menuWidth = menuBounds.width || 156;
-      const menuHeight = menuBounds.height || 98;
-      const roomBelow = bounds.bottom - triggerBounds.bottom;
-      const top =
-        roomBelow >= menuHeight + 6
-          ? triggerBounds.bottom + 6
-          : Math.max(bounds.top, triggerBounds.top - menuHeight - 6);
+      // A short dialog can be smaller than its menu. Use the top layer's
+      // available space and scroll the menu instead of covering its trigger.
+      const menuHeight = Math.max(menu.scrollHeight + 2, menuBounds.height);
+      const roomBelow = bounds.bottom - triggerBounds.bottom - 6;
+      const roomAbove = triggerBounds.top - bounds.top - 6;
+      const below = roomBelow >= menuHeight || roomBelow >= roomAbove;
+      const maxHeight = Math.max(0, below ? roomBelow : roomAbove);
+      const top = below ? triggerBounds.bottom + 6 : triggerBounds.top - Math.min(menuHeight, maxHeight) - 6;
+      // Above the trigger, leave the dialog close button reachable. Below,
+      // align to the dialog edge so the menu doesn't cut through a footer button.
+      const right = below ? bounds.right : triggerBounds.left;
       const left = Math.min(
-        Math.max(bounds.left, triggerBounds.right - menuWidth),
+        Math.max(bounds.left, right - menuWidth),
         Math.max(bounds.left, bounds.right - menuWidth),
       );
-      setMenuPosition({ left: Math.round(left), top: Math.round(top) });
+      setMenuPosition({ left: Math.round(left), top: Math.round(top), maxHeight: Math.floor(maxHeight) });
     };
     const closeOnOutsidePress = (event: PointerEvent) => {
       if (
@@ -321,13 +340,11 @@ export function PromptBundleCard({
 
   const showFallbacks =
     fallbackAvailable || bundle.delivery === 'file-only' || Boolean(bundle.warning || bundle.error);
-  // Labels stay in the DOM for assistive tech and the native smoke; only the values are shown.
-  const facts: Array<[label: string, value: string]> = [
-    ['Content', bundle.pictureNumbers.length ? pictureLabel(bundle.pictureNumbers) : 'Text only'],
-    ['Text', bundle.textCount ? `${bundle.textCount} text` : ''],
-    ['Canvas', bundle.width && bundle.height ? `${bundle.width} × ${bundle.height}` : ''],
-    ['Size', formatBytes(bundle.estimatedBytes)],
-  ].filter((fact): fact is [string, string] => Boolean(fact[1]));
+  const textCount = bundle.textCount ?? 0;
+  const content = [
+    bundle.pictureNumbers.length ? pictureLabel(bundle.pictureNumbers) : '',
+    textCount ? `${textCount} text block${textCount === 1 ? '' : 's'}` : '',
+  ].filter(Boolean);
 
   return (
     <article
@@ -358,17 +375,7 @@ export function PromptBundleCard({
       </button>
       <div className="prompt-bundle-body">
         <div className="prompt-bundle-heading">
-          <div>
-            <h3 id={`prompt-bundle-${bundle.bundleNumber}`}>Bundle {bundle.bundleNumber}</h3>
-            <dl className="prompt-bundle-facts">
-              {facts.map(([label, value]) => (
-                <div key={label}>
-                  <dt>{label}</dt>
-                  <dd>{value}</dd>
-                </div>
-              ))}
-            </dl>
-          </div>
+          <h3 id={`prompt-bundle-${bundle.bundleNumber}`}>Bundle {bundle.bundleNumber}</h3>
           <div className="prompt-bundle-states">
             {savedLocally && (
               <span className="prompt-bundle-state prompt-bundle-state-saved">Saved locally</span>
@@ -385,18 +392,34 @@ export function PromptBundleCard({
             )}
           </div>
         </div>
-        {bundle.filenames?.length ? (
-          <details className="prompt-bundle-files">
-            <summary>Generated files ({bundle.filenames.length})</summary>
+        <details className="prompt-bundle-files">
+          <summary title="Show size and file details">
+            {content.length ? content.map((part) => <span key={part}>{part}</span>) : 'Details'}
+          </summary>
+          <dl className="prompt-bundle-facts">
+            {bundle.width > 0 && bundle.height > 0 && (
+              <div>
+                <dt>Canvas</dt>
+                <dd>
+                  {bundle.width} × {bundle.height}
+                </dd>
+              </div>
+            )}
+            <div>
+              <dt>Size</dt>
+              <dd>{formatBytes(bundle.estimatedBytes)}</dd>
+            </div>
+          </dl>
+          {bundle.filenames?.length ? (
             <ul>
               {bundle.filenames.map((filename) => (
                 <li key={filename}>{filename}</li>
               ))}
             </ul>
-          </details>
-        ) : null}
+          ) : null}
+        </details>
         {(bundle.warning || bundle.delivery === 'file-only') && (
-          <p className="prompt-bundle-warning">
+          <p className="prompt-bundle-warning" role={bundle.delivery === 'clipboard' ? 'alert' : undefined}>
             <AlertTriangle size={14} aria-hidden="true" />
             <span>
               {bundle.warning ??
@@ -416,7 +439,7 @@ export function PromptBundleCard({
             disabled={busy || disabled || !bundle.artifactSessionId}
             onClick={() => void onAgentHandoff(request)}
           >
-            Send saved bundle to agent
+            Agent handoff
           </Button>
         )}
         {showFallbacks && (
@@ -503,12 +526,11 @@ export function PromptBundleCard({
                 role="menu"
                 aria-label={`Bundle ${bundle.bundleNumber} options`}
                 onKeyDown={moveOptionFocus}
-                style={menuPosition ? { left: menuPosition.left, top: menuPosition.top } : undefined}
+                style={menuPosition}
               >
                 {supportsFileVariants && (
                   <div className="prompt-bundle-options-heading">
                     <strong>Default copy format</strong>
-                    <small>Changes the main button</small>
                   </div>
                 )}
                 {supportsFileVariants &&

@@ -57,7 +57,8 @@ it('counts excluded items once across splits and hides outdated totals during re
       bundles={[bundleRow({ pictureNumbers: [], screenshotCount: 0, textCount: 1 })]}
     />,
   );
-  expect(screen.getByText('1 item in 1 bundle · 0 excluded')).toBeVisible();
+  expect(screen.getByText('1 item')).toBeVisible();
+  expect(screen.queryByText(/0 excluded|in 1 bundle/)).not.toBeInTheDocument();
 });
 
 it.each([
@@ -75,9 +76,7 @@ it.each([
       />,
     );
     expect(screen.getByTestId('prompt-bundle-card')).toHaveAttribute('data-active', 'true');
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'Updating bundle rows; activity is shown on the last row.',
-    );
+    expect(screen.getByRole('status')).toHaveTextContent('Updating bundles…');
     expect(screen.getByRole('progressbar')).not.toHaveAttribute('value');
   },
 );
@@ -102,7 +101,7 @@ it('uses the last row as a continuation indicator only until the split rows arri
     false,
     false,
   ]);
-  expect(screen.getByRole('status')).not.toHaveTextContent('Updating bundle rows');
+  expect(screen.getByRole('status')).not.toHaveTextContent('Updating bundles…');
 });
 
 it.each(['error', 'cancelled', 'complete'] as const)(
@@ -184,6 +183,49 @@ it.each(['checking', 'planning', 'rendering', 'writing', 'copying'] as const)(
   },
 );
 
+it('keeps online sharing separate from copying a local bundle', () => {
+  const share = vi.fn();
+  const copy = vi.fn();
+  const { rerender } = render(
+    <PromptSharingDialog {...baseProps} bundles={[bundleRow()]} onCopyVariant={copy} onShareHosted={share} />,
+  );
+  expect(screen.getByText(/Copy doesn’t upload files/)).toBeVisible();
+  fireEvent.click(screen.getByTestId('copy-bundle-1'));
+  expect(copy).toHaveBeenCalledOnce();
+  expect(share).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Share online' }));
+  expect(share).toHaveBeenCalledOnce();
+  rerender(<PromptSharingDialog {...baseProps} bundles={[bundleRow()]} />);
+  expect(screen.queryByText(/Copy doesn’t upload files/)).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Share online' })).not.toBeInTheDocument();
+});
+
+it('shows one handoff for a single matching receipt and preserves a previous receipt', () => {
+  const inspect = vi.fn();
+  const receipt = {
+    collectionName: 'Review',
+    setName: 'Saved set',
+    selection: { artifactSessionId: 'saved', bundleNumber: 1, planId: 'plan-before-split' },
+  };
+  const renderDialog = (session: string) => (
+    <PromptSharingDialog
+      {...baseProps}
+      bundles={[bundleRow({ artifactSessionId: session })]}
+      savedHandoff={receipt}
+      onAgentHandoff={inspect}
+    />
+  );
+  const { rerender } = render(renderDialog('saved'));
+  fireEvent.click(screen.getByRole('button', { name: 'Agent handoff' }));
+  expect(inspect).toHaveBeenCalledWith(receipt.selection);
+  expect(screen.queryByTestId('agent-handoff-1')).not.toBeInTheDocument();
+  rerender(renderDialog('different'));
+  fireEvent.click(screen.getByTestId('agent-handoff-1'));
+  expect(inspect).toHaveBeenLastCalledWith({ ...receipt.selection, artifactSessionId: 'different' });
+  fireEvent.click(screen.getByRole('button', { name: 'Last saved handoff' }));
+  expect(inspect).toHaveBeenLastCalledWith(receipt.selection);
+});
+
 it('shows a useful empty state without offering a misleading copy action', () => {
   render(
     <PromptSharingDialog
@@ -209,14 +251,52 @@ it('reports typed progress, offers cancellation, and avoids receiver-detection c
   );
   expect(screen.getByRole('status')).toHaveTextContent('Rendering Bundle 2 of 4');
   expect(screen.queryByText('No prompt bundle to share')).not.toBeInTheDocument();
-  expect(screen.getByText(/Reading the saved collection/)).toBeInTheDocument();
+  expect(screen.queryByText(/Reading the saved collection|Choose a bundle to copy/)).not.toBeInTheDocument();
   // Rendering is not a completed fraction: the bar is indeterminate, with no percentage.
   expect(screen.getByRole('progressbar')).not.toHaveAttribute('value');
   expect(screen.getByRole('status')).not.toHaveTextContent('%');
   fireEvent.click(screen.getByRole('button', { name: /cancel/i }));
   expect(onCancel).toHaveBeenCalledOnce();
-  expect(screen.getByRole('dialog')).toHaveTextContent(/native copy menu changes the primary copy action/i);
+  expect(screen.queryByText('Copy help')).not.toBeInTheDocument();
   expect(screen.getByRole('dialog')).not.toHaveTextContent(/receiver detected|attachment received/i);
+});
+
+it('only offers picture copy help when images are available', () => {
+  const { rerender } = render(
+    <PromptSharingDialog
+      {...baseProps}
+      bundles={[bundleRow({ pictureNumbers: [], screenshotCount: 0, textCount: 1 })]}
+    />,
+  );
+  expect(screen.queryByText('Copy help')).not.toBeInTheDocument();
+  expect(screen.queryByText(/PNG separately/)).not.toBeInTheDocument();
+  rerender(<PromptSharingDialog {...baseProps} bundles={[bundleRow()]} />);
+  fireEvent.click(screen.getByText('Copy help'));
+  expect(screen.getByText(/default format/i)).toBeVisible();
+});
+
+it('shows a copy result once and does not imply a failed copy succeeded', () => {
+  const progress = { phase: 'complete' as const, bundleNumber: 1, totalBundles: 1 };
+  const { rerender } = render(
+    <PromptSharingDialog
+      {...baseProps}
+      bundles={[bundleRow({ state: 'copied', outcome: 'files' })]}
+      progress={progress}
+    />,
+  );
+  expect(screen.getByRole('status')).toHaveTextContent('Last copied: Files');
+  expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+  rerender(
+    <PromptSharingDialog
+      {...baseProps}
+      bundles={[bundleRow({ warning: 'Files could not be confirmed.' })]}
+      progress={progress}
+    />,
+  );
+  expect(screen.getByRole('alert')).toHaveTextContent('Files could not be confirmed.');
+  expect(document.querySelector('.prompt-sharing-hairline')).toHaveAttribute('data-tone', 'idle');
+  expect(screen.queryByText('Export complete')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Open files' })).toBeVisible();
 });
 
 it('reports completed exports at 100% regardless of the last bundle number', () => {

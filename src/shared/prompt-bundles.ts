@@ -269,36 +269,36 @@ function visualLabel(picture: PromptBundlePicture): string {
   return `${picture.kind === 'drawing' ? 'Drawing' : 'Picture'} ${picture.pictureNumber}`;
 }
 
-function markdownForBundle(
-  collection: PromptCollectionInput,
-  bundle: Pick<
-    PromptBundle,
-    | 'pictures'
-    | 'entries'
-    | 'excludedVisuals'
-    | 'excludedTextCount'
-    | 'number'
-    | 'total'
-    | 'comparisonSummary'
-  >,
-  identity?: PromptBundleMarkdownIdentity,
-): string {
-  const lines = [
-    `# ${cleanHeading(collection.collectionName, 'Untitled collection')}`,
-    '',
-    `Bundle ${bundle.number} of ${bundle.total}`,
-    '',
-  ];
-  if (identity)
-    lines.push(
-      `Export set: ${cleanHeading(identity.setName, 'Prompt export')}`,
-      `Bundle reference: ${cleanHeading(identity.setName, 'Prompt export')} - ${String(bundle.number).padStart(2, '0')}`,
-      '',
-    );
-  const context = normalized(collection.overallContext);
-  if (context.trim() && bundle.number === 1) lines.push('## Overall context', '', context, '');
-  else if (context.trim()) lines.push('Shared collection context is included in Bundle 1.', '');
+function appendCollectionDetails(
+  lines: string[],
+  bundle: PromptBundle,
+  overallContext: string,
+  target: 'bundle' | 'overview',
+): void {
+  const excluded = bundle.excludedVisuals.map(
+    (visual) => `${visual.kind === 'drawing' ? 'Drawing' : 'Picture'} ${visual.number}`,
+  );
+  const count = bundle.excludedTextCount;
+  if (count) excluded.push(`${count} text block${count === 1 ? '' : 's'}`);
+  if (excluded.length) lines.push(`Excluded: ${excluded.join(', ')}`, '');
+  const context = normalized(overallContext);
+  if (context.trim()) {
+    if (bundle.number === 1) lines.push('## Context', '', context, '');
+    else lines.push('See Bundle 1 for context.', '');
+  }
   if (bundle.comparisonSummary) lines.push(bundle.comparisonSummary, '');
+
+  // Split overviews already introduce each group with its own heading.
+  if (!context.trim() || bundle.number !== 1 || (target === 'overview' && bundle.total > 1)) return;
+  const first = bundle.entries.find((entry) => entry.kind === 'visual' || entry.markdown.trim());
+  if (first?.kind === 'text' && !/^#{1,2}[ \t]/.test(first.markdown.trimStart()))
+    lines.push('## Content', '');
+}
+
+// Both files walk the planned entries. Excluded titles and descriptions never
+// enter the overview, even when a collection mixes drawings, text and pictures.
+function appendEntries(lines: string[], bundle: PromptBundle, target: 'bundle' | 'overview'): void {
+  const heading = target === 'overview' && bundle.total > 1 ? '###' : '##';
   const visualById = new Map(bundle.pictures.map((picture) => [picture.screenshotId, picture]));
   for (const entry of bundle.entries) {
     if (entry.kind === 'text') {
@@ -307,33 +307,58 @@ function markdownForBundle(
     }
     const picture = visualById.get(entry.itemId);
     if (!picture) continue;
-    lines.push(`## ${visualLabel(picture)} — ${cleanHeading(picture.title, picture.originalFilename)}`, '');
+    const label = visualLabel(picture);
+    lines.push(`${heading} ${label} — ${cleanHeading(picture.title, picture.originalFilename)}`, '');
     if (picture.kind === 'screenshot') {
-      if (picture.comparisonRole) lines.push(`Comparison role: ${picture.comparisonRole}`, '');
-      lines.push(`Priority for agent: ${picture.priority[0].toUpperCase()}${picture.priority.slice(1)}`, '');
-      lines.push(pictureSourceSizeLine(picture.nativeWidth, picture.nativeHeight), '');
-      const source = sourceMarkdownLines(picture.source);
-      if (source.length) lines.push(...source, '');
-      if (normalized(picture.description).trim()) lines.push(normalized(picture.description), '');
-      for (const note of picture.notes)
-        lines.push(`### Picture ${picture.pictureNumber} / Note ${note.number}`, '', note.text, '');
-      if (picture.marks.length)
-        lines.push(`### Picture ${picture.pictureNumber} / Marks`, '', ...picture.marks, '');
-      lines.push(...visibleTextMarkdownLines(picture.visibleText));
-    } else if (normalized(picture.description).trim()) {
-      lines.push(normalized(picture.description), '');
+      const details = [`Priority: ${picture.priority[0].toUpperCase()}${picture.priority.slice(1)}`];
+      if (picture.comparisonRole) details.push(`Comparison role: ${picture.comparisonRole}`);
+      if (target === 'bundle') details.push(pictureSourceSizeLine(picture.nativeWidth, picture.nativeHeight));
+      lines.push(details.join(' · '), '');
+      if (target === 'bundle') {
+        const source = sourceMarkdownLines(picture.source);
+        if (source.length) lines.push(...source, '');
+      }
     }
+    const description = normalized(picture.description);
+    if (description.trim()) lines.push(description, '');
+    for (const note of picture.notes)
+      lines.push(`${heading}# ${label} / Note ${note.number}`, '', note.text, '');
+    if (picture.marks.length) lines.push(`${heading}# ${label} / Marks`, '', ...picture.marks, '');
+    if (picture.visibleText)
+      lines.push(...visibleTextMarkdownLines(picture.visibleText, heading === '###' ? 4 : 3));
   }
-  for (const visual of bundle.excludedVisuals)
+}
+
+export function markdownForBundle(
+  collection: PromptCollectionInput,
+  bundle: PromptBundle,
+  identity?: PromptBundleMarkdownIdentity,
+): string {
+  const lines = [`# ${cleanHeading(collection.collectionName, 'Untitled collection')}`, ''];
+  if (bundle.total > 1) lines.push(`Bundle ${bundle.number} of ${bundle.total}`, '');
+  if (identity)
     lines.push(
-      `${visual.kind === 'drawing' ? 'Drawing' : 'Picture'} ${visual.number} was intentionally excluded from this prompt bundle.`,
+      `Bundle reference: ${cleanHeading(identity.setName, 'Prompt export')} - ${String(bundle.number).padStart(2, '0')}`,
       '',
     );
-  if (bundle.excludedTextCount)
-    lines.push(
-      `${bundle.excludedTextCount === 1 ? 'A text block was' : `${bundle.excludedTextCount} text blocks were`} intentionally excluded from this prompt bundle.`,
-      '',
-    );
+  appendCollectionDetails(lines, bundle, collection.overallContext, 'bundle');
+  appendEntries(lines, bundle, 'bundle');
+  return `${lines.join('\n').replace(/\n+$/g, '')}\n`;
+}
+
+export function promptOverviewMarkdown(plan: PromptBundlePlan, setName: string): string {
+  const lines = [
+    `# ${cleanHeading(plan.collectionName, 'Untitled collection')}`,
+    '',
+    `Export set: ${cleanHeading(setName, 'Prompt export')}`,
+    '',
+  ];
+  for (const bundle of plan.bundles) {
+    if (bundle.number === 1) appendCollectionDetails(lines, bundle, plan.overallContext, 'overview');
+    if (bundle.total > 1)
+      lines.push(`## ${cleanHeading(bundle.reference ?? '', `Bundle ${bundle.number}`)}`, '');
+    appendEntries(lines, bundle, 'overview');
+  }
   return `${lines.join('\n').replace(/\n+$/g, '')}\n`;
 }
 
