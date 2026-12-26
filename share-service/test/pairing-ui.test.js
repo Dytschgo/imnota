@@ -68,9 +68,9 @@ function fixture({ response, clipboard } = {}) {
   return {
     get: (selector) => elements.get(selector),
     click: (selector) => elements.get(selector).listeners.click(),
-    advance(ms) {
+    advance(ms, runTimer = true) {
       now += ms;
-      tick?.();
+      if (runTimer) tick?.();
     },
   };
 }
@@ -109,7 +109,7 @@ test('clipboard denial selects the code for manual copy and never reports succes
   assert.notEqual(page.get('#copy-code').textContent, 'Copied');
 });
 
-test('an expired code cannot be copied even when a suspended timer has not fired', async () => {
+test('a code expiring while clipboard write is pending does not report success', async () => {
   let resolveCopy;
   const page = fixture({
     clipboard: {
@@ -138,5 +138,39 @@ test('invalid and failed responses keep retry available without exposing an unus
     assert.equal(page.get('#create-code').disabled, false);
     assert.equal(page.get('#upload-code').value, '');
     assert.ok(page.get('#error').textContent);
+  }
+});
+
+test('an expired code is never written before a suspended timer fires', async () => {
+  let writes = 0;
+  const page = fixture({
+    clipboard: {
+      writeText: async () => {
+        writes++;
+      },
+    },
+  });
+  await page.click('#create-code');
+  page.advance(600_000, false);
+  await page.click('#copy-code');
+  assert.equal(writes, 0);
+  assert.equal(page.get('#connection-state').textContent, 'Code expired');
+});
+test('offline and non-JSON pairing failures show connection guidance', async () => {
+  for (const response of [
+    async () => {
+      throw new TypeError('Failed to fetch');
+    },
+    async () => ({
+      ok: false,
+      json: async () => {
+        throw new SyntaxError('Unexpected token <');
+      },
+    }),
+  ]) {
+    const page = fixture({ response });
+    await page.click('#create-code');
+    assert.equal(page.get('#error').textContent, 'Could not connect. Check your connection and try again.');
+    assert.equal(page.get('#create-code').disabled, false);
   }
 });
