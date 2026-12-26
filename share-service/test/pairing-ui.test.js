@@ -31,9 +31,7 @@ function fixture({ response, clipboard } = {}) {
           removeAttribute(name) {
             delete this.attributes[name];
           },
-          focus() {
-            this.focused = true;
-          },
+          focus() {},
           select() {
             this.selected = true;
           },

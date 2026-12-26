@@ -1,6 +1,6 @@
 import { escapeHtml } from './security.js';
 
-const policy =
+export const policy =
   "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'self'";
 
 const icons = {
@@ -16,7 +16,7 @@ function plural(count, word) {
 }
 
 /** A coarse, server-rendered countdown. The page is no-store, so it is current on every load. */
-export function expiryLabel(expiresAt, now) {
+function expiryLabel(expiresAt, now) {
   const remaining = Date.parse(expiresAt) - now;
   const hours = Math.floor(remaining / 3_600_000);
   if (hours < 1) return 'Expires in less than an hour';
@@ -47,15 +47,7 @@ function bundleCard(item, { total, structured, renderedMarkdown }) {
 }
 
 /** markdownHtml and each bundle's markdownHtml must already be sanitized. */
-export function sharePage(
-  record,
-  markdownHtml,
-  assets,
-  publicToken,
-  publicOrigin,
-  bundles = [],
-  now = Date.now(),
-) {
+export function sharePage(record, markdownHtml, assets, publicToken, publicOrigin, bundles, now) {
   const base = `/s/${publicToken}`;
   const structured = bundles.length > 0;
   const sources = structured

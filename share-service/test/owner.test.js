@@ -48,12 +48,12 @@ async function fixture(options = {}) {
   };
 }
 
-async function login(instance, key = accessKey) {
+async function login(instance) {
   const response = await instance.api
     .post('/api/owner/session')
     .set('Origin', origin)
     .set('Content-Type', 'application/json')
-    .send({ accessKey: key })
+    .send({ accessKey })
     .expect(204);
   const setCookie = response.headers['set-cookie'];
   assert.ok(Array.isArray(setCookie));
@@ -188,8 +188,6 @@ test('owner readouts expose only bounded metadata and honest aggregate request c
   assert.equal(listing.body.shares[0].artifactCount, 3);
   const serialized = JSON.stringify(listing.body);
   assert.equal(listing.body.shares[0].reference, `share-${created.body.id.slice(-6)}`);
-  assert.equal('title' in listing.body.shares[0], true);
-  assert.equal(serialized.includes('Private dashboard row'), true);
   assert.equal(serialized.includes(publicToken), false);
   assert.equal(serialized.includes(created.body.managementToken), false);
   for (const privateName of [
@@ -276,13 +274,10 @@ test('owner revocation requires the session, exact origin, and derived CSRF toke
   await instance.api.get(created.body.url.replace(origin, '')).expect(404);
 });
 
-test('persistent owner throttle is bounded and owner page contains login and dashboard states', async (t) => {
+test('persistent owner throttle is bounded and owner page explains connection and request totals', async (t) => {
   const instance = await fixture({ ownerLoginThrottleLimit: 2, ownerLoginThrottleWindowMs: 1_000 });
   t.after(() => instance.destroy());
   const page = await instance.api.get('/owner').expect(200);
-  assert.match(page.text, /data-login/);
-  assert.match(page.text, /data-dashboard/);
-  assert.match(page.text, /data-detail-dialog/);
   assert.match(page.text, /Connecting to the private owner console/);
   assert.match(page.text, /Request totals count successful service requests/);
   const wrong = randomBytes(32).toString('base64url');

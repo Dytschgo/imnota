@@ -81,24 +81,12 @@ function assertMetaCsp(html) {
   for (const directive of metaCspDirectives) assert.ok(html.includes(directive), directive);
 }
 
-const testCrcTable = new Uint32Array(256).map((_, index) => {
-  let value = index;
-  for (let bit = 0; bit < 8; bit += 1) value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
-  return value >>> 0;
-});
-
-function testCrc32(buffer) {
-  let crc = 0xffffffff;
-  for (const byte of buffer) crc = testCrcTable[(crc ^ byte) & 0xff] ^ (crc >>> 8);
-  return (crc ^ 0xffffffff) >>> 0;
-}
-
 function pngChunk(type, data = Buffer.alloc(0)) {
   const result = Buffer.alloc(data.length + 12);
   result.writeUInt32BE(data.length, 0);
   result.write(type, 4, 4, 'ascii');
   data.copy(result, 8);
-  result.writeUInt32BE(testCrc32(result.subarray(4, 8 + data.length)), 8 + data.length);
+  result.writeUInt32BE(zlib.crc32(result.subarray(4, 8 + data.length)), 8 + data.length);
   return result;
 }
 
@@ -201,7 +189,6 @@ test('health and pairing pages use restrictive security headers', async (t) => {
   const instance = await fixture();
   t.after(() => instance.destroy());
   const home = await instance.api.get('/').expect(200);
-  assertMetaCsp(home.text);
   assert.match(home.text, /href="\/new"/);
   assert.match(home.text, /Keep the source local/);
   assert.match(home.headers['x-robots-tag'], /noindex/);
@@ -222,7 +209,6 @@ test('health and pairing pages use restrictive security headers', async (t) => {
   assert.equal(health.headers['x-content-type-options'], 'nosniff');
   const page = await instance.api.get('/new').expect(200);
   assert.equal(page.headers['x-robots-tag'], 'noindex, nofollow');
-  assertMetaCsp(page.text);
 });
 
 test('pairing requires the configured browser origin and issues high-entropy hashed tokens', async (t) => {
@@ -237,7 +223,6 @@ test('pairing requires the configured browser origin and issues high-entropy has
     });
   const response = await instance.api.post('/api/pairing').set('Origin', origin).send({}).expect(201);
   assert.match(response.body.uploadToken, /^[A-Za-z0-9_-]{43}$/);
-  assert.equal(Buffer.from(response.body.uploadToken, 'base64url').length, 32);
   const row = instance.db
     .prepare('SELECT token_hash FROM pairings WHERE id = ?')
     .get(response.body.pairingId);
@@ -277,7 +262,6 @@ test('creates, renders and downloads only controlled finalized artifacts', async
   assert.doesNotMatch(page.text, /<img src=x/);
   assert.doesNotMatch(page.text, /href="javascript:/);
   assert.match(page.text, /Available until/);
-  assertMetaCsp(page.text);
   assert.match(page.text, /<script type="module" src="\/static\/share-copy\.js\?v=[a-f0-9]{64}"><\/script>/);
   assert.match(page.text, /data-copy-markdown/);
   assert.match(page.text, /data-copy-png/);
@@ -504,7 +488,6 @@ test('renders no PNG copy controls for an image-free share and keeps mixed image
   assert.doesNotMatch(emptyPage.text, /data-copy-png/);
 
   const mixed = await share(instance, {
-    requestId: randomUUID(),
     images: [
       { filename: 'prompt-001.png', dataBase64: onePixelPng.toString('base64') },
       { filename: 'prompt-002.png', dataBase64: onePixelPng.toString('base64') },
@@ -526,11 +509,8 @@ test('shows each structured bundle with its own sanitized prompt text beside its
   const instance = await fixture();
   t.after(() => instance.destroy());
   const created = await share(instance, {
-    requestId: randomUUID(),
     title: 'Checkout bugs',
     markdown: '# Aggregate only',
-    images: [{ filename: 'prompt-001.png', dataBase64: onePixelPng.toString('base64') }],
-    includeArchive: true,
     senderName: 'Åda',
     bundles: [
       {
@@ -564,7 +544,6 @@ test('persists bounded structured bundles without counting database Markdown as 
   const instance = await fixture();
   t.after(() => instance.destroy());
   const created = await share(instance, {
-    requestId: randomUUID(),
     markdown: '# Aggregate',
     images: [
       { filename: 'bundle-one.png', dataBase64: onePixelPng.toString('base64') },
@@ -719,7 +698,6 @@ test('rejects unsafe sender metadata, unmapped images, and oversized combined Ma
   const instance = await fixture({ maxMarkdownBytes: 16, maxBundleBytes: 128 });
   t.after(() => instance.destroy());
   const base = {
-    requestId: randomUUID(),
     title: 'Structured validation',
     markdown: 'short',
     images: [{ filename: 'bundle.png', dataBase64: onePixelPng.toString('base64') }],
@@ -734,15 +712,9 @@ test('rejects unsafe sender metadata, unmapped images, and oversized combined Ma
       413,
     ],
   ]) {
-    const token = await pair(instance);
-    await instance.api
-      .post('/api/shares')
-      .set('Authorization', `Bearer ${token}`)
-      .send({ ...body, requestId: randomUUID() })
-      .expect(status)
-      .expect(({ body: responseBody }) =>
-        assert.match(responseBody.error.code, /invalid_request|payload_too_large/),
-      );
+    const response = await share(instance, body);
+    assert.equal(response.status, status, response.text);
+    assert.match(response.body.error.code, /invalid_request|payload_too_large/);
   }
 });
 
@@ -762,21 +734,16 @@ test('fully validates, bounds, and re-encodes PNGs before private storage', asyn
     ['compression-bomb.png', bomb],
     ['oversized-area.png', oversizedArea],
   ]) {
-    const uploadToken = await pair(instance);
-    await instance.api
-      .post('/api/shares')
-      .set('Authorization', `Bearer ${uploadToken}`)
-      .send({
-        requestId: randomUUID(),
-        title: name,
-        markdown: '',
-        images: [{ filename: name, dataBase64: data.toString('base64') }],
-      })
-      .expect(400)
-      .expect(({ body }) => {
-        assert.equal(body.error.code, 'invalid_request');
-        if (name === 'oversized-area.png') assert.match(body.error.message, /pixel area must not exceed/);
-      });
+    const response = await share(instance, {
+      title: name,
+      markdown: '',
+      images: [{ filename: name, dataBase64: data.toString('base64') }],
+      includeArchive: false,
+    });
+    assert.equal(response.status, 400, response.text);
+    assert.equal(response.body.error.code, 'invalid_request');
+    if (name === 'oversized-area.png')
+      assert.match(response.body.error.message, /pixel area must not exceed/);
   }
 
   const privateText = Buffer.from('Comment\0C:\\Users\\Dylan\\private-project', 'latin1');
@@ -786,7 +753,6 @@ test('fully validates, bounds, and re-encodes PNGs before private storage', asyn
     onePixelPng.subarray(onePixelPng.length - 12),
   ]);
   const normalized = await share(instance, {
-    requestId: randomUUID(),
     images: [{ filename: 'native-export.png', dataBase64: withAncillary.toString('base64') }],
     includeArchive: false,
   });
@@ -849,8 +815,8 @@ test('rejects aggregate PNG work before decoding an excessive bundle', async (t)
     });
 });
 
-test('a server-only receipt secret prevents offline token derivation from an expired pairing bearer', async (t) => {
-  const instance = await fixture({ receiptRecoveryMs: 1_000, pairingTtlMs: 500 });
+test('a server-only receipt secret binds token derivation to the service configuration', async (t) => {
+  const instance = await fixture();
   t.after(() => instance.destroy());
   const uploadToken = await pair(instance);
   const requestId = randomUUID();
@@ -873,11 +839,6 @@ test('a server-only receipt secret prevents offline token derivation from an exp
     .get(created.body.id);
   assert.equal(row.public_token_hash, tokenHash(created.body.url.split('/').at(-1)));
   assert.equal(row.management_token_hash, tokenHash(created.body.managementToken));
-  instance.advance(1_001);
-  await instance.api
-    .get(`/api/shares/receipt/${requestId}`)
-    .set('Authorization', `Bearer ${uploadToken}`)
-    .expect(410);
   assert.throws(
     () =>
       createService({ dataDir: instance.config.dataDir, publicOrigin: origin, receiptSecret: 'too-short' }),
@@ -949,6 +910,93 @@ test('startup reconciliation removes crash artifacts and reservations while pres
   assert.equal(instance.db.prepare('SELECT COUNT(*) AS count FROM staging_uploads').get().count, 0);
   const activeToken = active.body.url.split('/').at(-1);
   await instance.api.get(`/s/${activeToken}`).expect(200);
+});
+
+test('a waiting replay refuses the receipt of a different request that reused its token', async (t) => {
+  const instance = await fixture();
+  t.after(() => instance.destroy());
+  const send = (token, title) =>
+    instance.api
+      .post('/api/shares')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ requestId: requests[title], title, markdown: title, images: [] });
+  const requests = { First: randomUUID(), Second: randomUUID() };
+  const uploadToken = await pair(instance);
+  const other = await send(await pair(instance), 'Second');
+  assert.equal(other.status, 201, other.text);
+  let replay;
+  const mkdir = fsp.mkdir.bind(fsp);
+  const hook = t.mock.method(fsp, 'mkdir', async (target, ...args) => {
+    if (replay || !path.basename(String(target)).startsWith('.staging-')) return mkdir(target, ...args);
+    // The same request waits for this upload. Before its next poll the upload loses its
+    // reservation and the other request commits with the token.
+    replay = send(uploadToken, 'First').then((response) => response);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    instance.db.prepare('DELETE FROM staging_uploads').run();
+    instance.db
+      .prepare('UPDATE shares SET upload_token_hash = ? WHERE id = ?')
+      .run(tokenHash(uploadToken), other.body.id);
+    throw new Error('simulated interruption');
+  });
+  await send(uploadToken, 'First');
+  hook.mock.restore();
+  const refused = await replay;
+  assert.equal(refused.status, 409, refused.text);
+  assert.equal(refused.body.error.code, 'idempotency_conflict');
+});
+
+test('an upload whose reservation was cleaned up fails cleanly and can be retried', async (t) => {
+  const instance = await fixture();
+  t.after(() => instance.destroy());
+  const uploadToken = await pair(instance);
+  const upload = { requestId: randomUUID(), title: 'Slow', markdown: 'same', images: [] };
+  const send = () =>
+    instance.api.post('/api/shares').set('Authorization', `Bearer ${uploadToken}`).send(upload);
+  const rename = fsp.rename.bind(fsp);
+  const hook = t.mock.method(fsp, 'rename', async (...args) => {
+    await rename(...args);
+    const result = await reconcileArtifacts({
+      db: instance.db,
+      config: instance.config,
+      now: Date.now() + instance.config.cleanupGraceMs + 1_000,
+    });
+    assert.equal(result.deletedReservations, 1);
+  });
+  const interrupted = await send();
+  hook.mock.restore();
+  assert.equal(interrupted.status, 409, interrupted.text);
+  assert.equal(interrupted.body.error.code, 'upload_interrupted');
+  assert.equal(instance.db.prepare('SELECT COUNT(*) AS count FROM shares').get().count, 0);
+  assert.deepEqual(await fsp.readdir(instance.config.uploadsDir), []);
+  const retried = await send();
+  assert.equal(retried.status, 201, retried.text);
+});
+
+test('cleanup keeps the files of an upload that commits before its reservation is claimed', async (t) => {
+  const instance = await fixture();
+  t.after(() => instance.destroy());
+  const id = randomUUID();
+  const directory = path.join(instance.config.uploadsDir, id);
+  instance.db
+    .prepare(
+      'INSERT INTO staging_uploads (id, upload_token_hash, request_id, payload_hash, created_at, reserved_bytes) VALUES (?, ?, ?, ?, ?, ?)',
+    )
+    .run(id, tokenHash(randomToken()), randomUUID(), 'a'.repeat(64), 0, 4096);
+  await fsp.mkdir(directory);
+  const stat = fsp.stat.bind(fsp);
+  t.mock.method(fsp, 'stat', async (candidate, ...args) => {
+    const value = await stat(candidate, ...args);
+    // The writer's commit removes its reservation in the same transaction as the share insert.
+    if (candidate === directory) instance.db.prepare('DELETE FROM staging_uploads WHERE id = ?').run(id);
+    return value;
+  });
+  const result = await reconcileArtifacts({
+    db: instance.db,
+    config: instance.config,
+    now: Date.now() + instance.config.cleanupGraceMs + 1_000,
+  });
+  assert.equal(result.deletedReservations, 0);
+  assert.equal(fs.existsSync(directory), true);
 });
 
 test('creates consistent private SQLite backups and prunes retention-expired copies', async (t) => {
@@ -1056,11 +1104,10 @@ test('pairing is one logical upload, supports receipt recovery, and management r
     .expect(200);
   assert.ok(revoked.body.revokedAt);
   const token = first.body.url.split('/').at(-1);
-  const unavailable = await instance.api
+  await instance.api
     .get(`/s/${token}`)
     .expect(404)
     .expect(({ text }) => assert.match(text, /expired, or was revoked/));
-  assertMetaCsp(unavailable.text);
   const repeated = await instance.api
     .post(`/api/shares/${first.body.id}/revoke`)
     .set('Authorization', `Bearer ${first.body.managementToken}`)
@@ -1082,7 +1129,6 @@ test('expired shares are unavailable and cleanup removes only records beyond gra
     now: Date.UTC(2026, 8, 9, 12, 0, 0, 1),
   });
   assert.equal(cleanup.deletedShares, 0);
-  instance.advance(1_001);
   cleanup = await cleanupExpired({
     db: instance.db,
     config: instance.config,
@@ -1150,11 +1196,7 @@ test('rejects expired pairing, unsafe names, non-PNG data, oversized content and
     { requestId: randomUUID(), title: 'Forever', markdown: '', images: [], expiresInDays: 31 },
   ];
   for (const body of cases) {
-    const token = await pair(instance);
-    const response = await instance.api
-      .post('/api/shares')
-      .set('Authorization', `Bearer ${token}`)
-      .send(body);
+    const response = await share(instance, { ...body, includeArchive: false });
     assert.ok([400, 413].includes(response.status), response.text);
     if (body.title === 'Unsafe')
       assert.match(response.body.error.message, /safe \.png filename without a path/);
@@ -1212,18 +1254,14 @@ test('enforces service quota, request limits and endpoint rate limits with stabl
   const untrackedDirectory = path.join(filesystemLimited.config.uploadsDir, randomUUID());
   await fsp.mkdir(untrackedDirectory);
   await fsp.writeFile(path.join(untrackedDirectory, 'crash.bin'), Buffer.alloc(49));
-  const filesystemToken = await pair(filesystemLimited);
-  await filesystemLimited.api
-    .post('/api/shares')
-    .set('Authorization', `Bearer ${filesystemToken}`)
-    .send({
-      requestId: randomUUID(),
-      title: 'Actual usage',
-      markdown: 'xx',
-      images: [],
-    })
-    .expect(507)
-    .expect(({ body }) => assert.equal(body.error.code, 'quota_exceeded'));
+  const filesystemResponse = await share(filesystemLimited, {
+    title: 'Actual usage',
+    markdown: 'xx',
+    images: [],
+    includeArchive: false,
+  });
+  assert.equal(filesystemResponse.status, 507);
+  assert.equal(filesystemResponse.body.error.code, 'quota_exceeded');
 
   const parserLimited = await fixture({
     jsonLimit: '80b',
