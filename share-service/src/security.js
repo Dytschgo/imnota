@@ -5,7 +5,7 @@ import pngjs from 'pngjs';
 
 const { PNG } = pngjs;
 
-export const pngFilenamePattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}\.png$/i;
+const pngFilenamePattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}\.png$/i;
 
 export function randomToken() {
   return randomBytes(32).toString('base64url');
@@ -40,18 +40,6 @@ export function isSafePngFilename(filename) {
   );
 }
 
-const crcTable = new Uint32Array(256).map((_, index) => {
-  let value = index;
-  for (let bit = 0; bit < 8; bit += 1) value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
-  return value >>> 0;
-});
-
-function crc32(buffer) {
-  let crc = 0xffffffff;
-  for (const byte of buffer) crc = crcTable[(crc ^ byte) & 0xff] ^ (crc >>> 8);
-  return (crc ^ 0xffffffff) >>> 0;
-}
-
 export function preflightPng(buffer, limits) {
   const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
   if (buffer.length < 33 || !buffer.subarray(0, 8).equals(signature)) {
@@ -67,14 +55,13 @@ export function preflightPng(buffer, limits) {
     if (buffer.length - offset < 12) throw new Error('The PNG is truncated.');
     const length = buffer.readUInt32BE(offset);
     const chunkEnd = offset + 12 + length;
-    if (!Number.isSafeInteger(chunkEnd) || chunkEnd > buffer.length)
-      throw new Error('The PNG chunk length is invalid.');
+    if (chunkEnd > buffer.length) throw new Error('The PNG chunk length is invalid.');
     const typeBuffer = buffer.subarray(offset + 4, offset + 8);
     const type = typeBuffer.toString('ascii');
     if (!/^[A-Za-z]{4}$/u.test(type)) throw new Error('The PNG chunk type is invalid.');
     const data = buffer.subarray(offset + 8, offset + 8 + length);
     const expectedCrc = buffer.readUInt32BE(offset + 8 + length);
-    if (crc32(buffer.subarray(offset + 4, offset + 8 + length)) !== expectedCrc) {
+    if (zlib.crc32(buffer.subarray(offset + 4, offset + 8 + length)) !== expectedCrc) {
       throw new Error(`The PNG ${type} checksum is invalid.`);
     }
     if (!header && type !== 'IHDR') throw new Error('The PNG must begin with IHDR.');
@@ -108,7 +95,7 @@ export function preflightPng(buffer, limits) {
     } else {
       if (sawIdat) idatEnded = true;
       if (type === 'IEND') {
-        if (length !== 0 || sawIend) throw new Error('The PNG IEND chunk is invalid.');
+        if (length !== 0) throw new Error('The PNG IEND chunk is invalid.');
         sawIend = true;
         if (chunkEnd !== buffer.length) throw new Error('The PNG has trailing content.');
       } else if ((typeBuffer[0] & 0x20) === 0 && type !== 'PLTE') {
@@ -121,7 +108,7 @@ export function preflightPng(buffer, limits) {
   return { ...header, compressedParts };
 }
 
-export function normalizePng(buffer, limits, inspected = preflightPng(buffer, limits)) {
+export function normalizePng(buffer, inspected) {
   let inflated;
   try {
     inflated = zlib.inflateSync(Buffer.concat(inspected.compressedParts), {
@@ -138,17 +125,8 @@ export function normalizePng(buffer, limits, inspected = preflightPng(buffer, li
   } catch {
     throw new Error('The PNG pixel data is invalid.');
   }
-  const data = PNG.sync.write(
-    { width: decoded.width, height: decoded.height, data: decoded.data },
-    {
-      bitDepth: 8,
-      colorType: 6,
-      inputColorType: 6,
-      inputHasAlpha: true,
-      deflateLevel: 9,
-    },
-  );
-  return { width: decoded.width, height: decoded.height, pixels: decoded.width * decoded.height, data };
+  const data = PNG.sync.write({ width: decoded.width, height: decoded.height, data: decoded.data });
+  return { width: decoded.width, height: decoded.height, data };
 }
 
 export function escapeHtml(value) {

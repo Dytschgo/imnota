@@ -1,5 +1,5 @@
 import { versionStaticHead } from './static-assets.js';
-import { sharePage } from './share-page.js';
+import { sharePage, policy as metaCsp } from './share-page.js';
 import { ZipArchive } from 'archiver';
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
@@ -33,8 +33,6 @@ const entryPages = Object.fromEntries(
     versionStaticHead(fs.readFileSync(path.join(staticDir, name), 'utf8')),
   ]),
 );
-const metaCsp =
-  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'self'";
 const metaCspTag = `<meta http-equiv="Content-Security-Policy" content="${metaCsp}">`;
 
 class ApiError extends Error {
@@ -186,7 +184,7 @@ function validateUpload(body, config) {
   const images = imageCandidates.map(({ filename, uploadedData, inspected }) => {
     let normalized;
     try {
-      normalized = normalizePng(uploadedData, pngLimits, inspected);
+      normalized = normalizePng(uploadedData, inspected);
     } catch (error) {
       throw new ApiError(400, 'invalid_request', `${filename}: ${error.message}`);
     }
@@ -370,15 +368,11 @@ export async function writeArchive(directory, images) {
 
 function markdownRenderer() {
   const renderer = new MarkdownIt({ html: false, linkify: true, typographer: false, breaks: true });
-  // Preserve earlier linkification option choices; parser edge cases can still change.
   renderer.linkify.set({ fuzzyLink: true, fuzzyEmail: true, fuzzyIP: false, urlAuth: true });
-  const originalLinkOpen =
-    renderer.renderer.rules.link_open ??
-    ((tokens, index, options, _environment, self) => self.renderToken(tokens, index, options));
-  renderer.renderer.rules.link_open = (tokens, index, options, environment, self) => {
+  renderer.renderer.rules.link_open = (tokens, index, options, _environment, self) => {
     tokens[index].attrSet('rel', 'nofollow noreferrer noopener');
     tokens[index].attrSet('target', '_blank');
-    return originalLinkOpen(tokens, index, options, environment, self);
+    return self.renderToken(tokens, index, options);
   };
   // Line breaks are kept so OCR text and note lines read as they appear in the copied Markdown.
   return (markdown) =>
@@ -462,7 +456,6 @@ export function createService(overrides = {}) {
     '/health',
     publicLimiter,
     asyncRoute(async (_request, response) => {
-      db.prepare('SELECT 1').get();
       const recorded = db.prepare('SELECT COALESCE(SUM(byte_size), 0) AS bytes FROM shares').get().bytes;
       const metadataBytes = db
         .prepare('SELECT COALESCE(SUM(metadata_byte_size), 0) AS bytes FROM shares')
@@ -481,21 +474,15 @@ export function createService(overrides = {}) {
     }),
   );
 
-  app.get('/', publicLimiter, (_request, response) => {
-    response.set('X-Robots-Tag', 'noindex, nofollow');
-    response
-      .set('Cache-Control', 'public, max-age=0, must-revalidate')
-      .type('html')
-      .send(entryPages['index.html']);
-  });
-
-  app.get('/new', publicLimiter, (_request, response) => {
-    response.set('X-Robots-Tag', 'noindex, nofollow');
-    response
-      .set('Cache-Control', 'public, max-age=0, must-revalidate')
-      .type('html')
-      .send(entryPages['new.html']);
-  });
+  for (const [route, page] of [
+    ['/', 'index.html'],
+    ['/new', 'new.html'],
+  ]) {
+    app.get(route, publicLimiter, (_request, response) => {
+      response.set('X-Robots-Tag', 'noindex, nofollow');
+      response.set('Cache-Control', 'public, max-age=0, must-revalidate').type('html').send(entryPages[page]);
+    });
+  }
 
   app.post('/api/pairing', pairingLimiter, pairingJsonParser, (request, response, next) => {
     try {
@@ -518,6 +505,36 @@ export function createService(overrides = {}) {
     }
   });
 
+  function assertSameRequest(row, upload, payloadHash) {
+    if (row.request_id !== upload.requestId || !safeHashEqual(row.payload_hash, payloadHash))
+      throw new ApiError(
+        409,
+        'idempotency_conflict',
+        'This upload token is already bound to a different request.',
+      );
+  }
+
+  function sendRecoveredReceipt(response, record, bearer) {
+    const assets = db
+      .prepare('SELECT filename FROM assets WHERE share_id = ? ORDER BY filename')
+      .all(record.id);
+    return response.status(200).json(shareReceipt(record, bearer, config, assets, true));
+  }
+
+  async function replayStagedUpload(staging, upload, payloadHash, response, bearer) {
+    assertSameRequest(staging, upload, payloadHash);
+    const committed = await waitForCommittedShare(db, staging.upload_token_hash);
+    if (!committed)
+      throw new ApiError(
+        409,
+        'upload_interrupted',
+        'The matching upload did not complete. Retry the request.',
+      );
+    // The token can be reused by a different request once the awaited reservation is gone.
+    assertSameRequest(committed, upload, payloadHash);
+    return sendRecoveredReceipt(response, committed, bearer);
+  }
+
   app.post(
     '/api/shares',
     uploadLimiter,
@@ -533,20 +550,11 @@ export function createService(overrides = {}) {
       const upload = validateUpload(request.body, config);
       const payloadHash = uploadFingerprint(upload);
       if (existing) {
-        if (existing.request_id !== upload.requestId || !safeHashEqual(existing.payload_hash, payloadHash)) {
-          throw new ApiError(
-            409,
-            'idempotency_conflict',
-            'This upload token is already bound to a different request.',
-          );
-        }
+        assertSameRequest(existing, upload, payloadHash);
         if (existing.recovery_until <= now()) {
           throw new ApiError(410, 'recovery_expired', 'The upload receipt recovery window expired.');
         }
-        const existingAssets = db
-          .prepare('SELECT filename FROM assets WHERE share_id = ? ORDER BY filename')
-          .all(existing.id);
-        return response.status(200).json(shareReceipt(existing, bearer, config, existingAssets, true));
+        return sendRecoveredReceipt(response, existing, bearer);
       }
       if (pairing.used_at !== null)
         throw new ApiError(409, 'pairing_used', 'The upload token was already used.');
@@ -557,45 +565,14 @@ export function createService(overrides = {}) {
         .prepare('SELECT * FROM staging_uploads WHERE upload_token_hash = ?')
         .get(uploadTokenHash);
       if (staging) {
-        if (staging.request_id !== upload.requestId || !safeHashEqual(staging.payload_hash, payloadHash)) {
-          throw new ApiError(
-            409,
-            'idempotency_conflict',
-            'This upload token is already bound to a different request.',
-          );
-        }
-        const committed = await waitForCommittedShare(db, uploadTokenHash);
-        if (!committed)
-          throw new ApiError(
-            409,
-            'upload_interrupted',
-            'The matching upload did not complete. Retry the request.',
-          );
-        const committedAssets = db
-          .prepare('SELECT filename FROM assets WHERE share_id = ? ORDER BY filename')
-          .all(committed.id);
-        return response.status(200).json(shareReceipt(committed, bearer, config, committedAssets, true));
+        return await replayStagedUpload(staging, upload, payloadHash, response, bearer);
       }
       const committedAfterStaging = db
         .prepare('SELECT * FROM shares WHERE upload_token_hash = ?')
         .get(uploadTokenHash);
       if (committedAfterStaging) {
-        if (
-          committedAfterStaging.request_id !== upload.requestId ||
-          !safeHashEqual(committedAfterStaging.payload_hash, payloadHash)
-        ) {
-          throw new ApiError(
-            409,
-            'idempotency_conflict',
-            'This upload token is already bound to a different request.',
-          );
-        }
-        const committedAssets = db
-          .prepare('SELECT filename FROM assets WHERE share_id = ? ORDER BY filename')
-          .all(committedAfterStaging.id);
-        return response
-          .status(200)
-          .json(shareReceipt(committedAfterStaging, bearer, config, committedAssets, true));
+        assertSameRequest(committedAfterStaging, upload, payloadHash);
+        return sendRecoveredReceipt(response, committedAfterStaging, bearer);
       }
 
       const estimatedArtifactSize = upload.includeArchive
@@ -634,27 +611,7 @@ export function createService(overrides = {}) {
           .prepare('SELECT * FROM staging_uploads WHERE upload_token_hash = ?')
           .get(uploadTokenHash);
         if (concurrent) {
-          if (
-            concurrent.request_id !== upload.requestId ||
-            !safeHashEqual(concurrent.payload_hash, payloadHash)
-          ) {
-            throw new ApiError(
-              409,
-              'idempotency_conflict',
-              'This upload token is already bound to a different request.',
-            );
-          }
-          const committed = await waitForCommittedShare(db, uploadTokenHash);
-          if (!committed)
-            throw new ApiError(
-              409,
-              'upload_interrupted',
-              'The matching upload did not complete. Retry the request.',
-            );
-          const committedAssets = db
-            .prepare('SELECT filename FROM assets WHERE share_id = ? ORDER BY filename')
-            .all(committed.id);
-          return response.status(200).json(shareReceipt(committed, bearer, config, committedAssets, true));
+          return await replayStagedUpload(concurrent, upload, payloadHash, response, bearer);
         }
         throw error;
       }
@@ -684,15 +641,21 @@ export function createService(overrides = {}) {
         const recoveryUntil = createdAt + config.receiptRecoveryMs;
         db.exec('BEGIN IMMEDIATE');
         try {
+          // Cleanup claims an expired reservation before it removes files. Without the row, this
+          // upload no longer owns its directory and must not commit.
+          if (db.prepare('DELETE FROM staging_uploads WHERE id = ?').run(id).changes !== 1)
+            throw new ApiError(
+              409,
+              'upload_interrupted',
+              'The upload took too long and was cleaned up. Retry the request.',
+            );
           const committedUsage = db
             .prepare(
               'SELECT COALESCE(SUM(byte_size), 0) AS artifact_bytes, COALESCE(SUM(metadata_byte_size), 0) AS metadata_bytes FROM shares',
             )
             .get();
           const otherReservations = Number(
-            db
-              .prepare('SELECT COALESCE(SUM(reserved_bytes), 0) AS bytes FROM staging_uploads WHERE id != ?')
-              .get(id).bytes,
+            db.prepare('SELECT COALESCE(SUM(reserved_bytes), 0) AS bytes FROM staging_uploads').get().bytes,
           );
           if (
             Math.max(finalFilesystemUsage, Number(committedUsage.artifact_bytes) + byteSize) +
@@ -742,7 +705,6 @@ export function createService(overrides = {}) {
           );
           for (const bundle of upload.bundles)
             insertBundle.run(id, bundle.number, bundle.markdown, bundle.imageFilename);
-          db.prepare('DELETE FROM staging_uploads WHERE id = ?').run(id);
           db.exec('COMMIT');
         } catch (error) {
           db.exec('ROLLBACK');
@@ -750,22 +712,10 @@ export function createService(overrides = {}) {
             .prepare('SELECT * FROM shares WHERE upload_token_hash = ?')
             .get(uploadTokenHash);
           if (committed) {
-            if (
-              committed.request_id !== upload.requestId ||
-              !safeHashEqual(committed.payload_hash, payloadHash)
-            ) {
-              throw new ApiError(
-                409,
-                'idempotency_conflict',
-                'This upload token is already bound to a different request.',
-              );
-            }
+            assertSameRequest(committed, upload, payloadHash);
             await fsp.rm(shareDirectory, { recursive: true, force: true });
             db.prepare('DELETE FROM staging_uploads WHERE id = ?').run(id);
-            const committedAssets = db
-              .prepare('SELECT filename FROM assets WHERE share_id = ? ORDER BY filename')
-              .all(committed.id);
-            return response.status(200).json(shareReceipt(committed, bearer, config, committedAssets, true));
+            return sendRecoveredReceipt(response, committed, bearer);
           }
           throw error;
         }
@@ -775,7 +725,6 @@ export function createService(overrides = {}) {
               id,
               request_id: upload.requestId,
               title: upload.title,
-              sender_name: upload.senderName ?? null,
               created_at: createdAt,
               expires_at: expiresAt,
               byte_size: byteSize,
@@ -784,7 +733,6 @@ export function createService(overrides = {}) {
             bearer,
             config,
             upload.images,
-            false,
           ),
         );
       } catch (error) {

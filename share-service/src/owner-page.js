@@ -1,5 +1,4 @@
-const ownerMetaCsp =
-  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'self'";
+import { policy as ownerMetaCsp } from './share-page.js';
 
 export function ownerPage() {
   return `<!doctype html>
@@ -14,7 +13,7 @@ export function ownerPage() {
     <script type="module" src="/static/owner.js"></script>
   </head>
   <body>
-    <main class="owner-shell">
+    <main>
       <section class="boot-screen" data-boot aria-live="polite">
         <p class="wordmark"><img src="/static/imnota-logo.svg" alt="" aria-hidden="true"><span class="wordmark-name">imnota</span><span>owner console</span></p>
         <p class="boot-status">Connecting to the private owner console…</p>
@@ -65,7 +64,7 @@ export function ownerPage() {
 
           <p class="message dashboard-message" role="alert" data-dashboard-error></p>
 
-          <section class="view is-active" data-view="overview" aria-labelledby="overview-title">
+          <section class="view" data-view="overview" aria-labelledby="overview-title">
             <h2 class="sr-only" id="overview-title">Service overview</h2>
             <div class="service-strip" data-overview-status aria-live="polite"></div>
             <div class="overview-grid">
@@ -101,7 +100,7 @@ export function ownerPage() {
 
           <section class="view" data-view="pairing" aria-labelledby="pairing-title" hidden>
             <div class="section-intro"><div><h2 id="pairing-title">Pairing lifecycle</h2><p>One-time codes are never rendered or recoverable from this view.</p></div></div>
-            <p class="data-note pairing-limit-note">Latest 100 pairing records, newest first. One-time codes are never rendered or recoverable from this view.</p>
+            <p class="data-note">Latest 100 pairing records, newest first. One-time codes are never rendered or recoverable from this view.</p>
             <div class="table-wrap" role="region" aria-label="Latest 100 pairing lifecycle table" tabindex="0"><table class="data-table"><caption class="sr-only">Latest 100 pairing lifecycle records</caption><thead><tr><th scope="col">Reference</th><th scope="col">State</th><th scope="col">Created</th><th scope="col">Expiry</th><th scope="col">Consumed</th></tr></thead><tbody data-pairing-list></tbody></table></div>
             <div class="empty-state" data-pairings-empty hidden><strong>No pairing records</strong><span>There are no current pairing records to display.</span></div>
           </section>

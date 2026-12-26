@@ -14,13 +14,10 @@ function ownerAccessKeyHash(root, override) {
     return override ?? undefined;
   }
   const hashPath = path.resolve(root, 'owner-access-key.sha256');
-  if (path.dirname(hashPath) !== root)
-    throw new Error('The owner access-key hash file must remain inside the private data directory.');
   let value;
   try {
     const stat = fs.lstatSync(hashPath);
-    if (!stat.isFile() || stat.isSymbolicLink())
-      throw new Error('The owner access-key hash path must be a regular file.');
+    if (!stat.isFile()) throw new Error('The owner access-key hash path must be a regular file.');
     value = fs.readFileSync(hashPath, 'utf8').trim();
   } catch (error) {
     if (error?.code !== 'ENOENT') throw error;

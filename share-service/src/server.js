@@ -30,7 +30,7 @@ const cleanupTimer = setInterval(() => {
 }, service.config.cleanupIntervalMs);
 cleanupTimer.unref();
 
-// Check more often than the backup interval: after a restart the last copy can already be nearly due.
+// Check at least hourly: after a restart the last copy can already be nearly due.
 const backupTimer = setInterval(
   () => {
     backupMetadata({ db: service.db, config: service.config, onlyIfDue: true })
@@ -39,7 +39,7 @@ const backupTimer = setInterval(
       })
       .catch((error) => console.error('Scheduled metadata backup failed:', error));
   },
-  Math.min(service.config.backupIntervalMs, service.config.cleanupIntervalMs),
+  Math.min(service.config.backupIntervalMs, 60 * 60 * 1000),
 );
 backupTimer.unref();
 

@@ -4,7 +4,6 @@
   --share-line: #2b303c;
   --share-muted: #b3bac8;
   --share-surface: #12151c;
-  --share-raised: #191d27;
   --share-focus: #3ec6e0;
   color-scheme: dark;
   font-family:
@@ -115,13 +114,6 @@
 .shared-bundle .button.secondary:hover {
   border-color: #59627a;
   background: #161a23;
-}
-.shared-bundle .button:hover:not(:disabled) {
-  filter: brightness(1.08);
-}
-.shared-bundle .button:disabled {
-  cursor: wait;
-  opacity: 0.6;
 }
 .shared-bundle :is(button, a, summary, article):focus-visible {
   outline: 2px solid var(--share-focus);
@@ -530,15 +522,6 @@ li {
   line-height: 1.65;
   color: #c9cede;
 }
-.expiry {
-  color: #99a5c6;
-}
-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin: 28px 0 42px;
-}
 .button {
   appearance: none;
   display: inline-block;
@@ -574,11 +557,6 @@ nav {
 .copy-status.error {
   color: #ff9c9c;
 }
-.copy-note {
-  margin: -14px 0 25px;
-  color: #99a5c6;
-  font-size: 0.82rem;
-}
 article {
   padding: 24px;
   border: 1px solid #262c3b;
@@ -598,11 +576,6 @@ article code {
 article a {
   color: #b8c7ff;
 }
-.images {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
-  gap: 16px;
-}
 figure {
   margin: 0;
   padding: 12px;
@@ -619,16 +592,6 @@ figcaption {
   margin-top: 9px;
   color: #99a5c6;
   font-size: 0.85rem;
-}
-.image-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
-}
-.image-actions .button {
-  padding: 7px 11px;
-  font-size: 0.82rem;
 }
 footer {
   margin-top: 48px;
@@ -662,12 +625,11 @@ textarea {
 a,
 button,
 summary,
-textarea,
-select {
+textarea {
   -webkit-tap-highlight-color: transparent;
 }
 
-:is(a, button, summary, textarea, select):focus-visible {
+:is(a, button, summary, textarea):focus-visible {
   outline: 2px solid var(--share-focus);
   outline-offset: 4px;
 }
