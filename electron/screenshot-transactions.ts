@@ -1088,10 +1088,20 @@ export async function recoverScreenshotTransactions(
     candidateAvailable: false,
     warning: await supersede(root, directory, manifest, operations, changedPaths),
   });
+  const journals: Array<{ directory: string; manifest: TransactionManifest }> = [];
   for (const token of await transactionTokens(root, operations)) {
     const loaded = await loadManifestOrQuarantine(root, token, operations);
-    if (!loaded) continue;
-    const { directory, manifest } = loaded;
+    if (loaded) journals.push(loaded);
+  }
+  // Undo the newest save first: each one recorded the files as the save before it had left them.
+  // Staged candidates changed nothing, so compare them only with the settled files.
+  journals.sort(
+    ({ manifest: a }, { manifest: b }) =>
+      Number(a.phase === 'staged') - Number(b.phase === 'staged') ||
+      Date.parse(b.createdAt) - Date.parse(a.createdAt),
+  );
+  for (const { directory, manifest } of journals) {
+    const { token } = manifest;
     const commit = manifest.entries.find((entry) => entry.relativePath.toLowerCase() === 'project.json')!;
     if (manifest.phase === 'committed') {
       const result = await finishCommitted(directory, manifest, operations);
