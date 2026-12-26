@@ -23,7 +23,6 @@ export function retainFaultOperands(proof, outcome) {
       (directory ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1n)
     )
       throw new Error('Refusing an indirect retained fault operand.');
-    return stat;
   }
   canonical(proof.runRoot, true);
   canonical(proof.artifactRoot, true);

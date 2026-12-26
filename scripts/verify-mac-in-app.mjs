@@ -59,17 +59,19 @@ for (const name of ['Imnota', 'imnota'])
     'Refuses an existing app profile',
   );
 
+async function sha256(file) {
+  return createHash('sha256')
+    .update(await fs.readFile(file))
+    .digest('hex');
+}
+
 const receipt = {
   sourceSha: (await run('git', ['rev-parse', 'HEAD'])).stdout.trim(),
   sourceTree: (await run('git', ['rev-parse', 'HEAD^{tree}'])).stdout.trim(),
   sourcePackageVersion: version,
-  archiveSha256: createHash('sha256')
-    .update(await fs.readFile(archive))
-    .digest('hex'),
+  archiveSha256: await sha256(archive),
   fixtureVersion: '0.0.0',
-  fixtureArchiveSha256: createHash('sha256')
-    .update(await fs.readFile(fixtureArchive))
-    .digest('hex'),
+  fixtureArchiveSha256: await sha256(fixtureArchive),
   declaration:
     'Same compiled candidate application code, separately packaged with extraMetadata.version=0.0.0. Package and bundle versions agree. Every extracted application file is compared with the normal candidate except root package.json version. This is a declared older-version fixture, not the published distributable.',
   passed: false,
@@ -162,7 +164,6 @@ async function prepareFixtureWorkspace(profileDirectories) {
     });
   }
   receipt.workspace = workspace;
-  return workspace;
 }
 async function removeOwnedInstallation() {
   for (const { pid } of await appPids()) {
@@ -199,19 +200,14 @@ async function verifyFixtureCode(normalAsar, fixtureAsar) {
         target = path.join(directory, name);
       if (entry.isSymbolicLink()) result[name] = `link:${await fs.readlink(target)}`;
       else if (entry.isDirectory()) Object.assign(result, await manifest(directory, name));
-      else if (name !== 'package.json')
-        result[name] = createHash('sha256')
-          .update(await fs.readFile(target))
-          .digest('hex');
+      else if (name !== 'package.json') result[name] = await sha256(target);
     }
     return result;
   };
   try {
     asar.extractAll(normalAsar, original);
     asar.extractAll(fixtureAsar, fixture);
-    receipt.sourceAsarSha256 = createHash('sha256')
-      .update(await fs.readFile(normalAsar))
-      .digest('hex');
+    receipt.sourceAsarSha256 = await sha256(normalAsar);
     const files = await manifest(original);
     assert.deepEqual(await manifest(fixture), files, 'Fixture must preserve all candidate application bytes');
     const originalPackage = JSON.parse(await fs.readFile(path.join(original, 'package.json'), 'utf8'));
@@ -239,9 +235,7 @@ try {
   owned = true;
   await run('/usr/bin/ditto', ['-x', '-k', fixtureArchive, '/Applications']);
   assert.equal(await fs.realpath(appPath), appPath);
-  receipt.asarSha256 = createHash('sha256')
-    .update(await fs.readFile(`${appPath}/Contents/Resources/app.asar`))
-    .digest('hex');
+  receipt.asarSha256 = await sha256(`${appPath}/Contents/Resources/app.asar`);
   await verifyFixtureCode(
     `${sourceBundle}/Imnota.app/Contents/Resources/app.asar`,
     `${appPath}/Contents/Resources/app.asar`,

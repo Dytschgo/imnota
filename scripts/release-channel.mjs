@@ -4,8 +4,8 @@ import { basename, isAbsolute, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const NUMBER = '(?:0|[1-9]\\d*)';
-export const STABLE_TAG_PATTERN = new RegExp(`^v${NUMBER}\\.${NUMBER}\\.${NUMBER}$`);
-export const NIGHTLY_VERSION_PATTERN = new RegExp(
+const STABLE_TAG_PATTERN = new RegExp(`^v${NUMBER}\\.${NUMBER}\\.${NUMBER}$`);
+const NIGHTLY_VERSION_PATTERN = new RegExp(
   `^${NUMBER}\\.${NUMBER}\\.${NUMBER}-nightly\\.(?:[1-9]\\d{7})\\.${NUMBER}(?:\\.${NUMBER})?$`,
 );
 

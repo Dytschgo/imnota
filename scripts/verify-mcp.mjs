@@ -101,7 +101,6 @@ export async function runMcpProcess(
         failure.processStillRunning = true;
       }
       globalThis.clearTimeout(timeout);
-      globalThis.clearTimeout(forceKill);
       if (pending) fail(new Error('MCP exited before answering the outstanding request.'));
       buffer += decoder.end();
       if (buffer) failure ??= new Error('MCP stdout ended with an incomplete JSON-RPC line.');
@@ -187,11 +186,7 @@ async function snapshot(root) {
     const target = join(root, name);
     const stat = await lstat(target);
     assert.ok(!stat.isSymbolicLink());
-    result[name] = stat.isDirectory()
-      ? 'directory'
-      : createHash('sha256')
-          .update(await readFile(target))
-          .digest('hex');
+    result[name] = stat.isDirectory() ? 'directory' : await sha256(target);
   }
   return result;
 }
@@ -218,7 +213,7 @@ export function inspectMcpClientNode(configured = process.env.IMNOTA_MCP_CLIENT_
   return { executable, version };
 }
 
-export async function verifyPackagedMcp(executable, packagedArtifact = executable) {
+async function verifyPackagedMcp(executable, packagedArtifact = executable) {
   assert.ok(executable, 'An actual packaged executable is required.');
   executable = await realpath(resolve(executable));
   assert.ok((await lstat(executable)).isFile());

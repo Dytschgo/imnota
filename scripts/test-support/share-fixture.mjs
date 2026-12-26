@@ -16,6 +16,18 @@ export function ownShareDatabase(db) {
   return db;
 }
 
+export function observingShareDatabaseModule(original) {
+  return {
+    ...original,
+    DatabaseSync: class extends original.DatabaseSync {
+      constructor(...args) {
+        super(...args);
+        ownShareDatabase(this);
+      }
+    },
+  };
+}
+
 export class ShareFixture {
   directories = [];
   databases = new Set();
