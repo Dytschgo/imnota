@@ -17,6 +17,12 @@ import type { PromptBundleActionRequest } from './PromptBundleCard';
 export interface UsePromptBundleControllerOptions {
   /** Must flush UI edits and return the CAS-confirmed latest saved snapshot. */
   getSavedContext(): Promise<SavedPromptExportContext>;
+  /** Read-only input, present only while the active workspace has no pending edits or conflicts. */
+  preload?: SavedPromptExportContext & {
+    revision: string;
+    includeSourceContext: boolean;
+    includeRecognisedText: boolean;
+  };
   /** Test/integration seam; production uses the workflow methods exposed on window.imnota. */
   bridge?: PromptBundleControllerBridge;
   /** Test seam for deterministic browser-free orchestration tests. */
@@ -126,6 +132,66 @@ export function usePromptBundleController(options: UsePromptBundleControllerOpti
       });
     };
   }, [engine]);
+
+  const openedPreload = useRef(false);
+  const { snapshot, collectionId, revision, includeSourceContext, includeRecognisedText } =
+    options.preload ?? {};
+  // Opening the dialog must not abort an idle job that Copy can join.
+  useEffect(
+    () => () => {
+      openedPreload.current = false;
+      engine.cancelPreload();
+    },
+    [engine, snapshot, collectionId, revision, includeSourceContext, includeRecognisedText],
+  );
+
+  useEffect(() => {
+    if (!snapshot || !collectionId || !revision) return;
+    if (state.isOpen) openedPreload.current = true;
+    let timer: number | undefined;
+    let idle: number | undefined;
+    const clearSchedule = () => {
+      window.clearTimeout(timer);
+      if (idle !== undefined) window.cancelIdleCallback(idle);
+    };
+    const schedule = () => {
+      clearSchedule();
+      if (document.hidden) {
+        engine.cancelPreload();
+        return;
+      }
+      if (state.isOpen) {
+        // An early open already captured the metadata, including any requested OCR.
+        if (!state.progress && state.cards.length) void engine.preload();
+        return;
+      }
+      // Closing an unchanged dialog is not a new preparation request. Foreground
+      // actions still validate files; a new saved revision may prepare at idle.
+      if (openedPreload.current) return;
+      if (includeRecognisedText || typeof window.requestIdleCallback !== 'function') return;
+      timer = window.setTimeout(() => {
+        idle = window.requestIdleCallback(() => {
+          if (!document.hidden && !engine.getState().isOpen) void engine.preload({ snapshot, collectionId });
+        });
+      }, 1500);
+    };
+    schedule();
+    document.addEventListener('visibilitychange', schedule);
+    return () => {
+      document.removeEventListener('visibilitychange', schedule);
+      clearSchedule();
+    };
+  }, [
+    engine,
+    snapshot,
+    collectionId,
+    revision,
+    includeRecognisedText,
+    includeSourceContext,
+    state.isOpen,
+    state.progress,
+    state.cards,
+  ]);
 
   return useMemo(() => {
     const run = async <T extends PromptBundleRetryResult>(

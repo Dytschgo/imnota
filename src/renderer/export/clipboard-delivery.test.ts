@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeCopyDelivery, describeCopyMessage } from './clipboard-delivery';
+import { describeBundleDelivery, describeCopyDelivery, describeCopyMessage } from './clipboard-delivery';
 
 describe('clipboard variant reporting', () => {
   it('reports rich formats without claiming receiver behavior', () => {
@@ -66,5 +66,23 @@ describe('clipboard variant reporting', () => {
     expect(describeCopyMessage('rich', { text: false, html: false, image: true, files: false })).toMatch(
       /Markdown was not confirmed/i,
     );
+  });
+});
+
+describe('bundle copy results', () => {
+  const files = { files: true, text: false, html: false, image: false };
+  it('keeps confirmed file copies quiet without hiding a missing format', () => {
+    expect(describeBundleDelivery('files', files, true)).toEqual({ outcome: 'files' });
+    expect(describeBundleDelivery('files', { ...files, files: false }, true).warning).toContain('Open files');
+    expect(describeBundleDelivery('files', undefined, true).warning).toContain('could not be confirmed');
+    expect(describeBundleDelivery('files-rich', files, true, 'mac').warning).toBeTruthy();
+  });
+  it('distinguishes Mac Files + text from a partial Windows rich copy', () => {
+    const mac = { ...files, text: true };
+    expect(describeBundleDelivery('files-rich', mac, true, 'mac')).toEqual({ outcome: 'files-text' });
+    expect(describeBundleDelivery('files-rich', mac, true, 'windows').warning).toBeTruthy();
+    expect(
+      describeBundleDelivery('files-rich', { ...mac, html: true, image: true }, true, 'windows'),
+    ).toEqual({ outcome: 'files-rich' });
   });
 });

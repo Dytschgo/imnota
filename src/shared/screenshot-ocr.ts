@@ -26,10 +26,10 @@ export function screenshotHasRedaction(
   );
 }
 
-export function visibleTextMarkdownLines(text: string | undefined): string[] {
+export function visibleTextMarkdownLines(text: string | undefined, level: 3 | 4 = 3): string[] {
   const trimmed = text?.replace(/\r\n?/g, '\n').trim();
   if (!trimmed) return [];
-  return [VISIBLE_TEXT_HEADING, '', trimmed, ''];
+  return [level === 4 ? `#${VISIBLE_TEXT_HEADING}` : VISIBLE_TEXT_HEADING, '', trimmed, ''];
 }
 
 /** Last crop wins. Omit when the crop is the full source so IPC stays smaller. */

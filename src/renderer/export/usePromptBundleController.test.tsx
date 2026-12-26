@@ -140,3 +140,164 @@ test('a disposed action without a displayed error leaves retry harmless', async 
     rejected.mockRestore();
   }
 });
+
+test('waits for a quiet saved revision and cancels speculative work on edits and unmount', () => {
+  vi.useFakeTimers();
+  const start = vi.spyOn(PromptBundleControllerEngine.prototype, 'preload').mockResolvedValue();
+  const stop = vi.spyOn(PromptBundleControllerEngine.prototype, 'cancelPreload');
+  const saved = vi.fn();
+  const snapshot = emptySnapshot();
+  let idle: IdleRequestCallback | undefined;
+  vi.stubGlobal('requestIdleCallback', (callback: IdleRequestCallback) => {
+    idle = callback;
+    return 1;
+  });
+  vi.stubGlobal('cancelIdleCallback', () => {
+    idle = undefined;
+  });
+  try {
+    const hook = renderHook(
+      ({ revision }) =>
+        usePromptBundleController({
+          getSavedContext: saved,
+          bridge: {} as PromptBundleControllerBridge,
+          preload: revision
+            ? {
+                snapshot,
+                collectionId: 'collection',
+                revision,
+                includeSourceContext: false,
+                includeRecognisedText: false,
+              }
+            : undefined,
+        }),
+      { initialProps: { revision: 'one' } },
+    );
+    act(() => vi.advanceTimersByTime(1200));
+    hook.rerender({ revision: 'two' });
+    act(() => vi.advanceTimersByTime(1200));
+    expect(idle).toBeUndefined();
+    act(() => vi.advanceTimersByTime(300));
+    expect(start).not.toHaveBeenCalled();
+    act(() => idle!({ didTimeout: false, timeRemaining: () => 30 }));
+    expect(start).toHaveBeenCalledExactlyOnceWith({ snapshot, collectionId: 'collection' });
+    expect(saved).not.toHaveBeenCalled();
+    stop.mockClear();
+    hook.rerender({ revision: '' });
+    expect(stop).toHaveBeenCalled();
+    hook.rerender({ revision: 'three' });
+    act(() => vi.advanceTimersByTime(1500));
+    expect(idle).toBeDefined();
+    hook.unmount();
+    expect(idle).toBeUndefined();
+  } finally {
+    cleanup();
+    start.mockRestore();
+    stop.mockRestore();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+test('resumes a visible open dialog after hiding cancels its preparation', async () => {
+  const start = vi.spyOn(PromptBundleControllerEngine.prototype, 'preload').mockResolvedValue();
+  const stop = vi.spyOn(PromptBundleControllerEngine.prototype, 'cancelPreload');
+  const visibility = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  vi.useFakeTimers();
+  const schedule = vi.fn(() => 1);
+  vi.stubGlobal('requestIdleCallback', schedule);
+  vi.stubGlobal('cancelIdleCallback', vi.fn());
+  const snapshot = emptySnapshot();
+  const item = {
+    kind: 'text' as const,
+    id: 'note',
+    collectionId: 'collection',
+    position: 0,
+    includeInExport: true,
+    createdAt: '',
+    updatedAt: '',
+    markdownFilename: 'note.md',
+  };
+  snapshot.project.contentItems = [item];
+  const context = { snapshot, collectionId: 'collection' };
+  try {
+    const hook = renderHook(() =>
+      usePromptBundleController({
+        getSavedContext: async () => context,
+        bridge: {
+          loadContentItem: async () => ({ item, markdown: 'example', contentRevision: 'one' }),
+        } as unknown as PromptBundleControllerBridge,
+        preload: { ...context, revision: 'one', includeSourceContext: false, includeRecognisedText: false },
+      }),
+    );
+    await act(async () => {
+      await hook.result.current.open();
+    });
+    expect(start).toHaveBeenCalledOnce();
+    stop.mockClear();
+    visibility.mockReturnValue(true);
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(stop).toHaveBeenCalledOnce();
+    visibility.mockReturnValue(false);
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(start).toHaveBeenCalledTimes(2);
+    act(() => vi.advanceTimersByTime(1500));
+    schedule.mockClear();
+    act(() => hook.result.current.close());
+    act(() => vi.advanceTimersByTime(1500));
+    expect(schedule).not.toHaveBeenCalled();
+    hook.unmount();
+  } finally {
+    cleanup();
+    start.mockRestore();
+    stop.mockRestore();
+    visibility.mockRestore();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+test('keeps an unchanged close quiet and schedules when editing makes preload eligible again', async () => {
+  vi.useFakeTimers();
+  const start = vi.spyOn(PromptBundleControllerEngine.prototype, 'preload').mockResolvedValue();
+  const schedule = vi.fn(() => 1);
+  vi.stubGlobal('requestIdleCallback', schedule);
+  vi.stubGlobal('cancelIdleCallback', vi.fn());
+  const snapshot = emptySnapshot();
+  const context = { snapshot, collectionId: 'collection' };
+  try {
+    const hook = renderHook(
+      ({ revision }) =>
+        usePromptBundleController({
+          getSavedContext: async () => context,
+          bridge: {} as PromptBundleControllerBridge,
+          preload: revision
+            ? { ...context, revision, includeSourceContext: false, includeRecognisedText: false }
+            : undefined,
+        }),
+      { initialProps: { revision: 'one' } },
+    );
+    await act(async () => {
+      await hook.result.current.open();
+    });
+    act(() => hook.result.current.close());
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(schedule).not.toHaveBeenCalled();
+    hook.rerender({ revision: '' });
+    hook.rerender({ revision: 'one' });
+    act(() => vi.advanceTimersByTime(1499));
+    expect(schedule).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(1));
+    expect(schedule).toHaveBeenCalledOnce();
+    hook.unmount();
+  } finally {
+    cleanup();
+    start.mockRestore();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});

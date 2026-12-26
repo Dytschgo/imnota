@@ -1,7 +1,10 @@
+import { orderedCollectionItems } from '../../shared/content-items';
 import type { ExportRecovery } from './export-failure-catalog';
 import type { CollectionContentItem } from '../../shared/markdown';
 import {
   applyPromptBundleMarkdownIdentity,
+  markdownForBundle,
+  promptOverviewMarkdown,
   type MeasuredPromptScreenshot,
   type PromptBundle,
   type PromptBundleNoContent,
@@ -20,7 +23,7 @@ import type {
   WorkflowResult,
   WindowsCopyVariantId,
 } from '../../shared/workflow-bridge';
-import { describeCopyDelivery } from './clipboard-delivery';
+import { describeBundleDelivery } from './clipboard-delivery';
 import { capturePromptExportSnapshot } from './prompt-export-snapshot';
 import { PromptExportPipeline } from './prompt-export-pipeline';
 import { type AnnotatedImageRender } from '../export-image';
@@ -34,10 +37,11 @@ export { MAX_RETAINED_EXPORT_CHARACTERS } from './prompt-export-controller-helpe
 import type {
   PromptBundleActionRequest,
   PromptBundleCardModel,
-  PromptDeliveryOutcome,
+  BundleDeliveryOutcome,
 } from './PromptBundleCard';
 import {
   PreparedPromptMetadata,
+  SettledPromptPlan,
   PreparedPromptPlan,
   PromptExportArtifact,
   ActiveRun,
@@ -52,7 +56,6 @@ import {
   unwrap,
   defaultRendering,
   selectionNumber,
-  masterMarkdown,
   cardsForPlan,
   publicError,
 } from './prompt-export-controller-helpers';
@@ -255,6 +258,33 @@ export interface PromptBundleControllerEngineOptions {
   getIncludeSourceContext?(): boolean;
 }
 
+interface BundlePreload {
+  controller: AbortController;
+  ready: Promise<void>;
+  settled?: SettledPromptPlan;
+  compositions: Map<number, ComposedPromptBundle>;
+}
+
+function matchesSnapshot(plan: PreparedPromptPlan, current: PreparedPromptMetadata): boolean {
+  return (
+    plan.context.snapshot.projectPath === current.context.snapshot.projectPath &&
+    plan.context.snapshot.project.id === current.context.snapshot.project.id &&
+    plan.context.collectionId === current.context.collectionId &&
+    plan.snapshotFingerprint === current.snapshotFingerprint
+  );
+}
+
+function withinPreloadBudget(context: SavedPromptExportContext): boolean {
+  const items = orderedCollectionItems(context.snapshot.project, context.collectionId).filter(
+    (item) => item.includeInExport,
+  );
+  const pixels = items.reduce(
+    (total, item) => total + (item.kind === 'text' ? 0 : item.originalWidth * item.originalHeight),
+    0,
+  );
+  return items.length <= 100 && pixels > 0 && pixels <= 16_000_000;
+}
+
 export class PromptBundleControllerEngine {
   private state: PromptBundleControllerState = { cards: [], isOpen: false, cleanupPending: false };
   private readonly listeners = new Set<() => void>();
@@ -266,6 +296,7 @@ export class PromptBundleControllerEngine {
   private readonly getIncludeRecognisedText: () => boolean;
   private readonly getIncludeSourceContext: () => boolean;
   private activeRun?: ActiveRun;
+  private preloadJob?: BundlePreload;
   private latestPlan?: PreparedPromptPlan;
   private latestArtifact?: PromptExportArtifact;
   private runSequence = 0;
@@ -325,7 +356,7 @@ export class PromptBundleControllerEngine {
 
   private deliveryCompleted(
     bundleNumber: number,
-    outcome: PromptDeliveryOutcome | undefined,
+    outcome: BundleDeliveryOutcome | undefined,
     primaryCopy = false,
     warning?: string,
     showExportProgress = true,
@@ -498,13 +529,22 @@ export class PromptBundleControllerEngine {
     const context = await this.readSavedContext(run.controller.signal);
     this.assertActive(run);
     if (artifact) this.assertArtifactContext(artifact, context);
-    return await capturePromptExportSnapshot({
+    return this.captureMetadata(context, run.controller.signal, reuseCheck, () => this.assertActive(run));
+  }
+
+  private captureMetadata(
+    context: Readonly<SavedPromptExportContext>,
+    signal: AbortSignal,
+    reuseCheck: boolean,
+    assertActive: () => void,
+  ) {
+    return capturePromptExportSnapshot({
       context,
-      signal: run.controller.signal,
+      signal,
       reuseCheck,
       includeRecognisedText: this.getIncludeRecognisedText(),
       includeSourceContext: this.getIncludeSourceContext(),
-      assertActive: () => this.assertActive(run),
+      assertActive,
       loadContentItem: (input) => this.loadContentItem(input),
       loadScreenshotContent: (input) => this.bridge.loadScreenshotContent(input),
       preflight: (image, annotations, signal) => this.rendering.preflight(image, annotations, signal),
@@ -512,6 +552,76 @@ export class PromptBundleControllerEngine {
         ? (input) => this.bridge.recognizeScreenshotText!(input)
         : undefined,
     });
+  }
+
+  /** Speculation never flushes edits, publishes files or changes the dialog's progress. */
+  preload(context?: SavedPromptExportContext): Promise<void> {
+    if (this.preloadJob) return this.preloadJob.ready;
+    const visiblePlan = this.state.isOpen ? this.latestPlan : undefined;
+    const source = visiblePlan?.context ?? context;
+    if (
+      this.disposed ||
+      this.activeRun ||
+      this.pendingCleanup ||
+      this.previewAbort ||
+      !source ||
+      !withinPreloadBudget(source) ||
+      (!visiblePlan && this.getIncludeRecognisedText()) ||
+      (visiblePlan && this.latestArtifact?.planId === visiblePlan.planId)
+    )
+      return Promise.resolve();
+    const job: BundlePreload = {
+      controller: new AbortController(),
+      compositions: new Map(),
+      ready: Promise.resolve(),
+    };
+    this.preloadJob = job;
+    job.ready = this.renderPreload(job, source, visiblePlan).catch(() => {
+      // Speculative failures are retried through the regular, user-visible export path.
+      if (this.preloadJob === job) this.cancelPreload();
+    });
+    return job.ready;
+  }
+
+  private async renderPreload(
+    job: BundlePreload,
+    source: SavedPromptExportContext,
+    visiblePlan?: PreparedPromptPlan,
+  ) {
+    const { signal } = job.controller;
+    const check = () => throwIfAborted(signal);
+    const metadata =
+      visiblePlan ?? (await this.captureMetadata(cloneAndFreeze(source), signal, false, check));
+    check();
+    if (
+      'kind' in metadata ||
+      (this.latestArtifact &&
+        this.latestPlan?.planId === this.latestArtifact.planId &&
+        matchesSnapshot(this.latestPlan, metadata))
+    ) {
+      this.cancelPreload();
+      return;
+    }
+    const initial = visiblePlan ?? this.planMetadata(metadata);
+    // Split settlement records delivery limits. Keep the visible plan unchanged.
+    const plan = {
+      ...initial,
+      plan: { ...initial.plan, bundles: initial.plan.bundles.map((bundle) => ({ ...bundle })) },
+    };
+    job.settled = await this.pipeline.settleSplits(metadata, job.compositions, signal, check, plan);
+  }
+
+  private matchingPreload(metadata: PreparedPromptMetadata | PromptBundleNoContent) {
+    const job = this.preloadJob;
+    if (!job?.settled) return;
+    if (!('kind' in metadata) && matchesSnapshot(job.settled, metadata)) return job;
+    this.cancelPreload();
+  }
+
+  cancelPreload(): void {
+    this.preloadJob?.controller.abort();
+    this.preloadJob?.compositions.clear();
+    this.preloadJob = undefined;
   }
 
   private planMetadata(
@@ -631,13 +741,35 @@ export class PromptBundleControllerEngine {
     session: PromptExportSessionInfo;
     finalized: PromptExportFinalized;
   }> {
-    const metadata = await this.prepareMetadata(run);
+    // Join work already in progress before reading the authoritative saved state.
+    const job = this.preloadJob;
+    if (job) {
+      this.emit({
+        error: undefined,
+        noContentMessage: undefined,
+        progress: { phase: 'checking', message: 'Checking bundles' },
+      });
+      await job.ready;
+      this.assertActive(run);
+    }
+    const checkWarm = Boolean(job?.settled && this.preloadJob === job);
+    let metadata = await this.prepareMetadata(run, undefined, checkWarm);
+    this.assertActive(run);
+    const warm = this.matchingPreload(metadata);
+    if (checkWarm && !warm) {
+      metadata = await this.prepareMetadata(run);
+      this.assertActive(run);
+    }
+    if (warm) this.preloadJob = undefined;
+    else this.cancelPreload();
     if ('kind' in metadata) throw failure('no-content', metadata.message, true);
-    const compositions = new Map<number, ComposedPromptBundle>();
+    const compositions = warm?.compositions ?? new Map<number, ComposedPromptBundle>();
     try {
-      const settled = await this.pipeline.settleSplits(metadata, compositions, run.controller.signal, () =>
-        this.assertActive(run),
-      );
+      const settled =
+        warm?.settled ??
+        (await this.pipeline.settleSplits(metadata, compositions, run.controller.signal, () =>
+          this.assertActive(run),
+        ));
       this.assertActive(run);
       const manifests = settled.plan.bundles.map((bundle) => ({
         bundleNumber: bundle.number,
@@ -699,7 +831,7 @@ export class PromptBundleControllerEngine {
       }
 
       const overview = this.includeMasterOverview
-        ? masterMarkdown(prepared.plan, prepared.input, session.setName)
+        ? promptOverviewMarkdown(prepared.plan, session.setName)
         : undefined;
       const finishResult = await this.terminate(run, 'finish', overview);
       if (!finishResult.ok) {
@@ -739,7 +871,8 @@ export class PromptBundleControllerEngine {
     let run: ActiveRun | undefined;
     try {
       run = this.beginRun();
-      let metadata = await this.prepareMetadata(run, undefined, hasReusablePlan);
+      const checking = hasReusablePlan || Boolean(this.preloadJob?.settled);
+      let metadata = await this.prepareMetadata(run, undefined, checking);
       this.assertActive(run);
       if (
         artifact &&
@@ -749,9 +882,21 @@ export class PromptBundleControllerEngine {
           artifact.collectionId !== metadata.context.collectionId)
       )
         this.emit({ savedHandoff: undefined });
+      const warm = this.matchingPreload(metadata)?.settled;
+      if (warm) {
+        this.latestPlan = warm;
+        this.emit({
+          cards: cardsForPlan(warm, warm.encodedCharacters),
+          progress: undefined,
+          noContentMessage: undefined,
+        });
+        this.activeRun = undefined;
+        return { ok: true };
+      }
       if (
-        hasReusablePlan &&
-        ('kind' in metadata ||
+        checking &&
+        (!hasReusablePlan ||
+          'kind' in metadata ||
           artifact?.projectPath !== metadata.context.snapshot.projectPath ||
           artifact.projectId !== metadata.context.snapshot.project.id ||
           metadata.snapshotFingerprint !== artifact.snapshotFingerprint)
@@ -793,6 +938,9 @@ export class PromptBundleControllerEngine {
   }
 
   close(): void {
+    // Completed work is already bounded by the shared retention budget. Keep it
+    // for a later explicit action; stop active work before returning to editing.
+    if (!this.preloadJob?.settled) this.cancelPreload();
     this.clearPreview();
     this.emit({ isOpen: false });
     if (this.activeRun) void this.cancel();
@@ -962,7 +1110,7 @@ export class PromptBundleControllerEngine {
       });
       if (!copy.ok) throw nativeFailure(copy.error, true);
       this.assertActive(run);
-      const delivery = describeCopyDelivery(
+      const delivery = describeBundleDelivery(
         target,
         copy.value.placed,
         Boolean(artifact.grants.get(bundleNumber)?.pngFilename),
@@ -978,6 +1126,7 @@ export class PromptBundleControllerEngine {
   }
 
   async prepareFreshFiles(selection?: PromptBundleSelection): Promise<PromptBundleControllerActionResult> {
+    this.cancelPreload();
     return this.fresh(selectionNumber(selection), false);
   }
 
@@ -1140,7 +1289,7 @@ export class PromptBundleControllerEngine {
           throw new ControllerFailure(detail);
         }
         this.assertActive(run);
-        const delivery = describeCopyDelivery(copyTarget, copy.value.placed, bundle.pictures.length > 0);
+        const delivery = describeBundleDelivery(copyTarget, copy.value.placed, bundle.pictures.length > 0);
         this.deliveryCompleted(bundle.number, delivery.outcome, true, delivery.warning);
       }
       this.emit({
@@ -1192,7 +1341,7 @@ export class PromptBundleControllerEngine {
       bundleNumber: number,
       validate: () => Promise<void>,
     ) => Promise<WorkflowResult<unknown>>,
-    outcome: PromptDeliveryOutcome = 'files',
+    outcome: BundleDeliveryOutcome = 'files',
     opened?: 'files' | 'folder',
   ): Promise<PromptBundleControllerActionResult> {
     selection = this.withReusableArtifact(selection);
@@ -1367,7 +1516,12 @@ export class PromptBundleControllerEngine {
         run = this.beginRun();
         const metadata = await this.prepareMetadata(run);
         if ('kind' in metadata) throw failure('no-content', metadata.message, true);
-        const prepared = this.planMetadata(metadata);
+        // A metadata-only plan cannot reproduce splits discovered while encoding the visible cards.
+        const visible = this.latestPlan;
+        const prepared =
+          visible && selectedIdentity && matchesSnapshot(visible, metadata)
+            ? visible
+            : this.planMetadata(metadata);
         const bundle = prepared.plan.bundles.find((item) => item.number === selectionNumber(selection));
         if (!bundle) {
           if (selectedIdentity) {
@@ -1384,12 +1538,32 @@ export class PromptBundleControllerEngine {
         }
         await this.pipeline.verifyBundleContent(prepared, bundle, run.controller.signal, true);
         this.assertActive(run);
-        unwrap(await this.bridge.copyPromptExportMarkdown(bundle.markdown));
+        // Content verification awaits native reads. Recheck the saved selection after
+        // those reads so a concurrent save or navigation cannot copy earlier context.
+        const latest = await this.readSavedContext(run.controller.signal);
+        this.assertActive(run);
+        if (
+          latest.snapshot.projectPath !== metadata.context.snapshot.projectPath ||
+          latest.collectionId !== metadata.context.collectionId ||
+          latest.snapshot.projectRevision !== metadata.context.snapshot.projectRevision ||
+          JSON.stringify(latest.snapshot.project) !== JSON.stringify(metadata.context.snapshot.project)
+        )
+          throw failure(
+            'content-changed',
+            'The collection changed. Copy again to use the latest version.',
+            true,
+          );
+        // A failed write may leave a session reference on the card without a saved file.
+        const markdown = bundle.reference ? markdownForBundle(prepared.input, bundle) : bundle.markdown;
+        unwrap(await this.bridge.copyPromptExportMarkdown(markdown));
         this.assertActive(run);
         // Do not orphan a finalized artifact for the same content: replacing latestPlan
         // gives it a new random planId, which makes open()/copy treat it as stale.
         const artifact = this.latestArtifact;
-        if (!artifact || artifact.snapshotFingerprint !== prepared.snapshotFingerprint) {
+        if (
+          prepared !== visible &&
+          (!artifact || artifact.snapshotFingerprint !== prepared.snapshotFingerprint)
+        ) {
           this.latestPlan = prepared;
           this.emit({ cards: cardsForPlan(prepared) });
         }
@@ -1541,7 +1715,15 @@ export class PromptBundleControllerEngine {
       const bundle = prepared?.plan.bundles.find((item) => item.number === bundleNumber);
       if (!prepared || !bundle)
         throw failure('invalid-bundle', 'Open the sharing dialog again to prepare this preview.', true);
-      const composition = await this.pipeline.compose(prepared, bundle, controller.signal);
+      const job = this.preloadJob;
+      if (job) await job.ready;
+      throwIfAborted(controller.signal);
+      const cached =
+        job?.settled?.planId === prepared.planId && job === this.preloadJob
+          ? job.compositions.get(bundle.number)
+          : undefined;
+      if (cached) await this.pipeline.verifyBundleContent(prepared, bundle, controller.signal, true);
+      const composition = cached ?? (await this.pipeline.compose(prepared, bundle, controller.signal));
       throwIfAborted(controller.signal);
       if (composition.kind === 'encoded-overflow')
         throw failure(
@@ -1578,6 +1760,7 @@ export class PromptBundleControllerEngine {
   }
 
   async cancel(): Promise<PromptBundleControllerActionResult> {
+    this.cancelPreload();
     const run = this.activeRun;
     if (!run) return { ok: true };
     run.controller.abort();
@@ -1644,6 +1827,7 @@ export class PromptBundleControllerEngine {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.cancelPreload();
     this.previewSequence += 1;
     this.previewAbort?.abort();
     const cleanupRuns = new Set(
