@@ -483,7 +483,11 @@ async function exerciseOnboarding(
     const verifyMacCopy = async (action: 'files' | 'files-rich', label: string) => {
       await chooseNativeCopyFunction(action, label);
       const attempt = await driver.clickOnboardingCopy({ text: label, exact: true }, action);
-      await driver.waitFor({ selector: '[role="status"]', text: 'Files ready', exact: true });
+      await driver.waitFor({
+        selector: '[role="status"]',
+        text: action === 'files' ? 'Files ready' : 'Files + text ready',
+        exact: true,
+      });
       let before;
       let stage = 'native metadata before read';
       let evidence;
