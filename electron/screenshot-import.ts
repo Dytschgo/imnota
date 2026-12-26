@@ -1,9 +1,7 @@
-import { nativeImage } from 'electron';
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import { nowIso } from '../src/shared/utils.js';
 import { ensureCollection } from './collections.js';
-import { assertDecodableImageFile } from './image-dimensions.js';
+import { decodeImageFile } from './decode-image-file.js';
 import type { IpcHost } from './main.js';
 import { screenshotTransactionBaseline, ScreenshotTransactionError } from './screenshot-transactions.js';
 import type { ScreenshotSource } from '../src/shared/source-context.js';
@@ -33,8 +31,7 @@ export async function importScreenshot(
   const ext = path.extname(originalFilename).toLowerCase();
   if (!['.png', '.jpg', '.jpeg', '.webp'].includes(ext))
     throw new Error(`Unsupported screenshot format: ${originalFilename}. Use PNG, JPEG or WebP.`);
-  await assertDecodableImageFile(sourcePath, originalFilename);
-  const image = nativeImage.createFromPath(sourcePath);
+  const { image, bytes: imageSource } = await decodeImageFile(sourcePath, originalFilename);
   if (image.isEmpty()) throw new Error(`Imnota could not read ${originalFilename}. The file may be damaged.`);
   const { project, projectRevision, projectSource } = await host.readProjectMutationBaseline(projectPath);
   const collection = project.collections.find(
@@ -43,7 +40,6 @@ export async function importScreenshot(
   if (!collection) throw new Error('Choose a collection before importing.');
   await ensureCollection(projectPath, collection.id);
   const storedFilename = await host.uniqueStoredName(projectPath, originalFilename);
-  const imageSource = await fs.readFile(sourcePath);
   const timestamp = nowIso();
   const annotationFile = `collections/${collection.id}/annotations/${storedFilename}.json`;
   const descriptionFile = `collections/${collection.id}/descriptions/${storedFilename}.md`;

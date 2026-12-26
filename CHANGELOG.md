@@ -10,6 +10,7 @@
 - A project always opens after an interrupted save, even if it was changed since. If that save can no longer be restored, its files stay in the project and a warning names the folder.
 - Exported pixelation and redaction cover every pixel they touch in the editor.
 - Imnota no longer reports a project as changed when only its own earlier save was noticed late.
+- Importing `image.png` no longer picks up a neighbouring `image@2x.png`, and a new `@2x` import keeps its full pixel size. Annotations on earlier `@2x` screenshots stay in place.
 - Images over 268 million pixels are refused with an explanation before they are opened.
 
 - Keep optional quick-capture cards on Windows and macOS to annotate, copy, drag or add a capture to a chosen collection. Cards are off by default and last only for the running session; Linux continues to use Import or Paste.
