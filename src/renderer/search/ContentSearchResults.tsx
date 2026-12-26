@@ -46,11 +46,11 @@ export function ContentSearchResults({
   useEffect(() => {
     const refreshSearch = () => setRefresh((value) => value + 1);
     // Existing project watchers report external content changes, even without metadata edits.
-    const unsubscribe = window.imnota.onProjectWatchEvent?.(refreshSearch);
+    const unsubscribe = window.imnota.onProjectWatchEvent(refreshSearch);
     const refreshOnFocus = () => setFocusRefresh((value) => value + 1);
     window.addEventListener('focus', refreshOnFocus);
     return () => {
-      unsubscribe?.();
+      unsubscribe();
       window.removeEventListener('focus', refreshOnFocus);
     };
   }, []);

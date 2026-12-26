@@ -19,7 +19,6 @@ const BOX_CONSTRAINED_KINDS: ReadonlySet<AnnotationKind> = new Set<AnnotationKin
 
 /** Snaps a line's end offset to the nearest 45° direction, keeping the end close to the pointer. */
 export function constrainLineDelta(delta: Delta): Delta {
-  if (delta.x === 0 && delta.y === 0) return delta;
   const step = Math.round(Math.atan2(delta.y, delta.x) / LINE_SNAP_RADIANS);
   if (step % 2 === 0) return step % 4 === 0 ? { x: delta.x, y: 0 } : { x: 0, y: delta.y };
   // Project the pointer onto the diagonal so both components have exactly the same magnitude.

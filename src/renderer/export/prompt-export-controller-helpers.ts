@@ -1,5 +1,5 @@
 import type { TextWidthMeasurer } from '../../shared/annotation-geometry';
-import { EXPORT_SAFETY_MARGIN, expandedExportBounds } from '../../shared/crop';
+import { expandedExportBounds } from '../../shared/crop';
 import {
   type MeasuredPromptScreenshot,
   type PromptBundle,
@@ -31,7 +31,6 @@ import type {
 
 import { controllerExportFailure, nativeExportFailure, nativeFailureCatalog } from './export-failure-catalog';
 
-/** Pure planning, limit and error helpers for the prompt export controller. */
 export interface PreparedPromptMetadata {
   context: Readonly<SavedPromptExportContext>;
   input: Readonly<PromptCollectionInput>;
@@ -65,7 +64,6 @@ export interface PromptExportArtifact {
 }
 
 export interface ActiveRun {
-  id: number;
   controller: AbortController;
   session?: PromptExportSessionInfo;
   plan?: PreparedPromptPlan;
@@ -81,13 +79,13 @@ export class ControllerFailure extends Error {
   }
 }
 
-export const HARD_BUNDLE_MAX_EDGE = 16_384;
-export const HARD_BUNDLE_MAX_PIXELS = 64_000_000;
+const HARD_BUNDLE_MAX_EDGE = 16_384;
+const HARD_BUNDLE_MAX_PIXELS = 64_000_000;
 // Encoded PNGs only, scoped to one export. Never retain decoded canvases or grow with collection size.
 export const MAX_RETAINED_EXPORT_CHARACTERS = 8 * 1024 * 1024;
-export let nextPlanId = 0;
+let nextPlanId = 0;
 
-export function freezeDeep<T>(value: T): Readonly<T> {
+function freezeDeep<T>(value: T): Readonly<T> {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
     Object.freeze(value);
     for (const child of Object.values(value as Record<string, unknown>)) freezeDeep(child);
@@ -96,15 +94,12 @@ export function freezeDeep<T>(value: T): Readonly<T> {
 }
 
 export function cloneAndFreeze<T>(value: T): Readonly<T> {
-  const clone =
-    typeof structuredClone === 'function' ? structuredClone(value) : JSON.parse(JSON.stringify(value));
-  return freezeDeep(clone as T);
+  return freezeDeep(structuredClone(value));
 }
 
 export function failure(
   code: PromptBundleControllerErrorCode,
   message: string,
-  _retryable = true,
   fallbackAvailable = false,
   nativeCode?: WorkflowError['code'],
   technicalDetails?: string,
@@ -113,7 +108,7 @@ export function failure(
   // next step, so it stays visible. Raw IPC and OS text goes through nativeFailure/publicError instead.
   const detail = nativeCode
     ? {
-        ...nativeExportFailure({ code: nativeCode, message, retryable: _retryable }, fallbackAvailable),
+        ...nativeExportFailure({ code: nativeCode, message, retryable: true }, fallbackAvailable),
         message,
         technicalDetails,
       }
@@ -125,7 +120,7 @@ export function failure(
 }
 
 export function cancelledFailure(): ControllerFailure {
-  return failure('cancelled', 'Prompt export was cancelled. Completed file pairs were kept.', true);
+  return failure('cancelled', 'Prompt export was cancelled. Completed file pairs were kept.');
 }
 
 export function throwIfAborted(signal: AbortSignal): void {
@@ -166,30 +161,17 @@ export function defaultRendering(): PromptBundleControllerRendering {
       await document.fonts?.ready;
       throwIfAborted(signal);
       const measureText: TextWidthMeasurer = createBrowserTextMeasurer();
-      const bounds = expandedExportBounds(
-        image.width,
-        image.height,
-        annotations,
-        EXPORT_SAFETY_MARGIN,
-        measureText,
-      );
+      const bounds = expandedExportBounds(image.width, image.height, annotations, measureText);
       assertAnnotatedImageRenderBounds(bounds);
       return { screenshotId: '', width: bounds.width, height: bounds.height };
     },
     async render(image, annotations, options) {
       throwIfAborted(options.signal);
-      const renderOptions = { margin: undefined, signal: options.signal };
-      const rendered = await renderAnnotatedImageWithDimensions(image, annotations, renderOptions);
+      const rendered = await renderAnnotatedImageWithDimensions(image, annotations);
       throwIfAborted(options.signal);
       return rendered;
     },
-    async compose(bundle, options) {
-      const composeOptions = {
-        signal: options.signal,
-        resolvePicturePng: options.resolvePicturePng,
-      };
-      return composePromptBundle(bundle, composeOptions);
-    },
+    compose: composePromptBundle,
   };
 }
 
@@ -207,7 +189,7 @@ export function estimatedBytes(encodedCharacters: number | undefined, markdown =
   return new TextEncoder().encode(markdown).length + Math.max(0, Math.floor((encodedCharacters * 3) / 4));
 }
 
-export function renderLimitMessage(bundle: PromptBundle): string {
+function renderLimitMessage(bundle: PromptBundle): string {
   const pixels = bundle.layout.width * bundle.layout.height;
   return (
     `Bundle ${bundle.number} would be ${bundle.layout.width} × ${bundle.layout.height} ` +
@@ -224,7 +206,7 @@ export function assertBundleRenderLimit(bundle: PromptBundle): void {
     height > HARD_BUNDLE_MAX_EDGE ||
     width * height > HARD_BUNDLE_MAX_PIXELS
   )
-    throw failure('render-limit', renderLimitMessage(bundle), true);
+    throw failure('render-limit', renderLimitMessage(bundle));
 }
 
 export function cardsForPlan(
@@ -233,6 +215,7 @@ export function cardsForPlan(
   artifact?: PromptExportArtifact,
 ): PromptBundleCardModel[] {
   return prepared.plan.bundles.map((bundle) => {
+    const grant = artifact?.grants.get(bundle.number);
     const actualPngCharacters = encoded.get(bundle.number);
     const pictureEstimates = bundle.pictures.map((picture) => picture.estimatedPngCharacters);
     const estimatedPngCharacters =
@@ -245,18 +228,12 @@ export function cardsForPlan(
             : undefined;
     return {
       planId: prepared.planId,
-      artifactSessionId: artifact?.grants.has(bundle.number) ? artifact.sessionId : undefined,
-      filenames: artifact?.grants.has(bundle.number)
-        ? [
-            artifact.grants.get(bundle.number)!.markdownFilename,
-            artifact.grants.get(bundle.number)!.pngFilename,
-          ].filter(Boolean)
-        : undefined,
+      artifactSessionId: grant ? artifact?.sessionId : undefined,
+      filenames: grant ? [grant.markdownFilename, grant.pngFilename].filter(Boolean) : undefined,
       bundleNumber: bundle.number,
       pictureNumbers: bundle.pictureNumbers,
-      screenshotCount: bundle.pictures.length,
       textCount: bundle.textItems.length,
-      excludedCount: bundle.excludedCount + bundle.excludedTextCount,
+      excludedCount: bundle.excludedVisuals.length + bundle.excludedTextCount,
       width: bundle.layout.width,
       height: bundle.layout.height,
       estimatedBytes: estimatedBytes(estimatedPngCharacters, bundle.markdown),

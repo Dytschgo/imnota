@@ -75,6 +75,12 @@ function bridge(overrides: Partial<ImnotaBridge> = {}) {
   return value;
 }
 
+async function openDialog(onClose = vi.fn()) {
+  const view = render(<HostedShareDialog artifacts={artifacts} onClose={onClose} onError={vi.fn()} />);
+  await waitFor(() => expect(screen.queryByText('Checking share size…')).not.toBeInTheDocument());
+  return view;
+}
+
 function approveAndPublish() {
   fireEvent.click(screen.getByRole('button', { name: 'Pairing code' }));
   fireEvent.change(screen.getByLabelText('Pairing code'), {
@@ -175,8 +181,7 @@ describe('HostedShareDialog', () => {
           }),
       );
       const native = bridge({ setSettings });
-      render(<HostedShareDialog artifacts={artifacts} onClose={vi.fn()} onError={vi.fn()} />);
-      await waitFor(() => expect(screen.queryByText('Checking share size…')).not.toBeInTheDocument());
+      await openDialog();
       fireEvent.change(screen.getByLabelText('Your name (optional)'), { target: { value: 'Dylan' } });
       fireEvent.click(screen.getByRole('switch', { name: 'I understand' }));
       fireEvent.click(screen.getByRole('button', { name: 'Create link' }));
@@ -201,8 +206,7 @@ describe('HostedShareDialog', () => {
 
   it('keeps pairing on the action row, removes owner controls, and always includes ZIP', async () => {
     const native = bridge();
-    render(<HostedShareDialog artifacts={artifacts} onClose={vi.fn()} onError={vi.fn()} />);
-    await waitFor(() => expect(screen.queryByText('Checking share size…')).not.toBeInTheDocument());
+    await openDialog();
     const create = screen.getByRole('button', { name: 'Create link' });
     expect(screen.queryByRole('link', { name: /Site owner/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('checkbox', { name: /ZIP/ })).not.toBeInTheDocument();
@@ -224,16 +228,14 @@ describe('HostedShareDialog', () => {
 
   it('remembers the name after blur and reopen but never remembers sharing consent', async () => {
     const native = bridge();
-    const view = render(<HostedShareDialog artifacts={artifacts} onClose={vi.fn()} onError={vi.fn()} />);
-    await waitFor(() => expect(screen.queryByText('Checking share size…')).not.toBeInTheDocument());
+    const view = await openDialog();
     const input = screen.getByLabelText('Your name (optional)');
     fireEvent.change(input, { target: { value: ' Dylan ' } });
     fireEvent.blur(input);
     await waitFor(() => expect(useAppStore.getState().settings.sharingSenderName).toBe('Dylan'));
     fireEvent.click(screen.getByRole('switch', { name: 'I understand' }));
     view.unmount();
-    render(<HostedShareDialog artifacts={artifacts} onClose={vi.fn()} onError={vi.fn()} />);
-    await waitFor(() => expect(screen.queryByText('Checking share size…')).not.toBeInTheDocument());
+    await openDialog();
     expect(screen.getByLabelText('Your name (optional)')).toHaveValue('Dylan');
     expect(screen.getByRole('switch', { name: 'I understand' })).toHaveAttribute('aria-checked', 'false');
     expect(screen.getByRole('button', { name: 'Create link' })).toBeDisabled();
@@ -246,8 +248,7 @@ describe('HostedShareDialog', () => {
       .mockRejectedValueOnce(new Error('disk unavailable'))
       .mockImplementation(async (patch) => ({ ...useAppStore.getState().settings, ...patch }));
     const native = bridge({ setSettings });
-    render(<HostedShareDialog artifacts={artifacts} onClose={vi.fn()} onError={vi.fn()} />);
-    await waitFor(() => expect(screen.queryByText('Checking share size…')).not.toBeInTheDocument());
+    await openDialog();
     fireEvent.change(screen.getByLabelText('Your name (optional)'), { target: { value: 'Dylan' } });
     fireEvent.click(screen.getByRole('switch', { name: 'I understand' }));
     fireEvent.click(screen.getByRole('button', { name: 'Create link' }));
@@ -261,8 +262,7 @@ describe('HostedShareDialog', () => {
 
   it('creates a one-day link with the sender name without requiring a pairing code', async () => {
     const native = bridge();
-    render(<HostedShareDialog artifacts={artifacts} onClose={vi.fn()} onError={vi.fn()} />);
-    await waitFor(() => expect(screen.queryByText('Checking share size…')).not.toBeInTheDocument());
+    await openDialog();
     expect(screen.getByRole('radio', { name: '1 day' })).toBeChecked();
     fireEvent.change(screen.getByLabelText('Your name (optional)'), { target: { value: 'Dylan' } });
     fireEvent.click(screen.getByRole('switch', { name: 'I understand' }));
@@ -289,13 +289,6 @@ describe('HostedShareDialog', () => {
     );
     const native = bridge({
       dismissHostedShareRecoveryWarning: dismiss,
-      planHostedShare: vi.fn<ImnotaBridge['planHostedShare']>(async () => ({
-        ok: true as const,
-        value: {
-          planId: 'plan-id',
-          parts: [{ markdownBytes: 128, uploadBytes: 256, bundleNumbers: [1, 2], imageBundleNumbers: [1] }],
-        },
-      })),
       listHostedShares: vi.fn<ImnotaBridge['listHostedShares']>(async () => ({
         ok: true as const,
         value: {
@@ -304,21 +297,21 @@ describe('HostedShareDialog', () => {
         },
       })),
     });
-    render(<HostedShareDialog artifacts={artifacts} onClose={vi.fn()} onError={vi.fn()} />);
-    await waitFor(() => expect(screen.queryByText('Checking share size…')).not.toBeInTheDocument());
+    await openDialog();
     await screen.findByText('Earlier upload failed.');
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(dismiss).toHaveBeenCalledWith({ id });
     expect(screen.getByText('Earlier upload failed.')).toBeInTheDocument();
     finish({ ok: true, value: undefined });
     await waitFor(() => expect(screen.queryByText('Earlier upload failed.')).not.toBeInTheDocument());
+    expect(screen.getByText('Your shared links (1)')).toBeInTheDocument();
+    expect(native.cancelHostedShare).not.toHaveBeenCalled();
     expect(native.revokeHostedShare).not.toHaveBeenCalled();
   });
 
   it('requires explicit approval and never uploads artifacts on mount or pairing-code entry', async () => {
     const native = bridge();
-    render(<HostedShareDialog artifacts={artifacts} onClose={vi.fn()} onError={vi.fn()} />);
-    await waitFor(() => expect(screen.queryByText('Checking share size…')).not.toBeInTheDocument());
+    await openDialog();
     await waitFor(() => expect(native.listHostedShares).toHaveBeenCalledOnce());
 
     const publish = screen.getByRole('button', { name: 'Create link' });
@@ -353,8 +346,7 @@ describe('HostedShareDialog', () => {
       })
       .mockResolvedValueOnce({ ok: true, value: active });
     bridge({ createHostedShare });
-    render(<HostedShareDialog artifacts={artifacts} onClose={vi.fn()} onError={vi.fn()} />);
-    await waitFor(() => expect(screen.queryByText('Checking share size…')).not.toBeInTheDocument());
+    await openDialog();
     approveAndPublish();
     expect(await screen.findByRole('alert')).toHaveTextContent('The upload was too large.');
 
@@ -375,8 +367,7 @@ describe('HostedShareDialog', () => {
     const createHostedShare = vi.fn<ImnotaBridge['createHostedShare']>(() => pending);
     const native = bridge({ createHostedShare });
     const onClose = vi.fn();
-    render(<HostedShareDialog artifacts={artifacts} onClose={onClose} onError={vi.fn()} />);
-    await waitFor(() => expect(screen.queryByText('Checking share size…')).not.toBeInTheDocument());
+    await openDialog(onClose);
     approveAndPublish();
     const cancel = await screen.findByRole('button', { name: /Cancel upload/i });
     const back = screen.getByRole('button', { name: 'Back' });
@@ -397,13 +388,6 @@ describe('HostedShareDialog', () => {
 
   it('shows every history row, expiry state, and recovery warnings without hiding intact links', async () => {
     bridge({
-      planHostedShare: vi.fn<ImnotaBridge['planHostedShare']>(async () => ({
-        ok: true as const,
-        value: {
-          planId: 'plan-id',
-          parts: [{ markdownBytes: 128, uploadBytes: 256, bundleNumbers: [1, 2], imageBundleNumbers: [1] }],
-        },
-      })),
       listHostedShares: vi.fn<ImnotaBridge['listHostedShares']>(async () => ({
         ok: true as const,
         value: {
@@ -412,8 +396,7 @@ describe('HostedShareDialog', () => {
         },
       })),
     });
-    render(<HostedShareDialog artifacts={artifacts} onClose={vi.fn()} onError={vi.fn()} />);
-    await waitFor(() => expect(screen.queryByText('Checking share size…')).not.toBeInTheDocument());
+    await openDialog();
 
     const history = await screen.findByText('Your shared links (3)');
     const details = history.closest('details');
@@ -435,8 +418,7 @@ describe('HostedShareDialog', () => {
       })
       .mockResolvedValueOnce({ ok: true, value: { records: [active], recoveryWarnings: [] } });
     const native = bridge({ listHostedShares });
-    render(<HostedShareDialog artifacts={artifacts} onClose={vi.fn()} onError={vi.fn()} />);
-    await waitFor(() => expect(screen.queryByText('Checking share size…')).not.toBeInTheDocument());
+    await openDialog();
     expect(await screen.findByText('A previous receipt timed out.')).toBeInTheDocument();
 
     approveAndPublish();
@@ -456,8 +438,7 @@ describe('HostedShareDialog', () => {
       .mockResolvedValueOnce({ ok: true, value: { records: [], recoveryWarnings: [] } })
       .mockImplementationOnce(() => refresh);
     bridge({ listHostedShares });
-    render(<HostedShareDialog artifacts={artifacts} onClose={vi.fn()} onError={vi.fn()} />);
-    await waitFor(() => expect(screen.queryByText('Checking share size…')).not.toBeInTheDocument());
+    await openDialog();
     await waitFor(() => expect(listHostedShares).toHaveBeenCalledOnce());
 
     approveAndPublish();
@@ -485,8 +466,7 @@ describe('HostedShareDialog', () => {
       .mockImplementationOnce(() => initial)
       .mockResolvedValueOnce({ ok: true, value: { records: [active], recoveryWarnings: [] } });
     bridge({ listHostedShares });
-    render(<HostedShareDialog artifacts={artifacts} onClose={vi.fn()} onError={vi.fn()} />);
-    await waitFor(() => expect(screen.queryByText('Checking share size…')).not.toBeInTheDocument());
+    await openDialog();
     approveAndPublish();
 
     await screen.findByRole('heading', { name: 'Your link is ready' });
@@ -498,34 +478,6 @@ describe('HostedShareDialog', () => {
     await waitFor(() => expect(screen.getByText('Your shared links (1)')).toBeInTheDocument());
     expect(screen.queryByText('A stale recovery warning.')).not.toBeInTheDocument();
     expect(screen.queryByText(/Expired prompt · expired/)).not.toBeInTheDocument();
-  });
-
-  it('dismisses recovery warnings without changing history or invoking a destructive bridge action', async () => {
-    const native = bridge({
-      planHostedShare: vi.fn<ImnotaBridge['planHostedShare']>(async () => ({
-        ok: true as const,
-        value: {
-          planId: 'plan-id',
-          parts: [{ markdownBytes: 128, uploadBytes: 256, bundleNumbers: [1, 2], imageBundleNumbers: [1] }],
-        },
-      })),
-      listHostedShares: vi.fn<ImnotaBridge['listHostedShares']>(async () => ({
-        ok: true as const,
-        value: { records: [active], recoveryWarnings: [recoveryWarning('A previous receipt timed out.')] },
-      })),
-    });
-    render(<HostedShareDialog artifacts={artifacts} onClose={vi.fn()} onError={vi.fn()} />);
-    await waitFor(() => expect(screen.queryByText('Checking share size…')).not.toBeInTheDocument());
-    await screen.findByText('A previous receipt timed out.');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-    await waitFor(() => expect(screen.queryByText('A previous receipt timed out.')).not.toBeInTheDocument());
-    expect(native.dismissHostedShareRecoveryWarning).toHaveBeenCalledWith({
-      id: recoveryWarning('').id,
-    });
-    expect(screen.getByText('Your shared links (1)')).toBeInTheDocument();
-    expect(native.cancelHostedShare).not.toHaveBeenCalled();
-    expect(native.revokeHostedShare).not.toHaveBeenCalled();
   });
 
   it('keeps recovery warnings visible when retry fails and prevents a second retry while busy', async () => {
@@ -541,8 +493,7 @@ describe('HostedShareDialog', () => {
       })
       .mockImplementationOnce(() => retry);
     bridge({ listHostedShares });
-    render(<HostedShareDialog artifacts={artifacts} onClose={vi.fn()} onError={vi.fn()} />);
-    await waitFor(() => expect(screen.queryByText('Checking share size…')).not.toBeInTheDocument());
+    await openDialog();
     await screen.findByText('A previous receipt timed out.');
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry recovery' }));
@@ -563,8 +514,7 @@ describe('HostedShareDialog', () => {
       error: { code: 'network-failure' as const, message: 'Revocation service is offline.', retryable: true },
     }));
     const native = bridge({ revokeHostedShare });
-    render(<HostedShareDialog artifacts={artifacts} onClose={vi.fn()} onError={vi.fn()} />);
-    await waitFor(() => expect(screen.queryByText('Checking share size…')).not.toBeInTheDocument());
+    await openDialog();
     approveAndPublish();
     await screen.findByRole('heading', { name: 'Your link is ready' });
 
@@ -596,21 +546,13 @@ describe('HostedShareDialog', () => {
       },
     }));
     bridge({
-      planHostedShare: vi.fn<ImnotaBridge['planHostedShare']>(async () => ({
-        ok: true as const,
-        value: {
-          planId: 'plan-id',
-          parts: [{ markdownBytes: 128, uploadBytes: 256, bundleNumbers: [1, 2], imageBundleNumbers: [1] }],
-        },
-      })),
       listHostedShares: vi.fn<ImnotaBridge['listHostedShares']>(async () => ({
         ok: true as const,
         value: { records: [active], recoveryWarnings: [] },
       })),
       revokeHostedShare,
     });
-    render(<HostedShareDialog artifacts={artifacts} onClose={vi.fn()} onError={vi.fn()} />);
-    await waitFor(() => expect(screen.queryByText('Checking share size…')).not.toBeInTheDocument());
+    await openDialog();
 
     const historySummary = await screen.findByText('Your shared links (1)');
     const history = historySummary.closest('details')!;
@@ -628,8 +570,7 @@ describe('HostedShareDialog', () => {
     [revoked, 'Link revoked', /can no longer be opened/],
   ])('does not describe an unavailable successful share as ready: %s', async (record, heading, message) => {
     bridge({ createHostedShare: vi.fn(async () => ({ ok: true as const, value: record })) });
-    render(<HostedShareDialog artifacts={artifacts} onClose={vi.fn()} onError={vi.fn()} />);
-    await waitFor(() => expect(screen.queryByText('Checking share size…')).not.toBeInTheDocument());
+    await openDialog();
     approveAndPublish();
 
     expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument();

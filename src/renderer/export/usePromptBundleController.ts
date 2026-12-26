@@ -8,13 +8,14 @@ import {
   type PromptBundleSelection,
   type HostedShareArtifacts,
   type PromptBundleControllerError,
+  type PromptBundleControllerState,
   type SavedPromptExportContext,
   type AgentHandoffReviewResult,
 } from './prompt-export-controller-core';
 import type { WindowsCopyVariantId } from '../../shared/workflow-bridge';
 import type { PromptBundleActionRequest } from './PromptBundleCard';
 
-export interface UsePromptBundleControllerOptions {
+interface UsePromptBundleControllerOptions {
   /** Must flush UI edits and return the CAS-confirmed latest saved snapshot. */
   getSavedContext(): Promise<SavedPromptExportContext>;
   /** Read-only input, present only while the active workspace has no pending edits or conflicts. */
@@ -27,25 +28,16 @@ export interface UsePromptBundleControllerOptions {
   bridge?: PromptBundleControllerBridge;
   /** Test seam for deterministic browser-free orchestration tests. */
   rendering?: Partial<PromptBundleControllerRendering>;
-  includeMasterOverview?: boolean;
   getIncludeRecognisedText?(): boolean;
   getIncludeSourceContext?(): boolean;
 }
 
-export interface PromptBundleController {
-  savedHandoff?: ReturnType<PromptBundleControllerEngine['getState']>['savedHandoff'];
+interface PromptBundleController extends PromptBundleControllerState {
   inspectAgentHandoff(selection: PromptBundleActionRequest): Promise<AgentHandoffReviewResult>;
   openSavedFiles(selection: PromptBundleActionRequest): Promise<PromptBundleControllerActionResult>;
-  cards: ReturnType<PromptBundleControllerEngine['getState']>['cards'];
-  progress?: ReturnType<PromptBundleControllerEngine['getState']>['progress'];
-  error?: ReturnType<PromptBundleControllerEngine['getState']>['error'];
-  isOpen: boolean;
   isErrorShowing(error: PromptBundleControllerError): boolean;
   canRetry: boolean;
   retry(): Promise<PromptBundleRetryResult>;
-  cleanupPending: boolean;
-  noContentMessage?: ReturnType<PromptBundleControllerEngine['getState']>['noContentMessage'];
-  preview?: ReturnType<PromptBundleControllerEngine['getState']>['preview'];
   open(): Promise<PromptBundleControllerActionResult>;
   close(): void;
   clearPreview(): void;
@@ -109,7 +101,6 @@ export function usePromptBundleController(options: UsePromptBundleControllerOpti
       getIncludeSourceContext: () => getIncludeSourceContextRef.current?.() ?? false,
       bridge: options.bridge ?? browserBridge(),
       rendering: options.rendering,
-      includeMasterOverview: options.includeMasterOverview,
     });
   }
   const engine = engineRef.current;

@@ -29,24 +29,12 @@ export function lastUsedCurrentDestination(
   return { projectPath: recent.projectPath, collectionId: recent.id };
 }
 
-export function captureDestinationChoices(
-  projects: readonly ProjectListItem[],
-  recentCollections: readonly RecentCollection[],
-  snapshot: ProjectSnapshot | null,
-): CaptureDestinationChoice[] {
-  const seen = new Set<string>();
-  const choices: CaptureDestinationChoice[] = [];
-  const add = (projectPath: string, collectionId: string, projectName: string, collectionName: string) => {
-    const key = `${projectPath}\0${collectionId}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    choices.push({ projectPath, collectionId, projectName, collectionName });
-  };
-  for (const recent of resolveRecentCollections([...projects], [...recentCollections]))
-    add(recent.projectPath, recent.id, recent.projectName, recent.name);
-  if (snapshot && snapshot.project.status !== 'archived') {
-    for (const collection of snapshot.project.collections)
-      add(snapshot.projectPath, collection.id, snapshot.project.name, collection.name);
-  }
-  return choices;
+export function captureDestinationChoices(snapshot: ProjectSnapshot | null): CaptureDestinationChoice[] {
+  if (!snapshot || snapshot.project.status === 'archived') return [];
+  return snapshot.project.collections.map((collection) => ({
+    projectPath: snapshot.projectPath,
+    collectionId: collection.id,
+    projectName: snapshot.project.name,
+    collectionName: collection.name,
+  }));
 }

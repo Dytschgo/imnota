@@ -1,7 +1,7 @@
 import os from 'node:os';
 import type { NativePerformanceProfile } from '../src/shared/workflow-bridge.js';
 
-export interface NativePerformanceInputs {
+interface NativePerformanceInputs {
   platform: NodeJS.Platform;
   totalMemoryBytes: number;
   logicalCpuCount: number;
@@ -16,7 +16,7 @@ export function classifyNativePerformance(input: NativePerformanceInputs): Nativ
         : input.platform === 'linux'
           ? 'linux'
           : 'unknown';
-  const reasons: NativePerformanceProfile['reasons'][number][] = [];
+  const reasons: Array<'low-memory' | 'low-cpu-count' | 'unknown-platform'> = [];
   if (!Number.isFinite(input.totalMemoryBytes) || input.totalMemoryBytes < 8 * 1024 ** 3)
     reasons.push('low-memory');
   if (!Number.isSafeInteger(input.logicalCpuCount) || input.logicalCpuCount < 4)
@@ -26,7 +26,6 @@ export function classifyNativePerformance(input: NativePerformanceInputs): Nativ
     platform,
     performanceClass: reasons.length ? 'constrained' : 'standard',
     reducedEffectsRecommended: reasons.length > 0,
-    reasons,
   };
 }
 

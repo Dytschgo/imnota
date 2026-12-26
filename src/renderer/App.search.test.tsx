@@ -1,4 +1,10 @@
-import { annotationCanvasSpy, snapshot, renderApp, renderEditingProject } from './__tests__/app-fixtures';
+import {
+  annotationCanvasSpy,
+  snapshot,
+  screenshot,
+  renderApp,
+  renderEditingProject,
+} from './__tests__/app-fixtures';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ImnotaBridge, ProjectSnapshot } from '../shared/types';
@@ -168,25 +174,7 @@ describe('feedback controls', () => {
       projectRevision: 'project-1',
       project: {
         ...snapshot.project,
-        screenshots: [
-          {
-            id: 'shot',
-            collectionId: '001-collection',
-            originalFilename: 'screen.png',
-            storedFilename: 'screen.png',
-            title: 'Screen',
-            description: '',
-            position: 0,
-            createdAt: snapshot.project.createdAt,
-            updatedAt: snapshot.project.updatedAt,
-            priority: 'medium',
-            annotationFile: 'collections/001-collection/annotations/screen.png.json',
-            descriptionFile: 'collections/001-collection/descriptions/screen.png.md',
-            originalWidth: 100,
-            originalHeight: 100,
-            includeInExport: true,
-          },
-        ],
+        screenshots: [{ ...screenshot, description: '' }],
       },
     };
     const secondSnapshot: ProjectSnapshot = {

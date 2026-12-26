@@ -12,17 +12,6 @@
   outline-offset: -2px;
 }
 
-.canvas-assistive-text {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
 .annotation-canvas .annotation-text-editor {
   box-sizing: border-box;
   margin: 0;
@@ -42,7 +31,6 @@
 }
 
 .annotation-canvas .annotation-text-editor:focus {
-  border-color: var(--imnota-accent-hover);
   box-shadow:
     0 0 0 3px var(--imnota-accent-soft),
     var(--shadow);

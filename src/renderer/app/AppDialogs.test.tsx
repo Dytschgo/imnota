@@ -7,10 +7,8 @@ afterEach(cleanup);
 
 describe('new project templates', () => {
   it('selects an optional workflow template and lets the user return to blank', () => {
-    let draft = { name: 'Checkout', description: '' };
-    const change = vi.fn((next) => {
-      draft = next;
-    });
+    const draft = { name: 'Checkout', description: '' };
+    const change = vi.fn();
     const { rerender } = render(
       <AppDialogs
         dialog="new-project"

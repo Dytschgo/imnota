@@ -11,7 +11,7 @@ import {
 
 describe('prompt export controller helpers', () => {
   it('keeps controller failure details and classifies other errors', () => {
-    const error = failure('native-failure', 'Clipboard busy', false, true);
+    const error = failure('native-failure', 'Clipboard busy', true);
     expect(publicError(error)).toBe(error.detail);
     // Renderer-authored guidance names the specific next step, so it stays the visible message.
     expect(error.detail).toMatchObject({
@@ -28,8 +28,7 @@ describe('prompt export controller helpers', () => {
       recovery: 'rebuild',
     });
     expect(
-      failure('native-failure', 'Use its saved PNG and Markdown files.', true, true, 'clipboard-limit')
-        .detail,
+      failure('native-failure', 'Use its saved PNG and Markdown files.', true, 'clipboard-limit').detail,
     ).toMatchObject({
       nativeCode: 'clipboard-limit',
       message: 'Use its saved PNG and Markdown files.',

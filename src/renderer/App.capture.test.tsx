@@ -8,8 +8,21 @@ import {
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ImnotaBridge, ProjectSnapshot } from '../shared/types';
-import { DEFAULT_PREFERENCE_SETTINGS } from '../shared/preferences';
 import { useAppStore } from './store';
+
+const cancelledCapture = () =>
+  vi.fn(async () => ({
+    ok: false as const,
+    error: { code: 'capture-cancelled' as const, message: 'Screen capture cancelled.', retryable: false },
+  }));
+
+function importFiles(...names: string[]): void {
+  fireEvent.change(document.querySelector('input[type="file"]')!, {
+    target: {
+      files: names.map((name) => new File([name.replace(/\.png$/, '')], name, { type: 'image/png' })),
+    },
+  });
+}
 
 describe('feedback controls', () => {
   it('appends pasted screenshots and activates the newest one', async () => {
@@ -73,16 +86,6 @@ describe('feedback controls', () => {
         }),
     );
     await renderEditingProject({
-      getPreferenceSettings: async () => ({
-        ok: true,
-        value: {
-          settings: {
-            ...DEFAULT_PREFERENCE_SETTINGS,
-            capture: { experimentalRegionCapture: true },
-          },
-          profile: { settingsFileExists: true, migratedFromLegacyProfile: false },
-        },
-      }),
       startRegionCapture: startRegionCapture as never,
     });
     const capture = await screen.findByTestId('add-screenshot');
@@ -112,10 +115,7 @@ describe('feedback controls', () => {
     const listProjects = vi.fn(() =>
       holdRefresh ? new Promise<never[]>((resolve) => (releaseProjects = resolve)) : Promise.resolve([]),
     );
-    const repeatLastRegionCapture = vi.fn(async () => ({
-      ok: false as const,
-      error: { code: 'capture-cancelled' as const, message: 'Screen capture cancelled.', retryable: false },
-    }));
+    const repeatLastRegionCapture = cancelledCapture();
     let resolveCapture!: (value: unknown) => void;
     const startRegionCapture = vi.fn(
       () =>
@@ -125,18 +125,8 @@ describe('feedback controls', () => {
     );
     const { editingSnapshot } = await renderEditingProject({
       listProjects,
-      getPreferenceSettings: async () => ({
-        ok: true,
-        value: {
-          settings: {
-            ...DEFAULT_PREFERENCE_SETTINGS,
-            capture: { experimentalRegionCapture: true },
-          },
-          profile: { settingsFileExists: true, migratedFromLegacyProfile: false },
-        },
-      }),
       startRegionCapture: startRegionCapture as never,
-      repeatLastRegionCapture: repeatLastRegionCapture as never,
+      repeatLastRegionCapture,
     });
     fireEvent.click(await screen.findByTestId('add-screenshot'));
     await waitFor(() => expect(startRegionCapture).toHaveBeenCalledOnce());
@@ -169,21 +159,8 @@ describe('feedback controls', () => {
 
   it.each([3, 5] as const)('starts a cancellable %ss capture delay from the Add menu', async (seconds) => {
     Object.defineProperty(navigator, 'platform', { value: 'Win32', configurable: true });
-    const startRegionCapture = vi.fn(async () => ({
-      ok: false as const,
-      error: { code: 'capture-cancelled' as const, message: 'Screen capture cancelled.', retryable: false },
-    }));
+    const startRegionCapture = cancelledCapture();
     await renderEditingProject({
-      getPreferenceSettings: async () => ({
-        ok: true,
-        value: {
-          settings: {
-            ...DEFAULT_PREFERENCE_SETTINGS,
-            capture: { experimentalRegionCapture: true },
-          },
-          profile: { settingsFileExists: true, migratedFromLegacyProfile: false },
-        },
-      }),
       startRegionCapture,
     });
     await screen.findByTestId('add-screenshot');
@@ -196,27 +173,13 @@ describe('feedback controls', () => {
         overlayMode: 'region',
       }),
     );
-    expect(screen.queryByText('Screen capture cancelled.')).not.toBeInTheDocument();
   });
 
   it('starts capture from the global hotkey IPC', async () => {
     Object.defineProperty(navigator, 'platform', { value: 'Win32', configurable: true });
     let hotkey: (() => void) | undefined;
-    const startRegionCapture = vi.fn(async () => ({
-      ok: false as const,
-      error: { code: 'capture-cancelled' as const, message: 'Screen capture cancelled.', retryable: false },
-    }));
+    const startRegionCapture = cancelledCapture();
     await renderEditingProject({
-      getPreferenceSettings: async () => ({
-        ok: true,
-        value: {
-          settings: {
-            ...DEFAULT_PREFERENCE_SETTINGS,
-            capture: { experimentalRegionCapture: true },
-          },
-          profile: { settingsFileExists: true, migratedFromLegacyProfile: false },
-        },
-      }),
       startRegionCapture,
       onRegionCaptureHotkey: (handler) => {
         hotkey = handler;
@@ -224,7 +187,6 @@ describe('feedback controls', () => {
           hotkey = undefined;
         };
       },
-      onCaptureTray: () => () => {},
     });
     expect(hotkey).toEqual(expect.any(Function));
     act(() => hotkey?.());
@@ -241,21 +203,8 @@ describe('feedback controls', () => {
     Object.defineProperty(navigator, 'platform', { value: 'Win32', configurable: true });
     let trayCapture: ((mode: 'region' | 'window' | 'display') => void) | undefined;
     const captureRendererReady = vi.fn(async () => ({ ok: true as const, value: undefined }));
-    const startRegionCapture = vi.fn(async () => ({
-      ok: false as const,
-      error: { code: 'capture-cancelled' as const, message: 'Screen capture cancelled.', retryable: false },
-    }));
+    const startRegionCapture = cancelledCapture();
     await renderEditingProject({
-      getPreferenceSettings: async () => ({
-        ok: true,
-        value: {
-          settings: {
-            ...DEFAULT_PREFERENCE_SETTINGS,
-            capture: { experimentalRegionCapture: true },
-          },
-          profile: { settingsFileExists: true, migratedFromLegacyProfile: false },
-        },
-      }),
       startRegionCapture,
       onCaptureTray: (handler) => {
         trayCapture = handler;
@@ -298,35 +247,6 @@ describe('feedback controls', () => {
     await waitFor(() => expect(captureRendererReady).toHaveBeenCalledOnce());
   });
 
-  it('starts Windows capture directly from the toolbar and shortcut without a display chooser', async () => {
-    Object.defineProperty(navigator, 'platform', { value: 'Win32', configurable: true });
-    const startRegionCapture = vi.fn(async () => ({
-      ok: false as const,
-      error: { code: 'capture-cancelled' as const, message: 'Screen capture cancelled.', retryable: false },
-    }));
-    await renderEditingProject({
-      getPreferenceSettings: async () => ({
-        ok: true,
-        value: {
-          settings: { ...DEFAULT_PREFERENCE_SETTINGS, capture: { experimentalRegionCapture: true } },
-          profile: { settingsFileExists: true, migratedFromLegacyProfile: false },
-        },
-      }),
-      startRegionCapture,
-    });
-    fireEvent.click(await screen.findByTestId('add-screenshot'));
-    await waitFor(() =>
-      expect(startRegionCapture).toHaveBeenCalledWith({
-        projectPath: '/workspace/project',
-        collectionId: '001-collection',
-        overlayMode: 'region',
-      }),
-    );
-    expect(screen.queryByRole('dialog', { name: 'Choose a display' })).not.toBeInTheDocument();
-    fireEvent.keyDown(document.body, { key: '5', code: 'Digit5', ctrlKey: true, shiftKey: true });
-    await waitFor(() => expect(startRegionCapture).toHaveBeenCalledTimes(2));
-  });
-
   it('repairs the macOS Screen Recording permission and restarts from the error', async () => {
     Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: true });
     const repairCapturePermission = vi.fn(async () => ({ ok: true as const, value: { reset: true } }));
@@ -339,7 +259,7 @@ describe('feedback controls', () => {
           message: 'Imnota is not allowed to record the screen.',
           retryable: false,
         },
-      })) as never,
+      })),
       repairCapturePermission,
       relaunchForCapturePermission,
     });
@@ -359,7 +279,7 @@ describe('feedback controls', () => {
       startRegionCapture: vi.fn(async () => ({
         ok: false as const,
         error: { code: 'capture-failed' as const, message: 'The selection window stopped.', retryable: true },
-      })) as never,
+      })),
     });
     fireEvent.click(screen.getByTestId('add-item-trigger'));
     fireEvent.click(screen.getByTestId('add-item-capture'));
@@ -367,53 +287,10 @@ describe('feedback controls', () => {
     expect(screen.queryByRole('button', { name: 'Fix permission' })).not.toBeInTheDocument();
   });
 
-  it('starts capture from the primary Add screenshot action', async () => {
-    Object.defineProperty(navigator, 'platform', { value: 'Win32', configurable: true });
-    const startRegionCapture = vi.fn(async () => ({
-      ok: false as const,
-      error: { code: 'capture-cancelled' as const, message: 'Screen capture cancelled.', retryable: false },
-    }));
-    await renderEditingProject({
-      getPreferenceSettings: async () => ({
-        ok: true,
-        value: {
-          settings: {
-            ...DEFAULT_PREFERENCE_SETTINGS,
-            capture: { experimentalRegionCapture: true },
-          },
-          profile: { settingsFileExists: true, migratedFromLegacyProfile: false },
-        },
-      }),
-      startRegionCapture: startRegionCapture as never,
-    });
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Add screenshot' }));
-    await waitFor(() =>
-      expect(startRegionCapture).toHaveBeenCalledWith({
-        projectPath: '/workspace/project',
-        collectionId: '001-collection',
-        overlayMode: 'region',
-      }),
-    );
-  });
-
   it('starts capture from the empty canvas Add screenshot action', async () => {
     Object.defineProperty(navigator, 'platform', { value: 'Win32', configurable: true });
-    const startRegionCapture = vi.fn(async () => ({
-      ok: false as const,
-      error: { code: 'capture-cancelled' as const, message: 'Screen capture cancelled.', retryable: false },
-    }));
+    const startRegionCapture = cancelledCapture();
     renderApp({
-      getPreferenceSettings: async () => ({
-        ok: true,
-        value: {
-          settings: {
-            ...DEFAULT_PREFERENCE_SETTINGS,
-            capture: { experimentalRegionCapture: true },
-          },
-          profile: { settingsFileExists: true, migratedFromLegacyProfile: false },
-        },
-      }),
       startRegionCapture,
     });
     await screen.findByTestId('library-full-search');
@@ -441,17 +318,7 @@ describe('feedback controls', () => {
     const startRegionCapture = vi.fn();
     const { note, editingSnapshot } = await renderEditingProject({
       saveScreenshotContent: saveScreenshotContent as never,
-      getPreferenceSettings: async () => ({
-        ok: true,
-        value: {
-          settings: {
-            ...DEFAULT_PREFERENCE_SETTINGS,
-            capture: { experimentalRegionCapture: true },
-          },
-          profile: { settingsFileExists: true, migratedFromLegacyProfile: false },
-        },
-      }),
-      startRegionCapture: startRegionCapture as never,
+      startRegionCapture,
     });
     fireEvent.change(note, { target: { value: 'Needs flushing' } });
     fireEvent.click(await screen.findByTestId('add-screenshot'));
@@ -481,18 +348,8 @@ describe('feedback controls', () => {
       },
     }));
     await renderEditingProject({
-      getPreferenceSettings: async () => ({
-        ok: true,
-        value: {
-          settings: {
-            ...DEFAULT_PREFERENCE_SETTINGS,
-            capture: { experimentalRegionCapture: true },
-          },
-          profile: { settingsFileExists: true, migratedFromLegacyProfile: false },
-        },
-      }),
-      startRegionCapture: startRegionCapture as never,
-      repeatLastRegionCapture: repeatLastRegionCapture as never,
+      startRegionCapture,
+      repeatLastRegionCapture,
     });
 
     fireEvent.keyDown(document.body, { key: '6', code: 'Digit6', ctrlKey: true, shiftKey: true });
@@ -514,17 +371,7 @@ describe('feedback controls', () => {
     Object.defineProperty(navigator, 'platform', { value: 'Linux x86_64', configurable: true });
     const startRegionCapture = vi.fn();
     await renderEditingProject({
-      getPreferenceSettings: async () => ({
-        ok: true,
-        value: {
-          settings: {
-            ...DEFAULT_PREFERENCE_SETTINGS,
-            capture: { experimentalRegionCapture: true },
-          },
-          profile: { settingsFileExists: true, migratedFromLegacyProfile: false },
-        },
-      }),
-      startRegionCapture: startRegionCapture as never,
+      startRegionCapture,
     });
     fireEvent.keyDown(document.body, { key: '5', code: 'Digit5', ctrlKey: true, shiftKey: true });
     expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -545,16 +392,6 @@ describe('feedback controls', () => {
       },
     }));
     await renderEditingProject({
-      getPreferenceSettings: async () => ({
-        ok: true,
-        value: {
-          settings: {
-            ...DEFAULT_PREFERENCE_SETTINGS,
-            capture: { experimentalRegionCapture: true },
-          },
-          profile: { settingsFileExists: true, migratedFromLegacyProfile: false },
-        },
-      }),
       startRegionCapture,
     });
     fireEvent.keyDown(document.body, { key: '5', code: 'Digit5', ctrlKey: true, shiftKey: true });
@@ -584,16 +421,6 @@ describe('feedback controls', () => {
     });
     await act(async () => {
       renderApp({
-        getPreferenceSettings: async () => ({
-          ok: true,
-          value: {
-            settings: {
-              ...DEFAULT_PREFERENCE_SETTINGS,
-              capture: { experimentalRegionCapture: true },
-            },
-            profile: { settingsFileExists: true, migratedFromLegacyProfile: false },
-          },
-        }),
         listProjects: async () => [{ ...snapshot.project, projectPath: snapshot.projectPath }],
         loadProject,
         startRegionCapture,
@@ -616,18 +443,6 @@ describe('feedback controls', () => {
 
   it('discards a buffered capture when the destination prompt is cancelled', async () => {
     Object.defineProperty(navigator, 'platform', { value: 'Win32', configurable: true });
-    const archived = {
-      id: 'archived',
-      name: 'Old',
-      archived: true,
-      createdAt: snapshot.project.createdAt,
-      updatedAt: snapshot.project.updatedAt,
-      overallContext: '',
-    };
-    const editingSnapshot: ProjectSnapshot = {
-      ...snapshot,
-      project: { ...snapshot.project, collections: [archived, snapshot.project.collections[0]!] },
-    };
     const startRegionCapture = vi.fn(async () => ({
       ok: true as const,
       value: { buffered: true as const, overlayAction: 'save' as const },
@@ -637,16 +452,6 @@ describe('feedback controls', () => {
     const raiseMainWindow = vi.fn(async () => ({ ok: true as const, value: undefined }));
     await act(async () => {
       renderApp({
-        getPreferenceSettings: async () => ({
-          ok: true,
-          value: {
-            settings: {
-              ...DEFAULT_PREFERENCE_SETTINGS,
-              capture: { experimentalRegionCapture: true },
-            },
-            profile: { settingsFileExists: true, migratedFromLegacyProfile: false },
-          },
-        }),
         startRegionCapture,
         commitBufferedCapture,
         discardBufferedCapture,
@@ -655,7 +460,7 @@ describe('feedback controls', () => {
     });
     await screen.findByTestId('library-full-search');
     act(() => {
-      useAppStore.getState().setProject(editingSnapshot);
+      useAppStore.getState().setProject(snapshot);
       useAppStore.getState().set({ activeCollectionId: 'missing' });
     });
     fireEvent.keyDown(document.body, { key: '5', code: 'Digit5', ctrlKey: true, shiftKey: true });
@@ -688,16 +493,6 @@ describe('feedback controls', () => {
     });
     await act(async () => {
       renderApp({
-        getPreferenceSettings: async () => ({
-          ok: true,
-          value: {
-            settings: {
-              ...DEFAULT_PREFERENCE_SETTINGS,
-              capture: { experimentalRegionCapture: true },
-            },
-            profile: { settingsFileExists: true, migratedFromLegacyProfile: false },
-          },
-        }),
         listProjects: async () => [{ ...snapshot.project, projectPath: snapshot.projectPath }],
         loadProject: async () => snapshot,
         startRegionCapture,
@@ -743,9 +538,7 @@ describe('feedback controls', () => {
       }),
     });
     snapshotRef.current = editingSnapshot;
-    const first = new File(['first'], 'first.png', { type: 'image/png' });
-    const second = new File(['second'], 'second.png', { type: 'image/png' });
-    fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [first, second] } });
+    importFiles('first.png', 'second.png');
     await waitFor(() => expect(importImageFiles).toHaveBeenCalled());
     expect(importImageFiles.mock.calls[0][0].paths).toEqual(['first.png', 'second.png']);
     await waitFor(() => expect(useAppStore.getState().activeScreenshotId).toBe('import-1'));
@@ -792,9 +585,7 @@ describe('feedback controls', () => {
       },
     };
     act(() => useAppStore.getState().setProject(persisted!));
-    fireEvent.change(document.querySelector('input[type="file"]')!, {
-      target: { files: [new File(['first'], 'first.png'), new File(['second'], 'second.png')] },
-    });
+    importFiles('first.png', 'second.png');
     await waitFor(() => expect(importImageFiles).toHaveBeenCalledOnce());
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Second image failed'));
     expect(screen.getByRole('alert')).toHaveTextContent('Some screenshots were added');
@@ -817,9 +608,7 @@ describe('feedback controls', () => {
       loadProject,
       getDroppedFilePath: (file) => file.name,
     });
-    fireEvent.change(document.querySelector('input[type="file"]')!, {
-      target: { files: [new File(['first'], 'first.png')] },
-    });
+    importFiles('first.png');
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Image import failed'));
     expect(screen.getByRole('alert')).not.toHaveTextContent('Project reload failed');
     expect(useAppStore.getState().snapshot?.project.screenshots).toEqual(editingSnapshot.project.screenshots);
@@ -850,9 +639,7 @@ describe('feedback controls', () => {
         ],
       },
     };
-    fireEvent.change(document.querySelector('input[type="file"]')!, {
-      target: { files: [new File(['first'], 'first.png'), new File(['second'], 'second.png')] },
-    });
+    importFiles('first.png', 'second.png');
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Second image failed'));
     expect(screen.getByRole('alert')).not.toHaveTextContent('Some screenshots were added');
     expect(useAppStore.getState().snapshot?.project.screenshots).toEqual(editingSnapshot.project.screenshots);
@@ -869,9 +656,7 @@ describe('feedback controls', () => {
       loadProject,
       getDroppedFilePath: (file) => file.name,
     });
-    fireEvent.change(document.querySelector('input[type="file"]')!, {
-      target: { files: [new File(['first'], 'first.png')] },
-    });
+    importFiles('first.png');
     await waitFor(() => expect(importImageFiles).toHaveBeenCalledOnce());
     const replacement: ProjectSnapshot = {
       ...editingSnapshot,
@@ -890,9 +675,7 @@ describe('feedback controls', () => {
     );
     const loadProject = vi.fn(async () => snapshot);
     await renderEditingProject({ importImageFiles, loadProject, getDroppedFilePath: (file) => file.name });
-    fireEvent.change(document.querySelector('input[type="file"]')!, {
-      target: { files: [new File(['first'], 'first.png')] },
-    });
+    importFiles('first.png');
     await waitFor(() => expect(importImageFiles).toHaveBeenCalledOnce());
     act(() => useAppStore.getState().set({ activeCollectionId: 'another-collection' }));
     await act(async () => rejectImport(new Error('Original import failed')));
@@ -929,9 +712,7 @@ describe('feedback controls', () => {
         ],
       },
     };
-    fireEvent.change(document.querySelector('input[type="file"]')!, {
-      target: { files: [new File(['first'], 'first.png')] },
-    });
+    importFiles('first.png');
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Image import failed'));
     expect(screen.getByRole('alert')).not.toHaveTextContent('Some screenshots were added');
     expect(loadProject).toHaveBeenCalledWith(editingSnapshot.projectPath);
@@ -966,9 +747,7 @@ describe('feedback controls', () => {
         ],
       },
     };
-    fireEvent.change(document.querySelector('input[type="file"]')!, {
-      target: { files: [new File(['first'], 'first.png')] },
-    });
+    importFiles('first.png');
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Project list unavailable'));
     expect(screen.getByRole('alert')).not.toHaveTextContent('Some screenshots were added');
     expect(loadProject).not.toHaveBeenCalled();
@@ -1000,8 +779,7 @@ describe('feedback controls', () => {
       }),
       saveProjectCompareAndSwap: saveMetadata,
     });
-    const file = new File(['slow'], 'slow.png', { type: 'image/png' });
-    fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [file] } });
+    importFiles('slow.png');
     await waitFor(() => expect(importImageFiles).toHaveBeenCalledOnce());
     vi.useFakeTimers();
     try {

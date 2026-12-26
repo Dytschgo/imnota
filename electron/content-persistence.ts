@@ -370,7 +370,7 @@ function validateDrawingSource(source: string): void {
     throw new Error('Drawing contains a dangling element binding.');
 }
 
-function textPreview(markdown: string): string | undefined {
+export function textPreview(markdown: string): string | undefined {
   const firstLine = markdown
     .split(/\r?\n/)
     .map((line) => line.trim())

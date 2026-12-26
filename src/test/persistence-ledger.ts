@@ -67,18 +67,14 @@ export function persistenceLedger(capacity = 256) {
     spanOverflow,
     activeFaults,
     faultOverflow,
-    faults: [...faults].map(({ stage, fired }) => ({ stage, armed: true, fired })),
+    faults: [...faults].map(({ stage, fired }) => ({ stage, fired })),
     latestFault: latestFault
       ? {
           stage: latestFault.stage,
-          armed: true,
           fired: latestFault.fired,
           active: latestFault.active,
-          checked: !latestFault.active,
         }
       : null,
-    firstOutstandingSpan: [...outstanding].at(0) ?? null,
-    lastOutstandingSpan: [...outstanding].at(-1) ?? null,
     outstanding: [...outstanding],
     retainedFixtures: roots.size,
     events: [...events],
@@ -140,10 +136,7 @@ export function persistenceLedger(capacity = 256) {
     fixtureRoots: () => [...roots.keys()],
     isClosing: () => closing,
     stop: (close: () => void | Promise<void>) => {
-      if (closing)
-        void stop(close).catch((error: unknown) =>
-          record('fixture stop', 'error', { code: errorCode(error) }),
-        );
+      if (closing) void stop(close).catch(() => undefined);
       else stops.add(close);
     },
     cleanup: async (deadline: number | AbortSignal) => {
@@ -255,11 +248,8 @@ export function persistenceLedger(capacity = 256) {
         } catch (missed) {
           record('fault operation', 'injection-missed');
           // Keep the immediate assertion and the original failed boundary together.
-          if (missed instanceof Error) {
-            Object.defineProperty(missed, 'cause', { value: error, configurable: true });
-            throw missed;
-          }
-          throw new AggregateError([error, missed], 'Injection never fired');
+          Object.defineProperty(missed, 'cause', { value: error, configurable: true });
+          throw missed;
         }
         throw error;
       }
@@ -274,10 +264,9 @@ const bodyLedger = new AsyncLocalStorage<PersistenceLedger>();
 
 /** Hooks select a session; the actual body keeps its session even after Vitest times out. */
 export function persistenceSession() {
-  const context = bodyLedger;
   const sessions = new WeakMap<TestContext['task'], PersistenceLedger>();
   let current: PersistenceLedger;
-  const ledger = () => context.getStore() ?? current;
+  const ledger = () => bodyLedger.getStore() ?? current;
   return {
     ledger,
     start: (test: TestContext) => {
@@ -290,16 +279,15 @@ export function persistenceSession() {
       // No separate timer may turn finite work inside the runner's allowance into a failure.
       return owner.cleanup(test.signal);
     },
-    run: <T>(owner: PersistenceLedger, body: () => T) => context.run(owner, body),
-    it: persistenceTest(ledger, (owner, body) => context.run(owner, body)),
+    run: <T>(owner: PersistenceLedger, body: () => T) => bodyLedger.run(owner, body),
+    it: persistenceTest(ledger, (owner, body) => bodyLedger.run(owner, body)),
   };
 }
 
 /** Keep the actual body promise visible after Vitest's timeout wrapper has returned. */
 export function persistenceTest(
   readLedger: () => PersistenceLedger,
-  run: (owner: PersistenceLedger, body: () => Promise<unknown>) => Promise<unknown> = (_owner, body) =>
-    body(),
+  run: (owner: PersistenceLedger, body: () => Promise<unknown>) => Promise<unknown>,
 ): typeof vitestIt {
   const wrap = (test: typeof vitestIt): typeof vitestIt =>
     new Proxy(test, {

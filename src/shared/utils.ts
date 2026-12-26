@@ -22,7 +22,7 @@ export function nowIso(): string {
 }
 
 export function createId(prefix = 'id'): string {
-  return `${prefix}_${crypto.randomUUID?.() ?? Math.random().toString(36).slice(2)}`;
+  return `${prefix}_${crypto.randomUUID()}`;
 }
 
 /** For newly generated disk names only; never rewrite stored references while loading. */
@@ -50,8 +50,8 @@ export function sanitizeFilename(value: string, fallback = 'untitled'): string {
   return cleaned || fallback;
 }
 
-export function slugify(value: string, fallback = 'project'): string {
-  return sanitizeFilename(value.toLowerCase(), fallback).toLowerCase();
+export function slugify(value: string): string {
+  return sanitizeFilename(value.toLowerCase(), 'project').toLowerCase();
 }
 
 export function collectionName(workspaceName: string, number: number): string {

@@ -1,12 +1,13 @@
+import type { Delta as DragPosition } from './constrain';
 import type { AnnotationKind } from '../../shared/types';
 
-export interface PointerCaptureContent {
+interface PointerCaptureContent {
   setPointerCapture(pointerId: number): void;
   hasPointerCapture(pointerId: number): boolean;
   releasePointerCapture(pointerId: number): void;
 }
 
-export interface DraggableAnnotationNode {
+interface DraggableAnnotationNode {
   x(): number;
   y(): number;
   position(position: { x: number; y: number }): unknown;
@@ -22,11 +23,6 @@ export interface ActiveAnnotationDrag {
   height: number;
   node: DraggableAnnotationNode;
   finalized: boolean;
-}
-
-export interface DragPosition {
-  x: number;
-  y: number;
 }
 
 /** Capture on stage.content without changing Konva's shape hit/click capture map. */

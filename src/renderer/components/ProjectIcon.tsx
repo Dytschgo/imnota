@@ -29,7 +29,5 @@ export const PROJECT_ICON_OPTIONS = PROJECT_ICON_KEYS.map((key) => ({
 
 export function ProjectIcon({ icon = 'layers', size = 18 }: { icon?: ProjectIconKey; size?: number }) {
   const Icon = projectIconComponents[icon];
-  return (
-    <Icon size={size} aria-hidden="true" data-project-icon={icon} data-testid={`project-icon-${icon}`} />
-  );
+  return <Icon size={size} aria-hidden="true" data-testid={`project-icon-${icon}`} />;
 }

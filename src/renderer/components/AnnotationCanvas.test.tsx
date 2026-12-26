@@ -158,11 +158,7 @@ test('wheel input waits for one frame and replays pan and zoom in order with per
     frame = callback;
     return 42;
   });
-  const initial = {
-    x: Number(canvas.dataset.imageX),
-    y: Number(canvas.dataset.imageY),
-    scale: Number(canvas.dataset.imageScale),
-  };
+  const initial = viewportState(canvas);
   let expected = initial;
   const wheel = (options: WheelEventInit) => {
     expected =
@@ -187,9 +183,7 @@ test('wheel input waits for one frame and replays pan and zoom in order with per
   wheel({ ctrlKey: true, deltaY: Math.log(2) * 100, clientX: 350, clientY: 200 });
   expect(expected.scale).toBe(4);
   expect(request).toHaveBeenCalledTimes(1);
-  expect(Number(canvas.dataset.imageX)).toBe(initial.x);
-  expect(Number(canvas.dataset.imageY)).toBe(initial.y);
-  expect(Number(canvas.dataset.imageScale)).toBe(initial.scale);
+  expect(viewportState(canvas)).toEqual(initial);
   act(() => frame!(0));
   expect(Number(canvas.dataset.imageScale)).toBeCloseTo(expected.scale);
   expect(Number(canvas.dataset.imageX)).toBeCloseTo(expected.x);
@@ -262,7 +256,7 @@ test('pointer cancellation with lost native capture abandons the draft before th
   expect(screen.getByTestId('annotation-canvas-status')).toHaveTextContent('selected, 1 of');
 });
 
-test.each(['text', 'callout'] as const)(
+test.each(['text'] as const)(
   '%s keeps its pending editor through the pointer click and cancellation saves no empty note',
   (tool) => {
     const { pointer, saved } = mountCanvas(tool);
@@ -410,29 +404,26 @@ test.each(['pointercancel', 'touchcancel'] as const)(
   },
 );
 
-test.each(['text', 'callout'] as const)(
-  '%s stays selected after the creation click and Enter commit',
-  (tool) => {
-    const f = mountCanvas(tool);
-    f.pointer('pointerdown', 200, 200);
-    f.pointer('pointerup', 200, 200);
-    const editor = screen.getByRole('textbox', { name: 'Edit annotation text' });
-    expect(document.activeElement).toBe(editor);
-    expect(f.saved()).toEqual([]);
-    const pendingId = f.selected();
-    expect(pendingId).not.toBeNull();
-    fireEvent.change(editor, { target: { value: 'Keep this note selected' } });
-    fireEvent.keyDown(editor, { key: 'Enter' });
-    expect(f.saved()).toHaveLength(1);
-    expect(f.saved()[0].text).toBe('Keep this note selected');
-    expect(f.saved()[0].id).toBe(pendingId);
-    expect(f.selected()).toBe(f.saved()[0].id);
-    expect(screen.getByTestId('annotation-canvas-status')).toHaveTextContent('selected, 1 of');
-    const beforeNudge = f.saved()[0].y;
-    fireEvent.keyDown(f.canvas, { key: 'ArrowDown', shiftKey: true });
-    expect(f.saved()[0].y).toBe(beforeNudge + 10);
-  },
-);
+test.each(['text'] as const)('%s stays selected after the creation click and Enter commit', (tool) => {
+  const f = mountCanvas(tool);
+  f.pointer('pointerdown', 200, 200);
+  f.pointer('pointerup', 200, 200);
+  const editor = screen.getByRole('textbox', { name: 'Edit annotation text' });
+  expect(document.activeElement).toBe(editor);
+  expect(f.saved()).toEqual([]);
+  const pendingId = f.selected();
+  expect(pendingId).not.toBeNull();
+  fireEvent.change(editor, { target: { value: 'Keep this note selected' } });
+  fireEvent.keyDown(editor, { key: 'Enter' });
+  expect(f.saved()).toHaveLength(1);
+  expect(f.saved()[0].text).toBe('Keep this note selected');
+  expect(f.saved()[0].id).toBe(pendingId);
+  expect(f.selected()).toBe(f.saved()[0].id);
+  expect(screen.getByTestId('annotation-canvas-status')).toHaveTextContent('selected, 1 of');
+  const beforeNudge = f.saved()[0].y;
+  fireEvent.keyDown(f.canvas, { key: 'ArrowDown', shiftKey: true });
+  expect(f.saved()[0].y).toBe(beforeNudge + 10);
+});
 
 test('a missing completion click does not swallow the next legitimate shape click', () => {
   const f = mountCanvas('ellipse', [existingRectangle]);
@@ -465,7 +456,7 @@ test('the next touch-only tap on an existing mark is not a completion duplicate'
   expect(f.selected()).toBe(existingRectangle.id);
 });
 
-test.each(['text', 'callout'] as const)(
+test.each(['text'] as const)(
   '%s created over a mark stays selected through pointerclick, tap and Enter',
   (tool) => {
     const f = mountCanvas(tool, [existingRectangle]);

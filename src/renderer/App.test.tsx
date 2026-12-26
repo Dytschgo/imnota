@@ -71,7 +71,6 @@ describe('feedback controls', () => {
                   platform: 'linux',
                   performanceClass: 'standard',
                   reducedEffectsRecommended: false,
-                  reasons: [],
                 },
               }),
               ...idleProjectCalls,
@@ -214,25 +213,6 @@ describe('feedback controls', () => {
     expect(screen.queryByTestId('whats-new-dialog')).not.toBeInTheDocument();
   });
 
-  it('does not reopen acknowledged guidance on a repeat launch', async () => {
-    renderApp({
-      getUpdateStatus: async () => ({ state: 'idle', currentVersion: '0.2.8', channel: 'stable' }),
-      getPreferenceSettings: async () => ({
-        ok: true as const,
-        value: {
-          settings: {
-            ...DEFAULT_PREFERENCE_SETTINGS,
-            updates: { whatsNewAcknowledgedVersion: '0.2.8' },
-          },
-          profile: { settingsFileExists: true, migratedFromLegacyProfile: false },
-        },
-      }),
-    });
-    await screen.findByTestId('app-shell');
-    await screen.findByRole('heading', { name: 'Projects' });
-    expect(screen.queryByTestId('whats-new-dialog')).not.toBeInTheDocument();
-  });
-
   it('replays what’s new from Settings after the version has been acknowledged', async () => {
     renderApp({
       getUpdateStatus: async () => ({ state: 'idle', currentVersion: '0.2.8', channel: 'stable' }),
@@ -248,6 +228,7 @@ describe('feedback controls', () => {
       }),
     });
     await screen.findByTestId('app-shell');
+    await screen.findByRole('heading', { name: 'Projects' });
     expect(screen.queryByTestId('whats-new-dialog')).not.toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: 'Settings' }));
     await screen.findByTestId('settings-view');

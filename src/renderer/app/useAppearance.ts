@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  appearanceBackdrop,
   isAllowedBackgroundImage,
   isBackdropPreset,
   type AccentPreset,
@@ -9,10 +8,10 @@ import {
   type GlassLevel,
 } from '../../shared/preferences';
 
-export type ResolvedTheme = 'light' | 'dark';
-export type GlassFallbackReason = 'none' | 'user-disabled' | 'reduced-transparency' | 'performance';
+type ResolvedTheme = 'light' | 'dark';
+type GlassFallbackReason = 'none' | 'user-disabled' | 'reduced-transparency' | 'performance';
 
-export interface AppearanceEnvironment {
+interface AppearanceEnvironment {
   systemTheme: ResolvedTheme;
   reducedTransparency: boolean;
   performanceConstrained: boolean;
@@ -26,13 +25,13 @@ export interface EffectiveAppearance {
   glassFallbackReason: GlassFallbackReason;
 }
 
-export interface UseAppearanceOptions {
+interface UseAppearanceOptions {
   /** Conservative host signal only. This hook intentionally performs no hardware inference. */
   performanceConstrained?: boolean;
   root?: HTMLElement | null;
 }
 
-export interface AccentTokens {
+interface AccentTokens {
   base: string;
   hover: string;
   soft: string;
@@ -110,17 +109,13 @@ const GLASS: Record<GlassLevel, { alpha: string; blur: string; saturation: strin
 };
 
 function mediaMatches(query: string): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia(query).matches
-  );
+  return typeof window.matchMedia === 'function' && window.matchMedia(query).matches;
 }
 
 export function backdropPresetUrl(preset: BackdropPreset): string {
   const base = (import.meta as ImportMeta & { env?: { BASE_URL?: string } }).env?.BASE_URL || './';
   const path = `${base.endsWith('/') ? base : `${base}/`}backdrops/${preset}.webp`;
-  return typeof document === 'undefined' ? path : new URL(path, document.baseURI).href;
+  return new URL(path, document.baseURI).href;
 }
 
 export function cssBackgroundImage(value: string): string {
@@ -128,11 +123,7 @@ export function cssBackgroundImage(value: string): string {
   if (!trimmed || !isAllowedBackgroundImage(trimmed)) return 'none';
   if (isBackdropPreset(trimmed))
     return `url("${backdropPresetUrl(trimmed.slice('preset:'.length) as BackdropPreset)}")`;
-  const escaped = trimmed
-    .replaceAll('\\', '\\\\')
-    .replaceAll('"', '\\"')
-    .replace(/[\r\n]/g, '');
-  return `url("${escaped}")`;
+  return `url("${trimmed}")`;
 }
 
 export function resolveAppearance(
@@ -140,54 +131,21 @@ export function resolveAppearance(
   environment: AppearanceEnvironment,
 ): EffectiveAppearance {
   const theme = preferences.mode === 'system' ? environment.systemTheme : preferences.mode;
-  // Glass off always means solid surfaces, in every theme.
-  const glassLevel = preferences.glassLevel;
-  if (glassLevel === 'off') {
-    return {
-      theme,
-      accent: preferences.accent,
-      requestedGlassLevel: preferences.glassLevel,
-      glassLevel: 'off',
-      glassFallbackReason: 'user-disabled',
-    };
-  }
-  if (environment.reducedTransparency) {
-    return {
-      theme,
-      accent: preferences.accent,
-      requestedGlassLevel: preferences.glassLevel,
-      glassLevel: 'off',
-      glassFallbackReason: 'reduced-transparency',
-    };
-  }
-  if (environment.performanceConstrained) {
-    return {
-      theme,
-      accent: preferences.accent,
-      requestedGlassLevel: preferences.glassLevel,
-      glassLevel: 'off',
-      glassFallbackReason: 'performance',
-    };
-  }
+  const glassFallbackReason: GlassFallbackReason =
+    preferences.glassLevel === 'off'
+      ? 'user-disabled'
+      : environment.reducedTransparency
+        ? 'reduced-transparency'
+        : environment.performanceConstrained
+          ? 'performance'
+          : 'none';
   return {
     theme,
     accent: preferences.accent,
     requestedGlassLevel: preferences.glassLevel,
-    glassLevel,
-    glassFallbackReason: 'none',
+    glassLevel: glassFallbackReason === 'none' ? preferences.glassLevel : 'off',
+    glassFallbackReason,
   };
-}
-
-function subscribeMedia(query: MediaQueryList, listener: () => void) {
-  if (typeof query.addEventListener === 'function') {
-    query.addEventListener('change', listener);
-    return () => query.removeEventListener('change', listener);
-  }
-  if (typeof query.addListener === 'function') {
-    query.addListener(listener);
-    return () => query.removeListener(listener);
-  }
-  return () => undefined;
 }
 
 export function useAppearance(
@@ -202,18 +160,18 @@ export function useAppearance(
   );
 
   useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    if (typeof window.matchMedia !== 'function') return;
     const color = window.matchMedia('(prefers-color-scheme: light)');
     const transparency = window.matchMedia('(prefers-reduced-transparency: reduce)');
     const updateColor = () => setSystemTheme(color.matches ? 'light' : 'dark');
     const updateTransparency = () => setReducedTransparency(transparency.matches);
     updateColor();
     updateTransparency();
-    const unsubscribeColor = subscribeMedia(color, updateColor);
-    const unsubscribeTransparency = subscribeMedia(transparency, updateTransparency);
+    color.addEventListener('change', updateColor);
+    transparency.addEventListener('change', updateTransparency);
     return () => {
-      unsubscribeColor();
-      unsubscribeTransparency();
+      color.removeEventListener('change', updateColor);
+      transparency.removeEventListener('change', updateTransparency);
     };
   }, []);
 
@@ -228,12 +186,10 @@ export function useAppearance(
   );
 
   useEffect(() => {
-    const root = options.root ?? (typeof document === 'undefined' ? null : document.documentElement);
-    if (!root) return;
+    const root = options.root ?? document.documentElement;
     const accent = accentTokens(effective.accent, effective.theme);
     const glass = GLASS[effective.glassLevel];
     root.dataset.theme = effective.theme;
-    root.dataset.accent = effective.accent;
     root.dataset.glassLevel = effective.glassLevel;
     root.dataset.glassRequested = effective.requestedGlassLevel;
     root.dataset.glassFallback = effective.glassFallbackReason;
@@ -242,23 +198,19 @@ export function useAppearance(
     root.style.setProperty('--imnota-accent-hover', accent.hover);
     root.style.setProperty('--imnota-accent-soft', accent.soft);
     root.style.setProperty('--imnota-on-accent', accent.onAccent);
-    root.style.setProperty('--imnota-glass-alpha', glass.alpha);
     root.style.setProperty('--imnota-glass-opacity', `${Number(glass.alpha) * 100}%`);
     root.style.setProperty('--imnota-glass-blur', glass.blur);
     root.style.setProperty('--imnota-glass-saturation', glass.saturation);
-    const backdrop = appearanceBackdrop(preferences);
-    const backdropActive = effective.glassLevel !== 'off' && Boolean(backdrop.image);
+    const backdropActive = effective.glassLevel !== 'off' && Boolean(preferences.backgroundImage);
     root.dataset.background = backdropActive ? 'active' : 'none';
-    root.dataset.backgroundSource = backdropActive
-      ? isBackdropPreset(backdrop.image)
-        ? 'preset'
-        : 'upload'
-      : 'none';
     root.style.setProperty(
       '--imnota-background-image',
-      backdropActive ? cssBackgroundImage(backdrop.image) : 'none',
+      backdropActive ? cssBackgroundImage(preferences.backgroundImage) : 'none',
     );
-    root.style.setProperty('--imnota-background-opacity', backdropActive ? String(backdrop.opacity) : '0');
+    root.style.setProperty(
+      '--imnota-background-opacity',
+      backdropActive ? String(preferences.backgroundOpacity) : '0',
+    );
     // Compatibility aliases let the current indigo-named shell adopt presets before its global tokens are renamed.
     root.style.setProperty('--indigo', accent.base);
     root.style.setProperty('--indigo-light', accent.hover);

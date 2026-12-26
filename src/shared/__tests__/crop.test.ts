@@ -92,8 +92,7 @@ test('includes wrapped text and its deterministic note badge in final bounds', (
       zIndex: 0,
     },
   ]);
-  expect(bounds.width).toBeGreaterThan(230);
-  expect(bounds.height).toBeGreaterThan(150);
+  expect(bounds).toEqual({ x: -32, y: -32, width: 300, height: 539 });
 });
 
 test('does not expand output bounds for an empty legacy text annotation', () => {

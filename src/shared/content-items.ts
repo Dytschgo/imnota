@@ -37,7 +37,7 @@ export interface TextBlockRecord extends ContentItemBase {
 
 export type ContentItem = DrawingRecord | TextBlockRecord;
 
-export type OrderedScreenshotRecord = ScreenshotRecord & { kind: 'screenshot' };
+type OrderedScreenshotRecord = ScreenshotRecord & { kind: 'screenshot' };
 export type OrderedCollectionItem = OrderedScreenshotRecord | ContentItem;
 
 /** Returns the authoritative mixed collection order without duplicating screenshot metadata. */

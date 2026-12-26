@@ -22,12 +22,7 @@ export const screenshotSourceSchema = z
     capturedAt: z.iso.datetime({ offset: true }).max(40),
     app: optionalText,
     windowTitle: optionalText,
-    url: z
-      .string()
-      .max(SOURCE_URL_LIMIT)
-      .optional()
-      .catch(undefined)
-      .transform((value) => cleanSourceUrl(value)),
+    url: z.string().max(SOURCE_URL_LIMIT).optional().catch(undefined).transform(cleanSourceUrl),
     display: optionalText,
   })
   .transform((value) => {

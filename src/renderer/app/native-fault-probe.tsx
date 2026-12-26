@@ -3,6 +3,7 @@ import {
   faultCommandSchema,
   FAULT_QUEUED_NAME,
   type FaultObservation,
+  type FaultCommand,
   type NativeFaultReceiver,
 } from '../../shared/native-faults';
 
@@ -14,39 +15,34 @@ interface Adapter {
 }
 const receiver = (window as Window & { imnotaNativeFault?: NativeFaultReceiver }).imnotaNativeFault;
 let adapter: Adapter | undefined;
-let lastCommand: import('../../shared/native-faults').FaultCommand | undefined;
-export function reportNativeFaultTransition(): void {
-  if (!receiver || !adapter || !lastCommand) return;
-  receiver.report({
-    ...adapter.read(),
-    nonce: lastCommand.nonce,
-    caseId: lastCommand.caseId,
-    requestId: lastCommand.requestId,
-    event: 'state:revision',
+let lastCommand: FaultCommand | undefined;
+function report(command: FaultCommand, event: string): void {
+  receiver!.report({
+    ...adapter!.read(),
+    nonce: command.nonce,
+    caseId: command.caseId,
+    requestId: command.requestId,
+    event,
   });
 }
-let armedSave: import('../../shared/native-faults').FaultCommand | undefined;
+export function reportNativeFaultTransition(): void {
+  if (!receiver || !adapter || !lastCommand) return;
+  report(lastCommand, 'state:revision');
+}
+let armedSave: FaultCommand | undefined;
 
 /** Observe the actual user save handler; arming never triggers or substitutes a save. */
 export async function observeNativeFaultSave(save: () => Promise<boolean>): Promise<boolean> {
   const armed = armedSave;
   if (!receiver || !adapter || !armed) return save();
   armedSave = undefined;
-  const report = (event: string) =>
-    receiver.report({
-      ...adapter!.read(),
-      nonce: armed.nonce,
-      caseId: armed.caseId,
-      requestId: armed.requestId,
-      event,
-    });
-  report('save:started');
+  report(armed, 'save:started');
   try {
     const saved = await save();
-    report(saved ? 'save:completed' : 'save:refused');
+    report(armed, saved ? 'save:completed' : 'save:refused');
     return saved;
   } catch (error) {
-    report('save:error');
+    report(armed, 'save:error');
     throw error;
   }
 }
@@ -61,7 +57,6 @@ const notify = () => {
 export function registerNativeFaultAdapter(value: Adapter): void {
   if (receiver) adapter = value;
 }
-export const nativeFaultReceiverPresent = Boolean(receiver);
 
 if (receiver) {
   receiver.onCommand((raw) => {
@@ -100,13 +95,7 @@ if (receiver) {
         failure = undefined;
         break;
     }
-    receiver.report({
-      ...adapter.read(),
-      nonce: command.nonce,
-      caseId: command.caseId,
-      requestId: command.requestId,
-      event: command.action,
-    });
+    report(command, command.action);
     if (command.action === 'disarm') {
       adapter = undefined;
       lastCommand = undefined;

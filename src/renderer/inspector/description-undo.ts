@@ -1,4 +1,3 @@
-import { continuesUndoStep } from '../canvas/undo-coalescing';
 import { pushBounded } from '../canvas/undo-history';
 
 /** Undo steps kept per screenshot description; older steps are dropped first. */
@@ -9,8 +8,8 @@ export const DESCRIPTION_TYPING_PAUSE_MS = 1000;
 export interface DescriptionUndo {
   /** Text before each undo step, oldest first, per screenshot id. */
   readonly stacks: Readonly<Record<string, readonly string[]>>;
-  /** The open typing step: consecutive edits with the same key form one undo step. */
-  readonly step: { readonly key: string; readonly shotId: string; readonly lastAt: number } | null;
+  /** The open typing step: consecutive edits within the pause form one undo step. */
+  readonly step: { readonly shotId: string; readonly lastAt: number } | null;
 }
 
 export const EMPTY_DESCRIPTION_UNDO: DescriptionUndo = { stacks: {}, step: null };
@@ -24,9 +23,8 @@ export function recordDescriptionEdit(
 ): DescriptionUndo {
   const resumable =
     state.step && state.step.shotId === shotId && now - state.step.lastAt <= DESCRIPTION_TYPING_PAUSE_MS;
-  const key = resumable && state.step ? state.step.key : `description:${shotId}:${now}`;
-  const step = { key, shotId, lastAt: now };
-  if (continuesUndoStep(state.step?.key ?? null, { coalesce: key })) return { stacks: state.stacks, step };
+  const step = { shotId, lastAt: now };
+  if (resumable) return { stacks: state.stacks, step };
   return {
     stacks: {
       ...state.stacks,

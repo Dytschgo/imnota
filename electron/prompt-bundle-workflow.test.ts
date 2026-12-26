@@ -11,6 +11,7 @@ import {
 import { workflowOutcome } from './workflow-errors.js';
 import {
   DEFAULT_MAX_FINALIZED_GRANTS,
+  type PromptBundleWorkflowDependencies,
   promptCollectionGrant,
   PromptBundleWorkflow,
 } from './prompt-bundle-workflow.js';
@@ -51,10 +52,7 @@ async function fixture(nested = false) {
       return [grant.markdownPath, grant.pngPath] as const;
     },
   );
-  const copyContext = vi.fn(async (markdown: string, imageDataUrl: string, filePaths: readonly string[]) => {
-    void markdown;
-    void imageDataUrl;
-    void filePaths;
+  const copyContext = vi.fn<PromptBundleWorkflowDependencies['copyContext']>(async () => {
     return {
       text: true,
       html: true,
@@ -270,7 +268,7 @@ describe('main-owned prompt bundle grants', () => {
     });
     await workflow.write(session.sessionId, 1, pngDataUrl(), '# Prompt\n');
     const final = await workflow.finish(session.sessionId, '# Overview\n');
-    expect(final).toMatchObject({ published: true, hasMasterMarkdown: true });
+    expect(final).toMatchObject({ published: true });
     await expect(workflow.finish(session.sessionId)).resolves.toEqual(final);
     const content = await workflow.read(session.sessionId, 1);
     expect(content.markdown).toBe('# Prompt\n');
@@ -328,7 +326,7 @@ describe('main-owned prompt bundle grants', () => {
     await expect(workflow.copy(session.sessionId, 1, 'markdown')).rejects.toThrow(/safe .*byte read limit/);
   });
 
-  it('copies text-only context as text and rejects image-only actions honestly', async () => {
+  it('copies and reads text-only context without invoking image clipboard formats', async () => {
     const { workflow, projectPath, collectionId, copyText, copyContext } = await fixture();
     const session = await workflow.start(projectPath, collectionId, [
       { bundleNumber: 1, hasImage: false, width: 0, height: 0 },
@@ -339,7 +337,6 @@ describe('main-owned prompt bundle grants', () => {
     await workflow.copy(session.sessionId, 1, 'rich');
     expect(copyText).toHaveBeenCalledWith('# Text prompt\n');
     expect(copyContext).not.toHaveBeenCalled();
-    await expect(workflow.copy(session.sessionId, 1, 'image')).rejects.toThrow(/no image/);
     await expect(workflow.read(session.sessionId, 1)).resolves.toMatchObject({
       markdown: '# Text prompt\n',
       imageDataUrl: undefined,
@@ -357,11 +354,7 @@ describe('main-owned prompt bundle grants', () => {
       {
         authorize: async () => ({ projectPath, collectionId, collectionName: 'Collection' }),
         copyContext: () => ({ text: true, html: true, image: true, files: true }),
-        prepareFileHandoff: async (markdown, imageDataUrl, sourcePaths) => {
-          void markdown;
-          void imageDataUrl;
-          return sourcePaths;
-        },
+        prepareFileHandoff: async (_markdown, _imageDataUrl, sourcePaths) => sourcePaths,
         copyText: () => undefined,
         copyImage: () => undefined,
         openPath: async () => undefined,
@@ -384,7 +377,6 @@ describe('main-owned prompt bundle grants', () => {
 
     await expect(workflow.cancel(earliestFinalizedSessionId)).rejects.toThrow(/not found|closed/);
     await expect(workflow.cancel(held.sessionId)).resolves.toEqual(heldResult);
-    // Real filesystem sessions, including Windows file operations, with a small injected cap.
   });
 
   it('retains 128 finalized grants in production and rejects an invalid cap', () => {

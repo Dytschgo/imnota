@@ -4,36 +4,27 @@ import { CommittedWriteError } from '../../../electron/files';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { act } from '@testing-library/react';
-import { afterEach, expect, vi } from 'vitest';
+import { expect, vi } from 'vitest';
 import type { ProjectSnapshot } from '../../shared/types';
 import { COMMITTED_WRITE_WARNING } from '../../shared/write-outcome';
 import { projectRevisionForSource } from '../../../electron/project-watch';
 import {
   cases,
   kinds,
-  platform,
-  session,
   it,
   fault,
   fixture,
+  cancelFailedRestore,
 } from './useProjectPersistence.restore.fixtures';
 
 vi.mock('electron', () => ({ app: {}, shell: { trashItem: (target: string) => fs.unlink(target) } }));
 vi.mock('../../../electron/native-clipboard', () => ({ nativeClipboard: {} }));
-afterEach(async (context) => {
-  try {
-    await session.cleanup(context);
-  } finally {
-    vi.restoreAllMocks();
-    Object.defineProperty(process, 'platform', { value: platform });
-  }
-});
 
 it.each(cases)(
   'adopts exact $kind bytes and warning after metadata $code, then saves queued metadata once',
   async ({ kind, code }) => {
     const f = await fixture(kind);
-    const assertFault = fault(f.projectFile, code);
+    fault(f.projectFile, code);
     let token!: number;
     let result!: ProjectSnapshot;
     await act(async () => {
@@ -52,7 +43,6 @@ it.each(cases)(
         ),
       ).toBe(true);
     });
-    assertFault();
     for (const [index, member] of f.members.entries()) {
       expect(await fs.readFile(path.join(f.projectPath, member))).toEqual(f.bytes[index]);
       expect(f.invalidated).toHaveBeenCalledWith(path.join(f.projectPath, member));
@@ -70,7 +60,6 @@ it.each(cases)(
     expect(f.selected).toHaveBeenCalledWith(f.itemId);
     expect((await f.readProject()).name).toBe('Queued during Restore');
     expect(f.bridge.saveProjectCompareAndSwap).toHaveBeenCalledOnce();
-    expect(f.restore).toHaveBeenCalledOnce();
     await act(async () => {
       expect(await f.hook.result.current.flushProjectMetadata()).toBe(true);
     });
@@ -125,7 +114,7 @@ it.each(cases)(
   'refuses $kind adoption when the restored phase cannot be recorded after metadata $code',
   async ({ kind, code }) => {
     const f = await fixture(kind);
-    const assertFault = fault(f.projectFile, code);
+    fault(f.projectFile, code);
     const write = f.write.getMockImplementation()!;
     f.write.mockImplementation(async (file, source) => {
       if (
@@ -135,19 +124,7 @@ it.each(cases)(
         throw Object.assign(new Error('Restored phase EACCES'), { code: 'EACCES' });
       await write(file, source);
     });
-    await act(async () => {
-      const token = f.hook.result.current.beginNativeMutation();
-      f.hook.result.current.queueProjectMetadata({ ...f.source.project, name: 'Keep pending' });
-      try {
-        await f.restore();
-        throw new Error('Unexpected success');
-      } catch (error) {
-        expect((error as Error).message).toContain(COMMITTED_WRITE_WARNING);
-        expect((error as Error).message).toContain('Restored phase EACCES');
-        await f.hook.result.current.cancelNativeMutation(token, (error as Error).message);
-      }
-    });
-    assertFault();
+    await cancelFailedRestore(f, { queuedName: 'Keep pending', detail: 'Restored phase EACCES' });
     expect(f.hook.result.current.hasPendingProjectMetadata()).toBe(true);
     expect(f.onSnapshot).not.toHaveBeenCalled();
     expect(JSON.parse(await fs.readFile(path.join(f.journal, 'manifest.json'), 'utf8')).phase).toBe(

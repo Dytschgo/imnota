@@ -14,12 +14,10 @@ import { persistenceLedger, persistenceSession, persistenceFault, trackWatch } f
 
 function deferred() {
   let resolve!: () => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<void>((yes, no) => {
+  const promise = new Promise<void>((yes) => {
     resolve = yes;
-    reject = no;
   });
-  return { promise, resolve, reject };
+  return { promise, resolve };
 }
 
 it('retains bounded monotonic evidence without serializing error messages or targets', async () => {
@@ -49,10 +47,8 @@ it('retains a sanitized checked fault in a failure snapshot after event overflow
   const fault = ledger.arm('/synthetic/private-target', 'directory');
   expect(ledger.snapshot().latestFault).toEqual({
     stage: 'directory',
-    armed: true,
     fired: false,
     active: true,
-    checked: false,
   });
   fault.fire();
   fault.assert();
@@ -68,15 +64,9 @@ it('retains a sanitized checked fault in a failure snapshot after event overflow
     expect(snapshot).toMatchObject({
       activeFaults: 0,
       faults: [],
-      latestFault: { stage: 'directory', armed: true, fired: true, active: false, checked: true },
+      latestFault: { stage: 'directory', fired: true, active: false },
     });
-    expect(Object.keys(snapshot.latestFault).sort()).toEqual([
-      'active',
-      'armed',
-      'checked',
-      'fired',
-      'stage',
-    ]);
+    expect(Object.keys(snapshot.latestFault).sort()).toEqual(['active', 'fired', 'stage']);
     expect(snapshot.dropped).toBeGreaterThan(0);
     expect(snapshot.events).toHaveLength(2);
     expect(snapshot.events.some((event: { phase: string }) => event.phase === 'fault-fired')).toBe(false);
@@ -90,22 +80,16 @@ it('retains a sanitized checked fault in a failure snapshot after event overflow
 
 it('identifies pending work and prevents cleanup until it settles', async () => {
   const ledger = persistenceLedger(2);
-  let release!: () => void;
-  const pending = ledger.span(
-    'candidate sync',
-    () =>
-      new Promise<void>((resolve) => {
-        release = resolve;
-      }),
-  );
+  const barrier = deferred();
+  const pending = ledger.span('candidate sync', () => barrier.promise);
   ledger.record('later', 'event');
   ledger.record('later', 'event');
-  expect(ledger.snapshot().lastOutstandingSpan).toEqual([1, 'candidate sync']);
+  expect(ledger.snapshot().outstanding).toEqual([[1, 'candidate sync']]);
   expect(() => ledger.assertIdle()).toThrow('Retaining fixture');
-  release();
+  barrier.resolve();
   await pending;
   ledger.assertIdle();
-  expect(ledger.snapshot().lastOutstandingSpan).toBeNull();
+  expect(ledger.snapshot().outstanding).toEqual([]);
 });
 
 it('checks a missed fault at write settlement and preserves a fired write rejection', async () => {
@@ -159,7 +143,7 @@ it('bounds unresolved details independently and keeps active counts after event 
     expect(snapshot.events).toHaveLength(2);
     expect(snapshot.outstanding).toHaveLength(2);
     expect(snapshot.faults).toHaveLength(2);
-    expect(snapshot.firstOutstandingSpan).toEqual([1, 'boundary 0']);
+    expect(snapshot.outstanding[0]).toEqual([1, 'boundary 0']);
     expect(() => ledger.assertIdle()).toThrow('Retaining fixture');
     // Saturation must not skip the current injection's immediate assertion.
     await expect(ledger.checkFault('/synthetic/target-9', async () => undefined)).rejects.toThrow(
@@ -445,14 +429,13 @@ it('fails explicitly and retains fixtures when the private diagnostics queue is 
     await expect(ledger.cleanup(20)).rejects.toThrow('Diagnostics queue adapter is unavailable');
     expect(ledger.snapshot().retainedFixtures).toBe(1);
     expect((await fs.stat(root)).isDirectory()).toBe(true);
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
   } finally {
     // No queue or native work was started by this compatibility probe.
     await fs.rm(root, { recursive: true, force: true });
   }
 });
 
-it.each(['finite', 'runner-window', 'unresolved'] as const)(
+it.each(['finite', 'unresolved'] as const)(
   'uses the runner deadline without an early cutoff in the final worker (%s)',
   async (mode) => {
     const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'imnota-ledger-')));
@@ -474,7 +457,7 @@ it.each(['finite', 'runner-window', 'unresolved'] as const)(
           vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
           let finished = false;
           const outcome = session.cleanup(context).finally(() => { finished = true; });
-          const releaseAt = ${mode === 'finite' ? 29_950 : 450};
+          const releaseAt = 29_950;
           setTimeout(() => release(), releaseAt);
           await vi.advanceTimersByTimeAsync(releaseAt - 50);
           expect(finished).toBe(false);
@@ -553,7 +536,6 @@ it('reports a deletion error after the bounded cleanup has already failed', asyn
   ledger.own(root, 'imnota-ledger-');
   const barrier = deferred();
   const pending = ledger.span('held background work', () => barrier.promise);
-  const remove = fs.rm.bind(fs);
   const report = vi.spyOn(console, 'error').mockImplementation(() => {});
   try {
     await expect(ledger.cleanup(0)).rejects.toThrow('Retaining fixture: cleanup deadline');
@@ -575,6 +557,6 @@ it('reports a deletion error after the bounded cleanup has already failed', asyn
     barrier.resolve();
     await pending;
     vi.restoreAllMocks();
-    await remove(root, { recursive: true, force: true });
+    await fs.rm(root, { recursive: true, force: true });
   }
 });

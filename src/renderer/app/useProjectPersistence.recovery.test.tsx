@@ -362,15 +362,7 @@ it.each(['none', 'before recovery', 'before metadata CAS', 'watch event', 'metad
       const saveContent = f.bridge.saveContentItem.getMockImplementation()!;
       f.bridge.saveContentItem.mockImplementation(async (input) => {
         expect(f.listeners.size).toBe(1);
-        f.listeners.forEach((listener) =>
-          listener({
-            watchId: 'watch-2',
-            projectPath: f.projectPath,
-            kind: 'watch-error',
-            changedPaths: [],
-            message: 'Monitoring disconnected',
-          }),
-        );
+        f.injectWatchError();
         return saveContent(input);
       });
     }
@@ -423,9 +415,8 @@ it.each(['before content result', 'between content and screenshot', 'after both 
         return save(input);
       });
     } else {
-      const reload = f.bridge.reloadWatchedProject.getMockImplementation()!;
       f.bridge.reloadWatchedProject.mockImplementation(async (input) => {
-        const result = await reload(input);
+        const result = await realReload(input);
         if (f.bridge.saveScreenshotContent.mock.calls.length) f.injectWatchError();
         return result;
       });

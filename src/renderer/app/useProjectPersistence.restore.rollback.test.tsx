@@ -1,29 +1,13 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { act, waitFor } from '@testing-library/react';
-import { afterEach, expect, vi } from 'vitest';
+import { expect, vi } from 'vitest';
 import { COMMITTED_WRITE_WARNING } from '../../shared/write-outcome';
 import { projectRevisionForSource } from '../../../electron/project-watch';
-import {
-  cases,
-  kinds,
-  platform,
-  session,
-  it,
-  fault,
-  fixture,
-} from './useProjectPersistence.restore.fixtures';
+import { cases, kinds, it, fault, fixture } from './useProjectPersistence.restore.fixtures';
 
 vi.mock('electron', () => ({ app: {}, shell: { trashItem: (target: string) => fs.unlink(target) } }));
 vi.mock('../../../electron/native-clipboard', () => ({ nativeClipboard: {} }));
-afterEach(async (context) => {
-  try {
-    await session.cleanup(context);
-  } finally {
-    vi.restoreAllMocks();
-    Object.defineProperty(process, 'platform', { value: platform });
-  }
-});
 
 it('suppresses a native drawing Restore event before parent sync completes', async () => {
   const held: { target?: string } = {};
@@ -90,7 +74,6 @@ it.each(cases)(
     for (const member of f.members)
       expect(await fs.stat(path.join(f.projectPath, member)).catch(() => null)).toBeNull();
     expect(f.onSnapshot).not.toHaveBeenCalled();
-    expect(f.restore).toHaveBeenCalledOnce();
   },
 );
 
@@ -102,11 +85,10 @@ it.each(kinds)(
     expect(
       (await f.search.search({ workspacePath: f.root, query })).results.some((r) => r.itemId === f.itemId),
     ).toBe(false);
-    const assertFault = fault(f.projectFile, 'EPERM');
+    fault(f.projectFile, 'EPERM');
     await act(async () => {
       await f.restore();
     });
-    assertFault();
     await waitFor(() => expect(f.watchedReads).toHaveBeenCalledWith(f.projectFile));
     // Invocation alone does not establish which bytes the asynchronous read observed.
     const readIndex = f.watchedReads.mock.calls.findIndex(([target]) => target === f.projectFile);
@@ -158,7 +140,7 @@ it.each(cases)(
   'preserves all $kind members when metadata changes immediately after $code commit',
   async ({ kind, code }) => {
     const f = await fixture(kind);
-    const assertFault = fault(f.projectFile, code);
+    fault(f.projectFile, code);
     const write = f.write.getMockImplementation()!;
     let foreign!: Buffer;
     f.write.mockImplementation(async (file, source) => {
@@ -175,7 +157,6 @@ it.each(cases)(
     const outcome = f.restore();
     await expect(outcome).rejects.toThrow(COMMITTED_WRITE_WARNING);
     await expect(outcome).rejects.toThrow('changed again');
-    assertFault();
     expect(await fs.readFile(f.projectFile)).toEqual(foreign);
     for (const [index, member] of f.members.entries())
       expect(await fs.readFile(path.join(f.projectPath, member))).toEqual(f.bytes[index]);

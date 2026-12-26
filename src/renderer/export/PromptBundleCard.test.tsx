@@ -3,6 +3,8 @@ import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { COPY_CELEBRATION_MS, PromptBundleCard, type PromptBundleCardModel } from './PromptBundleCard';
 
+const baseProps = { onCopyFresh: vi.fn(), onPrepareFreshFiles: vi.fn() };
+
 const initialShowPopover = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'showPopover');
 const initialHidePopover = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'hidePopover');
 
@@ -22,8 +24,7 @@ it('disables preview while another prompt operation is running', () => {
       bundle={model()}
       fileClipboardAvailable
       disabled
-      onCopyFresh={vi.fn()}
-      onPrepareFreshFiles={vi.fn()}
+      {...baseProps}
       onLoadPreview={onLoadPreview}
     />,
   );
@@ -39,7 +40,6 @@ function model(overrides: Partial<PromptBundleCardModel> = {}): PromptBundleCard
     artifactSessionId: 'session-current',
     bundleNumber: 2,
     pictureNumbers: [3, 4],
-    screenshotCount: 2,
     excludedCount: 1,
     width: 1952,
     height: 2300,
@@ -105,10 +105,7 @@ it('uses the saved Windows function for the primary action and keeps every varia
     'Copy filesMD + PNG filesFiles + rich copyFiles, text + imageRich copyText + image',
   );
   fireEvent.click(screen.getByRole('menuitem', { name: 'Files + rich copy' }));
-  expect(onSelectCopyVariant).toHaveBeenCalledWith(
-    { planId: 'plan-current', artifactSessionId: 'session-current', bundleNumber: 2 },
-    'files-rich',
-  );
+  expect(onSelectCopyVariant).toHaveBeenCalledWith('files-rich');
   expect(onCopyVariant).toHaveBeenCalledTimes(1);
 });
 
@@ -130,10 +127,7 @@ it('labels the macOS file-and-text choice without changing its saved variant or 
   expect(option).toHaveTextContent('MD + PNG files + Markdown');
   expect(screen.queryByRole('menuitem', { name: 'Files + rich copy' })).not.toBeInTheDocument();
   fireEvent.click(option);
-  expect(onSelectCopyVariant).toHaveBeenCalledWith(
-    { planId: 'plan-current', artifactSessionId: 'session-current', bundleNumber: 2 },
-    'files-rich',
-  );
+  expect(onSelectCopyVariant).toHaveBeenCalledWith('files-rich');
   expect(onCopyVariant).not.toHaveBeenCalled();
 
   rerender(<PromptBundleCard {...props} defaultCopyVariant="files-rich" />);
@@ -147,7 +141,7 @@ it('labels the macOS file-and-text choice without changing its saved variant or 
 });
 
 it('keeps rich copy available without showing unsupported file clipboard variants', () => {
-  render(<PromptBundleCard bundle={model()} onCopyFresh={vi.fn()} onPrepareFreshFiles={vi.fn()} />);
+  render(<PromptBundleCard bundle={model()} {...baseProps} />);
   expect(screen.getByRole('button', { name: 'Rich copy' })).toBeEnabled();
   fireEvent.click(screen.getByRole('button', { name: 'Copy options' }));
   expect(screen.queryByRole('menuitem', { name: 'Copy files' })).not.toBeInTheDocument();
@@ -158,7 +152,7 @@ it('uses rich copy for a text-only bundle without changing the saved Windows def
   const onCopyFresh = vi.fn();
   render(
     <PromptBundleCard
-      bundle={model({ pictureNumbers: [], screenshotCount: 0, textCount: 1 })}
+      bundle={model({ pictureNumbers: [], textCount: 1 })}
       fileClipboardAvailable
       defaultCopyVariant="files"
       onCopyFresh={onCopyFresh}
@@ -199,8 +193,7 @@ it('offers Open files before an artifact exists so the controller can prepare it
   render(
     <PromptBundleCard
       bundle={model({ artifactSessionId: undefined })}
-      onCopyFresh={vi.fn()}
-      onPrepareFreshFiles={vi.fn()}
+      {...baseProps}
       onOpenFiles={onOpenFiles}
     />,
   );
@@ -222,8 +215,7 @@ it('keeps individual formats in an accessible options menu', () => {
   render(
     <PromptBundleCard
       bundle={model()}
-      onCopyFresh={vi.fn()}
-      onPrepareFreshFiles={vi.fn()}
+      {...baseProps}
       onCopyMarkdown={onCopyMarkdown}
       onCopyImage={onCopyImage}
       onOpenFiles={vi.fn()}
@@ -257,12 +249,7 @@ function BusyTransitionCard() {
   return (
     <section role="dialog" tabIndex={-1}>
       <button type="button">Dialog fallback</button>
-      <PromptBundleCard
-        bundle={model({ state })}
-        onCopyFresh={vi.fn()}
-        onPrepareFreshFiles={vi.fn()}
-        onCopyMarkdown={() => setState('copying')}
-      />
+      <PromptBundleCard bundle={model({ state })} {...baseProps} onCopyMarkdown={() => setState('copying')} />
     </section>
   );
 }
@@ -346,7 +333,7 @@ it('uses a native top-layer popover inside the dialog and keeps it within the vi
   Object.defineProperty(window, 'innerHeight', { configurable: true, value: 180 });
   render(
     <section role="dialog" style={{ backdropFilter: 'blur(18px)' }}>
-      <PromptBundleCard bundle={model()} onCopyFresh={vi.fn()} onPrepareFreshFiles={vi.fn()} />
+      <PromptBundleCard bundle={model()} {...baseProps} />
     </section>,
   );
 
@@ -382,8 +369,7 @@ it('identifies prepared formats and exposes generated filenames and path copying
   render(
     <PromptBundleCard
       bundle={model({ outcome: 'combined', filenames: ['Prompt-2.md', 'Prompt-2.png'] })}
-      onCopyFresh={vi.fn()}
-      onPrepareFreshFiles={vi.fn()}
+      {...baseProps}
       onCopyPaths={copyPaths}
     />,
   );
@@ -402,8 +388,7 @@ it('offers Copy for terminal everywhere and the WSL path variant only on Windows
     <PromptBundleCard
       bundle={model({})}
       platform="windows"
-      onCopyFresh={vi.fn()}
-      onPrepareFreshFiles={vi.fn()}
+      {...baseProps}
       onCopyForTerminal={copyForTerminal}
     />,
   );
@@ -418,8 +403,7 @@ it('offers Copy for terminal everywhere and the WSL path variant only on Windows
     <PromptBundleCard
       bundle={model({ outcome: 'terminal' })}
       platform="mac"
-      onCopyFresh={vi.fn()}
-      onPrepareFreshFiles={vi.fn()}
+      {...baseProps}
       onCopyForTerminal={copyForTerminal}
     />,
   );
@@ -437,8 +421,7 @@ it('does not claim Markdown + image prepared when only one format is confirmed',
         warning:
           'Markdown and HTML were confirmed on the clipboard. Image was not confirmed. Use Copy image only or Open files.',
       })}
-      onCopyFresh={vi.fn()}
-      onPrepareFreshFiles={vi.fn()}
+      {...baseProps}
       onCopyMarkdown={vi.fn()}
       onCopyImage={vi.fn()}
       onOpenFiles={vi.fn()}
@@ -462,8 +445,7 @@ it('does not show Files ready when clipboard formats were not confirmed', () => 
         warning:
           'No requested format was confirmed on the clipboard. Markdown and image were not confirmed. Use Copy Markdown only, Copy image only, or Open files.',
       })}
-      onCopyFresh={vi.fn()}
-      onPrepareFreshFiles={vi.fn()}
+      {...baseProps}
       onCopyMarkdown={vi.fn()}
       onCopyImage={vi.fn()}
       onOpenFiles={vi.fn()}
@@ -482,8 +464,7 @@ it('keeps a healthy clipboard bundle to one action and its menu, without inline 
   render(
     <PromptBundleCard
       bundle={model({ textCount: 2 })}
-      onCopyFresh={vi.fn()}
-      onPrepareFreshFiles={vi.fn()}
+      {...baseProps}
       onCopyMarkdown={vi.fn()}
       onCopyImage={vi.fn()}
       onOpenFiles={vi.fn()}
@@ -504,8 +485,7 @@ it('keeps gaps in the picture range and exposes filenames on demand', () => {
   render(
     <PromptBundleCard
       bundle={model({ pictureNumbers: [1, 2, 3, 5, 7, 8, 9], filenames: ['Review.md', 'Review.png'] })}
-      onCopyFresh={vi.fn()}
-      onPrepareFreshFiles={vi.fn()}
+      {...baseProps}
     />,
   );
   expect(screen.getByText('Review.md')).not.toBeVisible();
@@ -515,28 +495,15 @@ it('keeps gaps in the picture range and exposes filenames on demand', () => {
 });
 
 it('separates the saved export, the last Open action and the last copy', () => {
-  const { rerender } = render(
-    <PromptBundleCard
-      bundle={model({ opened: 'folder' })}
-      onCopyFresh={vi.fn()}
-      onPrepareFreshFiles={vi.fn()}
-    />,
-  );
+  const { rerender } = render(<PromptBundleCard bundle={model({ opened: 'folder' })} {...baseProps} />);
   expect(screen.getByText('Saved locally')).toBeInTheDocument();
   expect(screen.getByRole('status')).toHaveTextContent('Export folder opened');
-  rerender(
-    <PromptBundleCard
-      bundle={model({ outcome: 'files', state: 'copied' })}
-      onCopyFresh={vi.fn()}
-      onPrepareFreshFiles={vi.fn()}
-    />,
-  );
+  rerender(<PromptBundleCard bundle={model({ outcome: 'files', state: 'copied' })} {...baseProps} />);
   expect(screen.getByRole('status')).toHaveTextContent('Last copied: Files');
   rerender(
     <PromptBundleCard
-      bundle={model({ artifactSessionId: undefined, pictureNumbers: [], screenshotCount: 0, textCount: 1 })}
-      onCopyFresh={vi.fn()}
-      onPrepareFreshFiles={vi.fn()}
+      bundle={model({ artifactSessionId: undefined, pictureNumbers: [], textCount: 1 })}
+      {...baseProps}
     />,
   );
   expect(screen.queryByText('Saved locally')).not.toBeInTheDocument();
@@ -548,8 +515,7 @@ it('leaves an error to the dialog when the dialog already reports it', () => {
     <PromptBundleCard
       bundle={model({ state: 'error', error: 'Export failed' })}
       errorReported
-      onCopyFresh={vi.fn()}
-      onPrepareFreshFiles={vi.fn()}
+      {...baseProps}
     />,
   );
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -558,7 +524,7 @@ it('leaves an error to the dialog when the dialog already reports it', () => {
 describe('row highlight states', () => {
   const card = () => screen.getByTestId('prompt-bundle-card');
   const renderCard = (bundle: PromptBundleCardModel) =>
-    render(<PromptBundleCard bundle={bundle} onCopyFresh={vi.fn()} onPrepareFreshFiles={vi.fn()} />);
+    render(<PromptBundleCard bundle={bundle} {...baseProps} />);
 
   it.each([
     [
@@ -577,13 +543,7 @@ describe('row highlight states', () => {
     const { rerender } = renderCard(model());
     expect(card()).not.toHaveAttribute('data-tone');
     expect(card()).toHaveAttribute('aria-busy', 'false');
-    rerender(
-      <PromptBundleCard
-        bundle={model({ state: 'copying' })}
-        onCopyFresh={vi.fn()}
-        onPrepareFreshFiles={vi.fn()}
-      />,
-    );
+    rerender(<PromptBundleCard bundle={model({ state: 'copying' })} {...baseProps} />);
     expect(card()).toHaveAttribute('aria-busy', 'true');
     expect(card()).toHaveAttribute('data-state', 'copying');
   });
@@ -607,7 +567,7 @@ describe('row highlight states', () => {
     },
   );
 
-  it('does not celebrate an already copied bundle or a copy that failed', () => {
+  it('does not celebrate an already copied bundle or an error retaining a prior outcome', () => {
     const props = { onCopyFresh: vi.fn(), onPrepareFreshFiles: vi.fn() };
     const reopened = render(
       <PromptBundleCard bundle={model({ state: 'copied', outcome: 'combined' })} {...props} />,
@@ -616,7 +576,10 @@ describe('row highlight states', () => {
     reopened.unmount();
     const failed = render(<PromptBundleCard bundle={model({ state: 'copying' })} {...props} />);
     failed.rerender(
-      <PromptBundleCard bundle={model({ state: 'copied', error: 'Copy failed' })} {...props} />,
+      <PromptBundleCard
+        bundle={model({ state: 'error', error: 'Copy failed', outcome: 'combined' })}
+        {...props}
+      />,
     );
     expect(card()).not.toHaveAttribute('data-celebrate');
   });

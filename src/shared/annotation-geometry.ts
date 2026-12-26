@@ -28,16 +28,12 @@ export interface TextLayout {
   fontSize: number;
   lineHeight: number;
   padding: number;
-  lineCount: number;
   wrappedText: string;
 }
 
 function graphemes(value: string): string[] {
-  if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
-    const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-    return Array.from(segmenter.segment(value), ({ segment }) => segment);
-  }
-  return Array.from(value);
+  const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  return Array.from(segmenter.segment(value), ({ segment }) => segment);
 }
 
 /** DOM-free fallback; browser renderers inject CanvasRenderingContext2D.measureText. */
@@ -83,15 +79,13 @@ export function textAnnotationLayout(
   const lines = measuredLines(annotation.text ?? '', Math.max(1, width - padding * 2), style, measureWidth);
   const widestLine = Math.max(...lines.map((line) => measureWidth(line, style)), 0);
   const measuredWidth = Math.max(width, Math.ceil(widestLine + padding * 2));
-  const lineCount = lines.length;
-  const measuredHeight = Math.ceil(lineCount * lineHeight + padding * 2);
+  const measuredHeight = Math.ceil(lines.length * lineHeight + padding * 2);
   return {
     width: measuredWidth,
     height: Math.max(Math.abs(annotation.height ?? 0), measuredHeight),
     fontSize,
     lineHeight,
     padding,
-    lineCount,
     wrappedText: lines.join('\n'),
   };
 }

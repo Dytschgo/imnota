@@ -17,9 +17,8 @@ export function CaptureDestinationDialog({
       title="Choose a collection"
       description="The screenshot is still in memory. Choose a current collection to keep it, or cancel to discard it."
       onClose={onCancel}
-      closeTestId="capture-destination-cancel"
     >
-      <div className="capture-destination-list" data-testid="capture-destination-dialog">
+      <div className="capture-destination-list">
         {choices.map((choice, index) => (
           <button
             key={`${choice.projectPath}:${choice.collectionId}`}

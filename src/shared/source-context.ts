@@ -1,7 +1,7 @@
 /**
  * Where a screenshot came from, recorded locally at capture or import. It is stored in
  * project.json with the screenshot and, while the setting is on, written into exported
- * Markdown. Nothing here is sent anywhere by Imnota.
+ * Markdown. Users can share that context through an explicit export or sharing action.
  *
  * Every field except the time is optional because platforms expose different things:
  * Window capture knows the window title; macOS also reports the owning app; Windows infers
@@ -24,7 +24,7 @@ export const SOURCE_TEXT_LIMIT = 300;
 export const SOURCE_URL_LIMIT = 2000;
 
 // eslint-disable-next-line no-control-regex
-const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
+export const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
 
 /** One printable line, without control or bidi override characters, within the limit. */
 export function cleanSourceText(
@@ -90,7 +90,6 @@ export function createScreenshotSource(input: {
   now: Date;
   app?: string | null;
   windowTitle?: string | null;
-  url?: string | null;
   display?: string | null;
 }): ScreenshotSource {
   const completeTitle = cleanSourceText(input.windowTitle, Number.MAX_SAFE_INTEGER);
@@ -99,8 +98,6 @@ export function createScreenshotSource(input: {
   const source: ScreenshotSource = { via: input.via, capturedAt: input.now.toISOString() };
   if (app) source.app = app;
   if (windowTitle) source.windowTitle = windowTitle;
-  const url = cleanSourceUrl(input.url);
-  if (url) source.url = url;
   const display = cleanSourceText(input.display);
   if (display) source.display = display;
   return source;

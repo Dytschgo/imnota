@@ -1,6 +1,5 @@
-import { orderedCollectionItems } from '../../shared/content-items';
+import { orderedCollectionItems, type ContentItem } from '../../shared/content-items';
 import type { ExportRecovery } from './export-failure-catalog';
-import type { CollectionContentItem } from '../../shared/markdown';
 import {
   applyPromptBundleMarkdownIdentity,
   markdownForBundle,
@@ -33,7 +32,6 @@ import {
   type ResolvedPromptPicturePng,
 } from '../prompt-bundle-render';
 
-export { MAX_RETAINED_EXPORT_CHARACTERS } from './prompt-export-controller-helpers';
 import type {
   PromptBundleActionRequest,
   PromptBundleCardModel,
@@ -94,7 +92,7 @@ export interface PromptBundleControllerBridge {
     contentRevision: string;
   }>;
   loadContentItem?(input: { projectPath: string; itemId: string }): Promise<{
-    item: CollectionContentItem;
+    item: ContentItem;
     markdown?: string;
     source?: string;
     image?: ImagePayload;
@@ -138,13 +136,9 @@ export interface PromptBundleControllerBridge {
   }): Promise<string>;
 }
 
-export interface PromptPictureResolveResult extends ResolvedPromptPicturePng {
-  contentRevision: string;
-}
-
 export interface PromptBundleComposeControllerOptions {
   signal: AbortSignal;
-  resolvePicturePng(picture: PromptBundle['pictures'][number]): Promise<PromptPictureResolveResult>;
+  resolvePicturePng(picture: PromptBundle['pictures'][number]): Promise<ResolvedPromptPicturePng>;
 }
 
 export interface PromptBundleControllerRendering {
@@ -205,7 +199,7 @@ export interface HostedShareArtifacts {
 export type PromptBundleRetryResult =
   PromptBundleControllerActionResult | { ok: true; value: HostedShareArtifacts };
 
-export interface PromptBundleLargePreview {
+interface PromptBundleLargePreview {
   bundleNumber: number;
   dataUrl: string;
   width: number;
@@ -248,11 +242,10 @@ interface SelectedBundleIdentity {
   entries: readonly Pick<PromptBundle['entries'][number], 'kind' | 'itemId'>[];
 }
 
-export interface PromptBundleControllerEngineOptions {
+interface PromptBundleControllerEngineOptions {
   getSavedContext(): Promise<SavedPromptExportContext>;
   bridge: PromptBundleControllerBridge;
   rendering?: Partial<PromptBundleControllerRendering>;
-  includeMasterOverview?: boolean;
   getIncludeRecognisedText?(): boolean;
   /** Write each screenshot's recorded source info into the Markdown. Defaults to off. */
   getIncludeSourceContext?(): boolean;
@@ -292,14 +285,12 @@ export class PromptBundleControllerEngine {
   private readonly rendering: PromptBundleControllerRendering;
   private readonly pipeline: PromptExportPipeline;
   private readonly getSavedContext: () => Promise<SavedPromptExportContext>;
-  private readonly includeMasterOverview: boolean;
   private readonly getIncludeRecognisedText: () => boolean;
   private readonly getIncludeSourceContext: () => boolean;
   private activeRun?: ActiveRun;
   private preloadJob?: BundlePreload;
   private latestPlan?: PreparedPromptPlan;
   private latestArtifact?: PromptExportArtifact;
-  private runSequence = 0;
   private previewSequence = 0;
   private previewAbort?: AbortController;
   private previewFailure?: PromptBundleControllerError;
@@ -310,7 +301,6 @@ export class PromptBundleControllerEngine {
     this.bridge = options.bridge;
     this.getSavedContext = options.getSavedContext;
     this.rendering = { ...defaultRendering(), ...options.rendering };
-    this.includeMasterOverview = options.includeMasterOverview ?? true;
     this.getIncludeRecognisedText = options.getIncludeRecognisedText ?? (() => true);
     this.getIncludeSourceContext = options.getIncludeSourceContext ?? (() => false);
     this.pipeline = new PromptExportPipeline({
@@ -413,7 +403,7 @@ export class PromptBundleControllerEngine {
   /** Called only while the terminating run still owns the current cards. */
   private settledCards(error?: string): readonly PromptBundleCardModel[] {
     return this.state.cards.map((card) =>
-      ['preparing', 'writing', 'copying'].includes(card.state)
+      ['writing', 'copying'].includes(card.state)
         ? {
             ...card,
             state: error ? 'error' : card.outcome && card.outcome !== 'opened' ? 'copied' : 'idle',
@@ -446,10 +436,9 @@ export class PromptBundleControllerEngine {
   }
 
   private beginRun(): ActiveRun {
-    if (this.disposed)
-      throw failure('disposed', 'The prompt export controller is no longer available.', false);
-    if (this.activeRun) throw failure('busy', 'Another prompt export action is already running.', true);
-    const run = { id: ++this.runSequence, controller: new AbortController() };
+    if (this.disposed) throw failure('disposed', 'The prompt export controller is no longer available.');
+    if (this.activeRun) throw failure('busy', 'Another prompt export action is already running.');
+    const run: ActiveRun = { controller: new AbortController() };
     this.activeRun = run;
     return run;
   }
@@ -464,7 +453,6 @@ export class PromptBundleControllerEngine {
       throw failure(
         'save-failed',
         'Mixed content is unavailable until the native content bridge is installed.',
-        true,
       );
     return this.bridge.loadContentItem(input);
   }
@@ -481,7 +469,6 @@ export class PromptBundleControllerEngine {
         SAVED_CONTEXT_GUIDANCE.has(details)
           ? details
           : 'Latest changes could not be saved. Check the project folder and try again.',
-        true,
         false,
         undefined,
         details,
@@ -603,7 +590,7 @@ export class PromptBundleControllerEngine {
       this.cancelPreload();
       return;
     }
-    const initial = visiblePlan ?? this.planMetadata(metadata);
+    const initial = visiblePlan ?? this.pipeline.plan(metadata);
     // Split settlement records delivery limits. Keep the visible plan unchanged.
     const plan = {
       ...initial,
@@ -625,13 +612,6 @@ export class PromptBundleControllerEngine {
     this.preloadJob = undefined;
   }
 
-  private planMetadata(
-    metadata: PreparedPromptMetadata,
-    breakBeforeScreenshotIds: ReadonlySet<string> = new Set(),
-  ): PreparedPromptPlan {
-    return this.pipeline.plan(metadata, breakBeforeScreenshotIds);
-  }
-
   private terminate(
     run: ActiveRun,
     kind: 'finish' | 'cancel',
@@ -644,7 +624,6 @@ export class PromptBundleControllerEngine {
           status: 'cancelled',
           published: false,
           bundles: [],
-          hasMasterMarkdown: false,
           warnings: [],
         },
       });
@@ -767,7 +746,7 @@ export class PromptBundleControllerEngine {
     }
     if (warm) this.preloadJob = undefined;
     else this.cancelPreload();
-    if ('kind' in metadata) throw failure('no-content', metadata.message, true);
+    if ('kind' in metadata) throw failure('no-content', metadata.message);
     const compositions = warm?.compositions ?? new Map<number, ComposedPromptBundle>();
     try {
       const settled =
@@ -815,7 +794,6 @@ export class PromptBundleControllerEngine {
           throw failure(
             'content-changed',
             'Encoded output changed after preflight. No incomplete prompt pair was published; export again.',
-            true,
           );
         unwrap(
           await this.bridge.writePromptExportBundle({
@@ -835,9 +813,7 @@ export class PromptBundleControllerEngine {
         this.setCardState(bundle.number, 'idle');
       }
 
-      const overview = this.includeMasterOverview
-        ? promptOverviewMarkdown(prepared.plan, session.setName)
-        : undefined;
+      const overview = promptOverviewMarkdown(prepared.plan, session.setName);
       const finishResult = await this.terminate(run, 'finish', overview);
       if (!finishResult.ok) {
         run.terminal = undefined;
@@ -850,7 +826,7 @@ export class PromptBundleControllerEngine {
         if (this.activeRun === run)
           this.applyArtifact(prepared, session, finalized, settled.encodedCharacters);
         if (run.terminalKind === 'cancel' || run.controller.signal.aborted) throw cancelledFailure();
-        throw failure('export-incomplete', 'Prompt export did not complete.', true);
+        throw failure('export-incomplete', 'Prompt export did not complete.');
       }
       this.assertActive(run);
       this.applyArtifact(prepared, session, finalized, settled.encodedCharacters);
@@ -931,7 +907,7 @@ export class PromptBundleControllerEngine {
         this.activeRun = undefined;
         return { ok: true };
       }
-      const prepared = this.planMetadata(metadata);
+      const prepared = this.pipeline.plan(metadata);
       this.latestPlan = prepared;
       this.emit({ cards: cardsForPlan(prepared), progress: undefined, noContentMessage: undefined });
       this.activeRun = undefined;
@@ -1026,7 +1002,6 @@ export class PromptBundleControllerEngine {
       'content-changed',
       'The selected bundle changed during preparation. Review the refreshed cards, then copy the bundle you want.',
       true,
-      true,
     );
   }
 
@@ -1037,7 +1012,7 @@ export class PromptBundleControllerEngine {
     if (this.activeRun)
       return {
         ok: false,
-        error: failure('busy', 'Wait for the active prompt export to finish.', true).detail,
+        error: failure('busy', 'Wait for the active prompt export to finish.').detail,
       };
     const bundleNumber = selectionNumber(selection);
     const artifact = this.latestArtifact;
@@ -1047,7 +1022,6 @@ export class PromptBundleControllerEngine {
           failure(
             'invalid-bundle',
             'These files belong to an older export session. Use the latest prompt card.',
-            true,
           ),
           undefined,
           selection,
@@ -1061,14 +1035,14 @@ export class PromptBundleControllerEngine {
       );
     if (!matchesCurrentCard)
       return this.resultError(
-        failure('invalid-bundle', 'Review the current prompt cards before copying.', true),
+        failure('invalid-bundle', 'Review the current prompt cards before copying.'),
         undefined,
         selection,
       );
     const selectedIdentity = this.selectedBundleIdentity(selection);
     if (typeof selection !== 'number' && !selectedIdentity)
       return this.resultError(
-        failure('invalid-bundle', 'Review the current prompt cards before copying.', true),
+        failure('invalid-bundle', 'Review the current prompt cards before copying.'),
         undefined,
         selection,
       );
@@ -1093,7 +1067,7 @@ export class PromptBundleControllerEngine {
       this.setCardState(bundleNumber, 'copying');
       const metadata = await this.prepareMetadata(run, artifact, true);
       this.assertActive(run);
-      if ('kind' in metadata) throw failure('no-content', metadata.message, true);
+      if ('kind' in metadata) throw failure('no-content', metadata.message);
       if (metadata.snapshotFingerprint !== artifact.snapshotFingerprint) {
         this.activeRun = undefined;
         return this.fresh(bundleNumber, true, target, selectedIdentity);
@@ -1102,7 +1076,6 @@ export class PromptBundleControllerEngine {
         throw failure(
           'native-failure',
           card.warning ?? 'This prompt exceeds safe clipboard limits. Use its saved PNG and Markdown files.',
-          true,
           true,
           'clipboard-limit',
         );
@@ -1142,7 +1115,7 @@ export class PromptBundleControllerEngine {
     if (this.activeRun)
       return {
         ok: false,
-        error: failure('busy', 'Wait for the active prompt export to finish.', true).detail,
+        error: failure('busy', 'Wait for the active prompt export to finish.').detail,
       };
     if (this.pendingCleanup) {
       const cleanup = await this.retryCleanup();
@@ -1216,11 +1189,7 @@ export class PromptBundleControllerEngine {
       const currentArtifact = this.latestArtifact;
       const currentPlan = this.latestPlan;
       if (!currentArtifact || !currentPlan || currentArtifact.planId !== currentPlan.planId)
-        throw failure(
-          'native-failure',
-          'The finalized local export is unavailable. Choose Rebuild bundles.',
-          true,
-        );
+        throw failure('native-failure', 'The finalized local export is unavailable. Choose Rebuild bundles.');
       return {
         ok: true,
         value: {
@@ -1260,7 +1229,6 @@ export class PromptBundleControllerEngine {
           'invalid-bundle',
           'That prompt number is not present in the latest saved collection. Review the refreshed prompt cards.',
           true,
-          true,
         );
       if (selectedIdentity && !this.matchesSelectedBundle(selectedIdentity, prepared, bundle))
         throw this.changedSelectedBundleFailure();
@@ -1270,7 +1238,6 @@ export class PromptBundleControllerEngine {
             'native-failure',
             bundle.warning ??
               'This prompt exceeds safe clipboard limits. Use its saved PNG and Markdown files.',
-            true,
             true,
             'clipboard-limit',
           );
@@ -1322,18 +1289,12 @@ export class PromptBundleControllerEngine {
     const artifact = this.latestArtifact;
     const bundleNumber = selectionNumber(selection);
     if (!artifact || bundleNumber === undefined || !artifact.grants.has(bundleNumber))
-      throw failure(
-        'invalid-bundle',
-        'Prepare a fresh export before using this fallback action.',
-        true,
-        false,
-      );
+      throw failure('invalid-bundle', 'Prepare a fresh export before using this fallback action.', false);
     if (typeof selection !== 'number') {
       if (selection.planId !== artifact.planId || selection.artifactSessionId !== artifact.sessionId)
         throw failure(
           'invalid-bundle',
           'These files belong to an older export session. Use the fallback on the latest prompt card.',
-          true,
         );
     }
     return { artifact, bundleNumber };
@@ -1351,13 +1312,12 @@ export class PromptBundleControllerEngine {
   ): Promise<PromptBundleControllerActionResult> {
     selection = this.withReusableArtifact(selection);
     if (this.activeRun) {
-      const detail = failure('busy', 'Wait for the active prompt export to finish.', true).detail;
+      const detail = failure('busy', 'Wait for the active prompt export to finish.').detail;
       return { ok: false, error: detail };
     }
     let run: ActiveRun | undefined;
     try {
-      if (this.disposed)
-        throw failure('disposed', 'The prompt export controller is no longer available.', false);
+      if (this.disposed) throw failure('disposed', 'The prompt export controller is no longer available.');
       // Fallbacks are usable before the first combined copy. Keep existing grants
       // after a copy failure so retries need not render everything again.
       if (typeof selection !== 'number' && !selection.artifactSessionId) {
@@ -1368,10 +1328,10 @@ export class PromptBundleControllerEngine {
             (card) => card.planId === selectedCard.planId && card.bundleNumber === selectedCard.bundleNumber,
           )
         )
-          throw failure('invalid-bundle', 'Review the current prompt cards before copying.', true);
+          throw failure('invalid-bundle', 'Review the current prompt cards before copying.');
         const selectedIdentity = this.selectedBundleIdentity(selection);
         if (this.state.cards.length && !selectedIdentity)
-          throw failure('invalid-bundle', 'Review the current prompt cards before copying.', true);
+          throw failure('invalid-bundle', 'Review the current prompt cards before copying.');
         const prepared = await this.fresh(selection.bundleNumber, false, 'rich', selectedIdentity);
         if (!prepared.ok) return prepared;
         selection = selection.bundleNumber;
@@ -1403,7 +1363,6 @@ export class PromptBundleControllerEngine {
           'content-changed',
           'The collection changed since these files were generated. Prepare fresh files before using this fallback.',
           true,
-          true,
         );
       const actionRun = run;
       const validate = async () => {
@@ -1430,12 +1389,12 @@ export class PromptBundleControllerEngine {
     if (this.activeRun)
       return {
         ok: false,
-        error: failure('busy', 'Wait for the active prompt action to finish.', true).detail,
+        error: failure('busy', 'Wait for the active prompt action to finish.').detail,
       };
     let run: ActiveRun | undefined;
     try {
       if (!selection.artifactSessionId || !this.bridge.getPromptExportAgentHandoff)
-        throw failure('invalid-bundle', 'Prepare files before handing this bundle to an agent.', true);
+        throw failure('invalid-bundle', 'Prepare files before handing this bundle to an agent.');
       const { artifact, bundleNumber } = this.artifactSelection(selection);
       run = this.beginRun();
       this.emit({ error: undefined, progress: { phase: 'checking', message: 'Checking saved handoff' } });
@@ -1472,12 +1431,12 @@ export class PromptBundleControllerEngine {
     if (this.activeRun)
       return {
         ok: false,
-        error: failure('busy', 'Wait for the active prompt action to finish.', true).detail,
+        error: failure('busy', 'Wait for the active prompt action to finish.').detail,
       };
     let run: ActiveRun | undefined;
     try {
       if (!selection.artifactSessionId || !this.bridge.getPromptExportAgentHandoff)
-        throw failure('invalid-bundle', 'This saved handoff is unavailable. Prepare files again.', true);
+        throw failure('invalid-bundle', 'This saved handoff is unavailable. Prepare files again.');
       const { artifact, bundleNumber } = this.artifactSelection(selection);
       run = this.beginRun();
       unwrap(await this.bridge.getPromptExportAgentHandoff({ sessionId: artifact.sessionId, bundleNumber }));
@@ -1514,19 +1473,19 @@ export class PromptBundleControllerEngine {
             (card) => card.planId === selection.planId && card.bundleNumber === selection.bundleNumber,
           )
         )
-          throw failure('invalid-bundle', 'Review the current prompt cards before copying.', true);
+          throw failure('invalid-bundle', 'Review the current prompt cards before copying.');
         const selectedIdentity = this.selectedBundleIdentity(selection);
         if (typeof selection !== 'number' && !selectedIdentity)
-          throw failure('invalid-bundle', 'Review the current prompt cards before copying.', true);
+          throw failure('invalid-bundle', 'Review the current prompt cards before copying.');
         run = this.beginRun();
         const metadata = await this.prepareMetadata(run);
-        if ('kind' in metadata) throw failure('no-content', metadata.message, true);
+        if ('kind' in metadata) throw failure('no-content', metadata.message);
         // A metadata-only plan cannot reproduce splits discovered while encoding the visible cards.
         const visible = this.latestPlan;
         const prepared =
           visible && selectedIdentity && matchesSnapshot(visible, metadata)
             ? visible
-            : this.planMetadata(metadata);
+            : this.pipeline.plan(metadata);
         const bundle = prepared.plan.bundles.find((item) => item.number === selectionNumber(selection));
         if (!bundle) {
           if (selectedIdentity) {
@@ -1534,7 +1493,7 @@ export class PromptBundleControllerEngine {
             this.emit({ cards: cardsForPlan(prepared) });
             throw this.changedSelectedBundleFailure();
           }
-          throw failure('invalid-bundle', 'That prompt is no longer in the saved collection.', true);
+          throw failure('invalid-bundle', 'That prompt is no longer in the saved collection.');
         }
         if (selectedIdentity && !this.matchesSelectedBundle(selectedIdentity, prepared, bundle)) {
           this.latestPlan = prepared;
@@ -1553,11 +1512,7 @@ export class PromptBundleControllerEngine {
           latest.snapshot.projectRevision !== metadata.context.snapshot.projectRevision ||
           JSON.stringify(latest.snapshot.project) !== JSON.stringify(metadata.context.snapshot.project)
         )
-          throw failure(
-            'content-changed',
-            'The collection changed. Copy again to use the latest version.',
-            true,
-          );
+          throw failure('content-changed', 'The collection changed. Copy again to use the latest version.');
         // A failed write may leave a session reference on the card without a saved file.
         const markdown = bundle.reference ? markdownForBundle(prepared.input, bundle) : bundle.markdown;
         unwrap(await this.bridge.copyPromptExportMarkdown(markdown));
@@ -1666,12 +1621,12 @@ export class PromptBundleControllerEngine {
 
   async loadPreview(selection: PromptBundleSelection): Promise<PromptBundleControllerActionResult> {
     if (this.activeRun) {
-      const detail = failure('busy', 'Wait for the active prompt export to finish.', true).detail;
+      const detail = failure('busy', 'Wait for the active prompt export to finish.').detail;
       return { ok: false, error: detail };
     }
     const bundleNumber = selectionNumber(selection);
     if (bundleNumber === undefined)
-      return this.resultError(failure('invalid-bundle', 'Choose a prompt to preview.', true));
+      return this.resultError(failure('invalid-bundle', 'Choose a prompt to preview.'));
     const requestedBundle = this.bundleRequest(selection);
     const sequence = ++this.previewSequence;
     this.previewAbort?.abort();
@@ -1685,7 +1640,7 @@ export class PromptBundleControllerEngine {
           ? this.artifactSelection(selection).artifact
           : undefined;
       if (card && !card.pictureNumbers.length)
-        throw failure('invalid-bundle', 'This text-only prompt has no image preview.', true);
+        throw failure('invalid-bundle', 'This text-only prompt has no image preview.');
       const cardUsesArtifact =
         artifact &&
         card?.planId === artifact.planId &&
@@ -1708,7 +1663,7 @@ export class PromptBundleControllerEngine {
             dataUrl:
               content.imageDataUrl ??
               (() => {
-                throw failure('invalid-bundle', 'This text-only prompt has no image preview.', true);
+                throw failure('invalid-bundle', 'This text-only prompt has no image preview.');
               })(),
             width: card?.width ?? 0,
             height: card?.height ?? 0,
@@ -1719,7 +1674,7 @@ export class PromptBundleControllerEngine {
       const prepared = this.latestPlan;
       const bundle = prepared?.plan.bundles.find((item) => item.number === bundleNumber);
       if (!prepared || !bundle)
-        throw failure('invalid-bundle', 'Open the sharing dialog again to prepare this preview.', true);
+        throw failure('invalid-bundle', 'Open the sharing dialog again to prepare this preview.');
       const job = this.preloadJob;
       if (job) await job.ready;
       throwIfAborted(controller.signal);
@@ -1731,11 +1686,7 @@ export class PromptBundleControllerEngine {
       const composition = cached ?? (await this.pipeline.compose(prepared, bundle, controller.signal));
       throwIfAborted(controller.signal);
       if (composition.kind === 'encoded-overflow')
-        throw failure(
-          'render-limit',
-          'This preview needs a fresh split. Prepare the export files first.',
-          true,
-        );
+        throw failure('render-limit', 'This preview needs a fresh split. Prepare the export files first.');
       if (sequence !== this.previewSequence) throw cancelledFailure();
       this.emit({
         ...(this.previewFailure && this.state.error === this.previewFailure
@@ -1746,7 +1697,7 @@ export class PromptBundleControllerEngine {
           dataUrl:
             composition.dataUrl ??
             (() => {
-              throw failure('invalid-bundle', 'This text-only prompt has no image preview.', true);
+              throw failure('invalid-bundle', 'This text-only prompt has no image preview.');
             })(),
           width: composition.width,
           height: composition.height,
@@ -1805,10 +1756,10 @@ export class PromptBundleControllerEngine {
     if (this.disposed)
       return {
         ok: false,
-        error: failure('disposed', 'The prompt export controller is no longer available.', false).detail,
+        error: failure('disposed', 'The prompt export controller is no longer available.').detail,
       };
     if (this.activeRun) {
-      const detail = failure('busy', 'Wait for the active prompt export to finish.', true).detail;
+      const detail = failure('busy', 'Wait for the active prompt export to finish.').detail;
       return { ok: false, error: detail };
     }
     const run = this.pendingCleanup;

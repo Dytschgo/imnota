@@ -65,7 +65,7 @@ describe('pixelation cache', () => {
     expect(after.get('b')).toBe(before.get('b'));
   });
 
-  it('treats a mirrored drag and its normalized commit as the same region', () => {
+  it('reads a stored negative size as the region the editor draws it over', () => {
     const pixelate = fakePixelate();
     const cache = createPixelationCache(pixelate);
     const source = image();

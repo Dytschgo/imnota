@@ -18,6 +18,6 @@ describe('textBlockLabel', () => {
   it('falls back when the first line is only a marker or missing', () => {
     expect(textBlockLabel('#')).toBe('Text block');
     expect(textBlockLabel(undefined)).toBe('Text block');
-    expect(textBlockLabel('   ', 'Untitled')).toBe('Untitled');
+    expect(textBlockLabel('   ')).toBe('Text block');
   });
 });

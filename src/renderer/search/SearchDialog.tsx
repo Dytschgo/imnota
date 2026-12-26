@@ -48,10 +48,6 @@ const kindIcons: Record<ProjectSearchResult['kind'], ReactNode> = {
   drawing: <Pencil size={16} aria-hidden="true" />,
 };
 
-function normalizeSearchQuery(value: string): string {
-  return value.replace(/\s+/g, ' ').trim();
-}
-
 export function SearchDialog({
   open,
   scope = 'active',
@@ -63,7 +59,7 @@ export function SearchDialog({
   const [currentScope, setCurrentScope] = useState<ProjectSearchScope>(scope);
   const [kind, setKind] = useState<ProjectSearchResult['kind']>();
   const [retry, setRetry] = useState(0);
-  const normalizedQuery = normalizeSearchQuery(query);
+  const normalizedQuery = query.replace(/\s+/g, ' ').trim();
   const [response, setResponse] = useState<ProjectSearchResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [opening, setOpening] = useState(false);
@@ -76,17 +72,10 @@ export function SearchDialog({
   useEffect(() => setCurrentScope(scope), [scope]);
   useEffect(() => {
     openGeneration.current += 1;
-    if (!open) {
-      requestSequence.current += 1;
-      return;
-    }
+    if (!open) return;
     setQuery('');
     setKind(undefined);
-    setResponse(null);
-    setError('');
-    setLoading(false);
     setOpening(false);
-    setActiveIndex(0);
   }, [open]);
 
   useEffect(() => {
@@ -116,11 +105,9 @@ export function SearchDialog({
         .then((result) => {
           if (requestSequence.current !== sequence) return;
           setResponse(result);
-          setActiveIndex(0);
         })
         .catch((reason: unknown) => {
           if (requestSequence.current !== sequence) return;
-          setResponse(null);
           setError(reasonMessage(reason, 'Search is unavailable. Try again.'));
         })
         .finally(() => {
@@ -325,7 +312,6 @@ export function SearchDialog({
               className={activeIndex === index ? 'active' : ''}
               data-testid="global-search-result"
               data-kind={result.kind}
-              data-item-id={result.target.itemId}
               data-annotation-id={result.target.annotationId}
               disabled={opening}
               onMouseMove={() => setActiveIndex(index)}

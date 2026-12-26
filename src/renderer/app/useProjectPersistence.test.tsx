@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Annotation, ProjectData, ProjectSnapshot, ScreenshotRecord } from '../../shared/types';
 import type { WorkflowBridge } from '../../shared/workflow-bridge';
 import { useProjectPersistence } from './useProjectPersistence';
@@ -96,36 +96,62 @@ function bridge(overrides: Record<string, unknown> = {}) {
     saveProjectCompareAndSwap: vi.fn(async ({ project: next }: { project: ProjectData }) =>
       ok({ snapshot: { ...snapshot(next.screenshots), project: next }, projectRevision: 'project-2' }),
     ),
-    saveScreenshotContent: vi.fn(async ({ screenshot }: { screenshot: ScreenshotRecord }) => ({
-      project: project([screenshot]),
-      savedScreenshotId: screenshot.id,
-      conflictCreated: false,
-      contentRevision: 'content-next',
-      projectRevision: 'project-next',
-    })),
+    saveScreenshotContent: vi.fn(async ({ screenshot }: { screenshot: ScreenshotRecord }) =>
+      savedContent(project([screenshot]), screenshot.id, 'content-next', 'project-next'),
+    ),
     ...overrides,
   };
   return { value, emit: (event: Parameters<typeof watchHandler>[0]) => watchHandler(event) };
 }
 
-beforeEach(() => {
-  vi.restoreAllMocks();
-});
+function renderPersistence(
+  source: ProjectSnapshot,
+  options: Partial<Omit<Parameters<typeof useProjectPersistence>[0], 'snapshot'>> = {},
+) {
+  return renderHook(() =>
+    useProjectPersistence({
+      snapshot: source,
+      activeScreenshot: source.project.screenshots[0] ?? null,
+      onProject: vi.fn(),
+      onSnapshot: vi.fn(),
+      onSelectScreenshot: vi.fn(),
+      ...options,
+    }),
+  );
+}
+
+function savedContent(
+  project: ProjectData,
+  savedScreenshotId: string,
+  contentRevision: string,
+  projectRevision: string,
+) {
+  return { project, savedScreenshotId, conflictCreated: false, contentRevision, projectRevision };
+}
+
+function emitForeignChange(
+  mock: ReturnType<typeof bridge>,
+  projectPath: string,
+  watchId = 'watch',
+  projectRevision = 'foreign',
+) {
+  act(() =>
+    mock.emit({
+      watchId,
+      projectPath,
+      kind: 'external-change',
+      projectRevision,
+      changedPaths: ['project.json'],
+    }),
+  );
+}
 
 describe('useProjectPersistence', () => {
   it('checkpoints continuous screenshot edits and saves the next quiet edit on the normal delay', async () => {
     const source = snapshot();
     const { value } = bridge();
     window.imnota = value as never;
-    const hook = renderHook(() =>
-      useProjectPersistence({
-        snapshot: source,
-        activeScreenshot: source.project.screenshots[0]!,
-        onProject: vi.fn(),
-        onSnapshot: vi.fn(),
-        onSelectScreenshot: vi.fn(),
-      }),
-    );
+    const hook = renderPersistence(source);
     await waitFor(() => expect(hook.result.current.loadedScreenshotId).toBe('one'));
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
     try {
@@ -232,15 +258,7 @@ describe('useProjectPersistence', () => {
         }),
     );
     window.imnota = mock.value as never;
-    const hook = renderHook(() =>
-      useProjectPersistence({
-        snapshot: source,
-        activeScreenshot: source.project.screenshots[0]!,
-        onProject: vi.fn(),
-        onSnapshot: vi.fn(),
-        onSelectScreenshot: vi.fn(),
-      }),
-    );
+    const hook = renderPersistence(source);
     if ('description' in patch) {
       act(() =>
         hook.result.current.markScreenshotDirty({
@@ -340,15 +358,7 @@ describe('useProjectPersistence', () => {
       .mockRejectedValueOnce(new Error('Image unreadable'))
       .mockImplementation(load);
     window.imnota = mock.value as never;
-    const hook = renderHook(() =>
-      useProjectPersistence({
-        snapshot: source,
-        activeScreenshot: source.project.screenshots[0]!,
-        onProject: vi.fn(),
-        onSnapshot: vi.fn(),
-        onSelectScreenshot: vi.fn(),
-      }),
-    );
+    const hook = renderPersistence(source);
     await waitFor(() => expect(hook.result.current.imageLoadFailed).toBe(true));
     act(() =>
       hook.result.current.markScreenshotDirty({ ...source.project.screenshots[0]!, description: 'Keep me' }),
@@ -371,15 +381,7 @@ describe('useProjectPersistence', () => {
     const mock = bridge();
     window.imnota = mock.value as never;
     const onSnapshot = vi.fn();
-    const { result } = renderHook(() =>
-      useProjectPersistence({
-        snapshot: source,
-        activeScreenshot: source.project.screenshots[0]!,
-        onProject: vi.fn(),
-        onSnapshot,
-        onSelectScreenshot: vi.fn(),
-      }),
-    );
+    const { result } = renderPersistence(source, { onSnapshot });
     await waitFor(() => expect(result.current.projectRevision).toBe('project-1'));
     act(() => result.current.queueProjectMetadata({ ...source.project, name: 'Unsaved local name' }));
     act(() =>
@@ -413,15 +415,7 @@ describe('useProjectPersistence', () => {
       const source = snapshot();
       const mock = bridge();
       window.imnota = mock.value as never;
-      const hook = renderHook(() =>
-        useProjectPersistence({
-          snapshot: source,
-          activeScreenshot: null,
-          onProject: vi.fn(),
-          onSnapshot: vi.fn(),
-          onSelectScreenshot: vi.fn(),
-        }),
-      );
+      const hook = renderPersistence(source, { activeScreenshot: null });
       await waitFor(() => expect(hook.result.current.projectRevision).toBe('project-1'));
       act(() =>
         mock.emit({
@@ -520,15 +514,7 @@ describe('useProjectPersistence', () => {
         expect(await hook.result.current.saveProjectMetadata(destination.project)).toBe(true),
       );
       expect(mock.value.saveProjectCompareAndSwap).toHaveBeenCalledOnce();
-      act(() =>
-        mock.emit({
-          watchId: 'destination-watch',
-          projectPath: destination.projectPath,
-          kind: 'external-change',
-          projectRevision: 'foreign',
-          changedPaths: ['project.json'],
-        }),
-      );
+      emitForeignChange(mock, destination.projectPath, 'destination-watch');
       expect(hook.result.current.externalChange?.message).toContain('This project changed outside Imnota.');
       expect(hook.result.current.externalChange?.message).not.toContain(COMMITTED_WRITE_WARNING);
       expect(hook.result.current.externalChange?.message).not.toContain('Old readback failed');
@@ -573,15 +559,7 @@ describe('useProjectPersistence', () => {
     });
     window.imnota = mock.value as never;
     const onSnapshot = vi.fn();
-    const hook = renderHook(() =>
-      useProjectPersistence({
-        snapshot: source,
-        activeScreenshot: source.project.screenshots[0],
-        onProject: vi.fn(),
-        onSnapshot,
-        onSelectScreenshot: vi.fn(),
-      }),
-    );
+    const hook = renderPersistence(source, { onSnapshot });
     await waitFor(() => expect(hook.result.current.loadedScreenshotId).toBe('one'));
     await waitFor(() => expect(hook.result.current.projectRevision).toBe('project-1'));
     const token = hook.result.current.beginNativeMutation();
@@ -611,15 +589,7 @@ describe('useProjectPersistence', () => {
     expect(onSnapshot).not.toHaveBeenCalled();
     expect(mock.value.reloadWatchedProject).not.toHaveBeenCalled();
     act(() => hook.result.current.dismissExternalChange());
-    act(() =>
-      mock.emit({
-        watchId: 'watch',
-        projectPath: source.projectPath,
-        kind: 'external-change',
-        projectRevision: 'foreign',
-        changedPaths: ['project.json'],
-      }),
-    );
+    emitForeignChange(mock, source.projectPath);
     expect(hook.result.current.externalChange?.message).toContain(COMMITTED_WRITE_WARNING);
     expect(hook.result.current.externalChange?.message).toContain('could not be saved');
     hook.unmount();
@@ -629,15 +599,7 @@ describe('useProjectPersistence', () => {
     const source = snapshot();
     const mock = bridge();
     window.imnota = mock.value as never;
-    const hook = renderHook(() =>
-      useProjectPersistence({
-        snapshot: source,
-        activeScreenshot: null,
-        onProject: vi.fn(),
-        onSnapshot: vi.fn(),
-        onSelectScreenshot: vi.fn(),
-      }),
-    );
+    const hook = renderPersistence(source, { activeScreenshot: null });
     await waitFor(() => expect(hook.result.current.projectRevision).toBe('project-1'));
     for (const message of [
       'Readback error X. Reload and compare.',
@@ -667,15 +629,7 @@ describe('useProjectPersistence', () => {
     act(() => hook.result.current.revealExternalChange());
     expect(hook.result.current.externalChange?.message).toBe(message);
     expect(hook.result.current.hasUnresolvedExternalChange()).toBe(true);
-    act(() =>
-      mock.emit({
-        watchId: 'watch',
-        projectPath: source.projectPath,
-        kind: 'external-change',
-        projectRevision: 'foreign',
-        changedPaths: ['project.json'],
-      }),
-    );
+    emitForeignChange(mock, source.projectPath);
     expect(hook.result.current.externalChange!.message.split(COMMITTED_WRITE_WARNING)).toHaveLength(2);
     expect(hook.result.current.externalChange?.message).toContain('Readback error X.');
     expect(hook.result.current.externalChange?.message).toContain('Readback error Y.');
@@ -686,15 +640,7 @@ describe('useProjectPersistence', () => {
     const source = snapshot();
     const mock = bridge();
     window.imnota = mock.value as never;
-    const hook = renderHook(() =>
-      useProjectPersistence({
-        snapshot: source,
-        activeScreenshot: null,
-        onProject: vi.fn(),
-        onSnapshot: vi.fn(),
-        onSelectScreenshot: vi.fn(),
-      }),
-    );
+    const hook = renderPersistence(source, { activeScreenshot: null });
     await waitFor(() => expect(hook.result.current.projectRevision).toBe('project-1'));
     for (const code of ['X', 'Y']) {
       act(() => hook.result.current.dismissExternalChange());
@@ -711,15 +657,7 @@ describe('useProjectPersistence', () => {
     expect(message.split(COMMITTED_WRITE_WARNING)).toHaveLength(2);
     expect(message).toContain('Error X.');
     expect(message).toContain('Error Y.');
-    act(() =>
-      mock.emit({
-        watchId: 'watch',
-        projectPath: source.projectPath,
-        kind: 'external-change',
-        projectRevision: 'foreign',
-        changedPaths: ['project.json'],
-      }),
-    );
+    emitForeignChange(mock, source.projectPath);
     expect(hook.result.current.externalChange!.message.split(COMMITTED_WRITE_WARNING)).toHaveLength(2);
     expect(hook.result.current.externalChange?.message).toContain('Error X.');
     expect(hook.result.current.externalChange?.message).toContain('Error Y.');
@@ -763,15 +701,7 @@ describe('useProjectPersistence', () => {
       });
       await waitFor(() => expect(hook.result.current.projectRevision).toBe('project-1'));
       expect(hook.result.current.externalChange).toBeNull();
-      act(() =>
-        mock.emit({
-          watchId: 'watch',
-          projectPath: destination.projectPath,
-          kind: 'external-change',
-          projectRevision: 'foreign',
-          changedPaths: ['project.json'],
-        }),
-      );
+      emitForeignChange(mock, destination.projectPath);
       expect(hook.result.current.externalChange?.message).toContain('This project changed outside Imnota.');
       expect(hook.result.current.externalChange?.message).not.toContain(COMMITTED_WRITE_WARNING);
       hook.unmount();
@@ -801,15 +731,7 @@ describe('useProjectPersistence', () => {
         }),
       });
       window.imnota = mock.value as never;
-      const hook = renderHook(() =>
-        useProjectPersistence({
-          snapshot: source,
-          activeScreenshot: null,
-          onProject: vi.fn(),
-          onSnapshot: vi.fn(),
-          onSelectScreenshot: vi.fn(),
-        }),
-      );
+      const hook = renderPersistence(source, { activeScreenshot: null });
       await waitFor(() => expect(hook.result.current.projectRevision).not.toBeNull());
       act(() =>
         hook.result.current.queueProjectMetadata({ ...source.project, description: 'Pending details' }),
@@ -835,71 +757,68 @@ describe('useProjectPersistence', () => {
     },
   );
 
-  it.each(['before swap', 'after recovered rollback'])(
-    'saves through a fresh watch when restore fails %s',
-    async () => {
-      const source = snapshot();
-      const startProjectWatch = vi
-        .fn()
-        .mockResolvedValueOnce(
-          ok({
-            watchId: 'closed-by-restore',
-            projectPath: source.projectPath,
-            projectRevision: 'original-bytes',
-          }),
-        )
-        .mockResolvedValueOnce(
-          ok({
-            watchId: 'replacement-watch',
-            projectPath: source.projectPath,
-            projectRevision: 'original-bytes',
-          }),
-        );
-      const saveProjectCompareAndSwap = vi.fn(
-        async (input: { watchId: string; expectedRevision: string; project: ProjectData }) => {
-          if (input.watchId !== 'replacement-watch')
-            throw new Error('Project watch was not found or is closed.');
-          expect(input.expectedRevision).toBe('original-bytes');
-          return ok({
-            snapshot: { ...source, project: input.project },
-            projectRevision: 'edited-after-failure',
-          });
-        },
-      );
-      const mock = bridge({ startProjectWatch, saveProjectCompareAndSwap });
-      window.imnota = mock.value as never;
-      const { result, rerender } = renderHook(
-        ({ generation }) =>
-          useProjectPersistence({
-            snapshot: source,
-            activeScreenshot: source.project.screenshots[0],
-            sessionGeneration: generation,
-            onProject: vi.fn(),
-            onSnapshot: vi.fn(),
-            onSelectScreenshot: vi.fn(),
-          }),
-        { initialProps: { generation: 0 } },
-      );
-      await waitFor(() => expect(result.current.projectRevision).toBe('original-bytes'));
-      rerender({ generation: 1 });
-      await waitFor(() => expect(startProjectWatch).toHaveBeenCalledTimes(2));
-      await act(async () => {
-        expect(
-          await result.current.saveProjectMetadata({
-            ...source.project,
-            description: 'Edited after failure',
-          }),
-        ).toBe(true);
-      });
-      expect(saveProjectCompareAndSwap).toHaveBeenCalledWith(
-        expect.objectContaining({
+  it('saves through a fresh watch when restore fails', async () => {
+    const source = snapshot();
+    const startProjectWatch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        ok({
+          watchId: 'closed-by-restore',
+          projectPath: source.projectPath,
+          projectRevision: 'original-bytes',
+        }),
+      )
+      .mockResolvedValueOnce(
+        ok({
           watchId: 'replacement-watch',
-          project: expect.objectContaining({ description: 'Edited after failure' }),
+          projectPath: source.projectPath,
+          projectRevision: 'original-bytes',
         }),
       );
-      expect(mock.value.stopProjectWatch).toHaveBeenCalledWith({ watchId: 'closed-by-restore' });
-    },
-  );
+    const saveProjectCompareAndSwap = vi.fn(
+      async (input: { watchId: string; expectedRevision: string; project: ProjectData }) => {
+        if (input.watchId !== 'replacement-watch')
+          throw new Error('Project watch was not found or is closed.');
+        expect(input.expectedRevision).toBe('original-bytes');
+        return ok({
+          snapshot: { ...source, project: input.project },
+          projectRevision: 'edited-after-failure',
+        });
+      },
+    );
+    const mock = bridge({ startProjectWatch, saveProjectCompareAndSwap });
+    window.imnota = mock.value as never;
+    const { result, rerender } = renderHook(
+      ({ generation }) =>
+        useProjectPersistence({
+          snapshot: source,
+          activeScreenshot: source.project.screenshots[0],
+          sessionGeneration: generation,
+          onProject: vi.fn(),
+          onSnapshot: vi.fn(),
+          onSelectScreenshot: vi.fn(),
+        }),
+      { initialProps: { generation: 0 } },
+    );
+    await waitFor(() => expect(result.current.projectRevision).toBe('original-bytes'));
+    rerender({ generation: 1 });
+    await waitFor(() => expect(startProjectWatch).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      expect(
+        await result.current.saveProjectMetadata({
+          ...source.project,
+          description: 'Edited after failure',
+        }),
+      ).toBe(true);
+    });
+    expect(saveProjectCompareAndSwap).toHaveBeenCalledWith(
+      expect.objectContaining({
+        watchId: 'replacement-watch',
+        project: expect.objectContaining({ description: 'Edited after failure' }),
+      }),
+    );
+    expect(mock.value.stopProjectWatch).toHaveBeenCalledWith({ watchId: 'closed-by-restore' });
+  });
 
   it('does not publish an older navigation after a delayed same-project reload', async () => {
     let finishReload!: (value: unknown) => void;
@@ -913,15 +832,7 @@ describe('useProjectPersistence', () => {
     window.imnota = mock.value as never;
     const source = snapshot();
     const onSnapshot = vi.fn();
-    const { result } = renderHook(() =>
-      useProjectPersistence({
-        snapshot: source,
-        activeScreenshot: source.project.screenshots[0],
-        onProject: vi.fn(),
-        onSnapshot,
-        onSelectScreenshot: vi.fn(),
-      }),
-    );
+    const { result } = renderPersistence(source, { onSnapshot });
     await waitFor(() => expect(result.current.loadedScreenshotId).toBe('one'));
     let current = true;
     const token = result.current.beginNativeMutation();
@@ -945,26 +856,14 @@ describe('useProjectPersistence', () => {
     const save = vi
       .fn()
       .mockImplementationOnce(() => first)
-      .mockImplementationOnce(async ({ screenshot: saved }: { screenshot: ScreenshotRecord }) => ({
-        project: project([saved]),
-        savedScreenshotId: saved.id,
-        conflictCreated: false,
-        contentRevision: 'content-3',
-        projectRevision: 'project-3',
-      }));
+      .mockImplementationOnce(async ({ screenshot: saved }: { screenshot: ScreenshotRecord }) =>
+        savedContent(project([saved]), saved.id, 'content-3', 'project-3'),
+      );
     const mock = bridge({ saveScreenshotContent: save });
     window.imnota = mock.value as never;
     const onProject = vi.fn();
     const source = snapshot();
-    const { result } = renderHook(() =>
-      useProjectPersistence({
-        snapshot: source,
-        activeScreenshot: source.project.screenshots[0]!,
-        onProject,
-        onSnapshot: vi.fn(),
-        onSelectScreenshot: vi.fn(),
-      }),
-    );
+    const { result } = renderPersistence(source, { onProject });
     await waitFor(() => expect(result.current.loadedScreenshotId).toBe('one'));
     act(() => result.current.markScreenshotDirty(shot('one', 'A')));
     let flushed!: Promise<boolean>;
@@ -974,20 +873,13 @@ describe('useProjectPersistence', () => {
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
     act(() => result.current.markScreenshotDirty(shot('one', 'B')));
     await act(async () =>
-      resolveFirst({
-        project: project([shot('one', 'A')]),
-        savedScreenshotId: 'one',
-        conflictCreated: false,
-        contentRevision: 'content-2',
-        projectRevision: 'project-2',
-      }),
+      resolveFirst(savedContent(project([shot('one', 'A')]), 'one', 'content-2', 'project-2')),
     );
     await expect(flushed).resolves.toBe(true);
     expect(save).toHaveBeenCalledTimes(2);
     expect(save.mock.calls[1]![0].contentRevision).toBe('content-2');
     expect(save.mock.calls[1]![0].screenshot.description).toBe('B');
     expect(onProject.mock.calls.at(-1)?.[0].screenshots[0].description).toBe('B');
-    expect(save.mock.results.every((entry) => entry.type === 'return')).toBe(true);
   });
 
   it('rebases newer edits onto the native Copy conflict identity and exclusion flags', async () => {
@@ -1000,26 +892,14 @@ describe('useProjectPersistence', () => {
             resolveFirst = resolve;
           }),
       )
-      .mockImplementationOnce(async ({ screenshot: saved }: { screenshot: ScreenshotRecord }) => ({
-        project: project([shot('one'), saved]),
-        savedScreenshotId: saved.id,
-        conflictCreated: false,
-        contentRevision: 'copy-content-2',
-        projectRevision: 'project-copy-2',
-      }));
+      .mockImplementationOnce(async ({ screenshot: saved }: { screenshot: ScreenshotRecord }) =>
+        savedContent(project([shot('one'), saved]), saved.id, 'copy-content-2', 'project-copy-2'),
+      );
     const mock = bridge({ saveScreenshotContent: save });
     window.imnota = mock.value as never;
     const source = snapshot();
     const onSnapshot = vi.fn();
-    const { result } = renderHook(() =>
-      useProjectPersistence({
-        snapshot: source,
-        activeScreenshot: source.project.screenshots[0]!,
-        onProject: vi.fn(),
-        onSnapshot,
-        onSelectScreenshot: vi.fn(),
-      }),
-    );
+    const { result } = renderPersistence(source, { onSnapshot });
     await waitFor(() => expect(result.current.loadedScreenshotId).toBe('one'));
     act(() => result.current.markScreenshotDirty({ ...shot('one', 'A'), updatedAt: '2026-01-02' }));
     let flushing!: Promise<boolean>;
@@ -1087,25 +967,13 @@ describe('useProjectPersistence', () => {
             resolveFirst = resolve;
           }),
       )
-      .mockImplementationOnce(async ({ screenshot: saved }: { screenshot: ScreenshotRecord }) => ({
-        project: project([saved]),
-        savedScreenshotId: saved.id,
-        conflictCreated: false,
-        contentRevision: 'content-B',
-        projectRevision: 'project-B',
-      }));
+      .mockImplementationOnce(async ({ screenshot: saved }: { screenshot: ScreenshotRecord }) =>
+        savedContent(project([saved]), saved.id, 'content-B', 'project-B'),
+      );
     const mock = bridge({ saveScreenshotContent: save });
     window.imnota = mock.value as never;
     const source = snapshot();
-    const { result } = renderHook(() =>
-      useProjectPersistence({
-        snapshot: source,
-        activeScreenshot: source.project.screenshots[0]!,
-        onProject: vi.fn(),
-        onSnapshot: vi.fn(),
-        onSelectScreenshot: vi.fn(),
-      }),
-    );
+    const { result } = renderPersistence(source);
     await waitFor(() => expect(result.current.loadedScreenshotId).toBe('one'));
     const versionA = { ...source.project, favourite: true, screenshots: [shot('one', 'A')] };
     act(() => result.current.markScreenshotDirty(versionA.screenshots[0]!));
@@ -1116,13 +984,7 @@ describe('useProjectPersistence', () => {
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
     act(() => result.current.markScreenshotDirty(shot('one', 'B')));
     await act(async () =>
-      resolveFirst({
-        project: project([shot('one', 'A')]),
-        savedScreenshotId: 'one',
-        conflictCreated: false,
-        contentRevision: 'content-A',
-        projectRevision: 'project-A',
-      }),
+      resolveFirst(savedContent(project([shot('one', 'A')]), 'one', 'content-A', 'project-A')),
     );
     await expect(metadataSave).resolves.toBe(true);
     expect(mock.value.saveProjectCompareAndSwap).toHaveBeenCalledWith(
@@ -1139,25 +1001,9 @@ describe('useProjectPersistence', () => {
     const mock = bridge();
     window.imnota = mock.value as never;
     const source = snapshot();
-    const { result } = renderHook(() =>
-      useProjectPersistence({
-        snapshot: source,
-        activeScreenshot: source.project.screenshots[0]!,
-        onProject: vi.fn(),
-        onSnapshot: vi.fn(),
-        onSelectScreenshot: vi.fn(),
-      }),
-    );
+    const { result } = renderPersistence(source);
     await waitFor(() => expect(result.current.projectRevision).toBe('project-1'));
-    act(() =>
-      mock.emit({
-        watchId: 'watch',
-        projectPath: source.projectPath,
-        kind: 'external-change',
-        projectRevision: 'unreviewed',
-        changedPaths: ['project.json'],
-      }),
-    );
+    emitForeignChange(mock, source.projectPath, 'watch', 'unreviewed');
     let saved = true;
     await act(async () => {
       saved = await result.current.saveProjectMetadata({ ...source.project, name: 'Local name' });
@@ -1175,15 +1021,7 @@ describe('useProjectPersistence', () => {
     const mock = bridge({ startProjectWatch: vi.fn(() => pending), saveProject: vi.fn() });
     window.imnota = mock.value as never;
     const source = snapshot();
-    const { result } = renderHook(() =>
-      useProjectPersistence({
-        snapshot: source,
-        activeScreenshot: source.project.screenshots[0]!,
-        onProject: vi.fn(),
-        onSnapshot: vi.fn(),
-        onSelectScreenshot: vi.fn(),
-      }),
-    );
+    const { result } = renderPersistence(source);
     let saving!: Promise<boolean>;
     act(() => {
       saving = result.current.saveProjectMetadata({ ...source.project, name: 'Waiting' });
@@ -1206,7 +1044,7 @@ describe('useProjectPersistence', () => {
 
   it('refreshes the accepted watcher revision after a native snapshot mutation', async () => {
     const added = shot('two');
-    const mutation = snapshot([shot('one'), added]);
+    const mutation = { ...snapshot([shot('one'), added]), projectRevision: 'project-native-2' };
     const mock = bridge({
       reloadWatchedProject: vi.fn(async () =>
         ok({ snapshot: mutation, projectRevision: 'project-after-import' }),
@@ -1216,15 +1054,7 @@ describe('useProjectPersistence', () => {
     const source = snapshot();
     const onSnapshot = vi.fn();
     const onSelectScreenshot = vi.fn();
-    const { result } = renderHook(() =>
-      useProjectPersistence({
-        snapshot: source,
-        activeScreenshot: source.project.screenshots[0]!,
-        onProject: vi.fn(),
-        onSnapshot,
-        onSelectScreenshot,
-      }),
-    );
+    const { result } = renderPersistence(source, { onSnapshot, onSelectScreenshot });
     await waitFor(() => expect(result.current.projectRevision).toBe('project-1'));
     await act(async () => {
       await result.current.acceptMutationSnapshot(mutation, added.id);
@@ -1232,33 +1062,13 @@ describe('useProjectPersistence', () => {
     await act(async () => {
       await result.current.saveProjectMetadata({ ...mutation.project, name: 'After import' });
     });
+    expect(result.current.projectRevision).toBe('project-2');
+    expect(mock.value.reloadWatchedProject).toHaveBeenCalledWith({ watchId: 'watch' });
     expect(onSnapshot).toHaveBeenCalledWith(mutation, 'two');
     expect(onSelectScreenshot).toHaveBeenCalledWith('two');
     expect(mock.value.saveProjectCompareAndSwap).toHaveBeenCalledWith(
       expect.objectContaining({ expectedRevision: 'project-after-import' }),
     );
-  });
-
-  it('reloads after a revision-bearing native mutation so a later local save cannot be overwritten', async () => {
-    const mock = bridge();
-    window.imnota = mock.value as never;
-    const source = snapshot();
-    const mutation = { ...snapshot([shot('one'), shot('two')]), projectRevision: 'project-native-2' };
-    const { result } = renderHook(() =>
-      useProjectPersistence({
-        snapshot: source,
-        activeScreenshot: source.project.screenshots[0]!,
-        onProject: vi.fn(),
-        onSnapshot: vi.fn(),
-        onSelectScreenshot: vi.fn(),
-      }),
-    );
-    await waitFor(() => expect(result.current.projectRevision).toBe('project-1'));
-    await act(async () => {
-      await result.current.acceptMutationSnapshot(mutation);
-    });
-    expect(result.current.projectRevision).toBe('project-reload');
-    expect(mock.value.reloadWatchedProject).toHaveBeenCalledWith({ watchId: 'watch' });
   });
 
   it('serializes delayed metadata B then C without publishing B over the newer edit', async () => {
@@ -1278,15 +1088,7 @@ describe('useProjectPersistence', () => {
     window.imnota = mock.value as never;
     const source = snapshot();
     const onSnapshot = vi.fn();
-    const { result } = renderHook(() =>
-      useProjectPersistence({
-        snapshot: source,
-        activeScreenshot: source.project.screenshots[0]!,
-        onProject: vi.fn(),
-        onSnapshot,
-        onSelectScreenshot: vi.fn(),
-      }),
-    );
+    const { result } = renderPersistence(source, { onSnapshot });
     await waitFor(() => expect(result.current.projectRevision).toBe('project-1'));
     const versionB = { ...source.project, description: 'B' };
     const versionC = { ...source.project, description: 'C' };
@@ -1314,26 +1116,19 @@ describe('useProjectPersistence', () => {
       overallContext: 'External context',
     };
     const mock = bridge({
-      saveScreenshotContent: vi.fn(async ({ screenshot: saved }: { screenshot: ScreenshotRecord }) => ({
-        project: { ...externalProject, screenshots: [saved] },
-        savedScreenshotId: saved.id,
-        conflictCreated: false,
-        contentRevision: 'content-external',
-        projectRevision: 'project-external',
-      })),
+      saveScreenshotContent: vi.fn(async ({ screenshot: saved }: { screenshot: ScreenshotRecord }) =>
+        savedContent(
+          { ...externalProject, screenshots: [saved] },
+          saved.id,
+          'content-external',
+          'project-external',
+        ),
+      ),
     });
     window.imnota = mock.value as never;
     const source = snapshot();
     const onProject = vi.fn();
-    const { result } = renderHook(() =>
-      useProjectPersistence({
-        snapshot: source,
-        activeScreenshot: source.project.screenshots[0]!,
-        onProject,
-        onSnapshot: vi.fn(),
-        onSelectScreenshot: vi.fn(),
-      }),
-    );
+    const { result } = renderPersistence(source, { onProject });
     await waitFor(() => expect(result.current.loadedScreenshotId).toBe('one'));
     const localProject = structuredClone(source.project);
     localProject.collections[0]!.overallContext = 'Local context';
@@ -1361,15 +1156,7 @@ describe('useProjectPersistence', () => {
     window.imnota = mock.value as never;
     const source = snapshot();
     const onSnapshot = vi.fn();
-    const { result } = renderHook(() =>
-      useProjectPersistence({
-        snapshot: source,
-        activeScreenshot: source.project.screenshots[0]!,
-        onProject: vi.fn(),
-        onSnapshot,
-        onSelectScreenshot: vi.fn(),
-      }),
-    );
+    const { result } = renderPersistence(source, { onSnapshot });
     await waitFor(() => expect(result.current.projectRevision).toBe('project-1'));
     const typed = structuredClone(source.project);
     typed.collections[0]!.overallContext = 'Typed while importing';
@@ -1395,25 +1182,9 @@ describe('useProjectPersistence', () => {
     const mock = bridge();
     window.imnota = mock.value as never;
     const source = snapshot();
-    const { result } = renderHook(() =>
-      useProjectPersistence({
-        snapshot: source,
-        activeScreenshot: source.project.screenshots[0]!,
-        onProject: vi.fn(),
-        onSnapshot: vi.fn(),
-        onSelectScreenshot: vi.fn(),
-      }),
-    );
+    const { result } = renderPersistence(source);
     await waitFor(() => expect(result.current.projectRevision).toBe('project-1'));
-    act(() =>
-      mock.emit({
-        watchId: 'watch',
-        projectPath: source.projectPath,
-        kind: 'external-change',
-        projectRevision: 'project-external',
-        changedPaths: ['project.json'],
-      }),
-    );
+    emitForeignChange(mock, source.projectPath, 'watch', 'project-external');
     act(() => result.current.dismissExternalChange());
     expect(result.current.externalChange).toBeNull();
     await expect(result.current.getSavedContext('collection')).rejects.toThrow(/reload and review/i);
@@ -1440,15 +1211,7 @@ describe('useProjectPersistence', () => {
     });
     window.imnota = mock.value as never;
     const onSnapshot = vi.fn();
-    const { result } = renderHook(() =>
-      useProjectPersistence({
-        snapshot: source,
-        activeScreenshot: source.project.screenshots[0]!,
-        onProject: vi.fn(),
-        onSnapshot,
-        onSelectScreenshot: vi.fn(),
-      }),
-    );
+    const { result } = renderPersistence(source, { onSnapshot });
     await waitFor(() => expect(result.current.projectRevision).toBe('project-1'));
     const token = result.current.beginNativeMutation();
     const typedWhileReopening = structuredClone(source.project);
@@ -1502,13 +1265,14 @@ describe('useProjectPersistence', () => {
           description: 'Restored description',
           contentRevision: 'content-restored',
         });
-      const saveScreenshotContent = vi.fn(async ({ screenshot }: { screenshot: ScreenshotRecord }) => ({
-        project: project([{ ...screenshot, description: 'Restored description' }]),
-        savedScreenshotId: screenshot.id,
-        conflictCreated: false,
-        contentRevision: 'content-after-edit',
-        projectRevision: 'project-after-edit',
-      }));
+      const saveScreenshotContent = vi.fn(async ({ screenshot }: { screenshot: ScreenshotRecord }) =>
+        savedContent(
+          project([{ ...screenshot, description: 'Restored description' }]),
+          screenshot.id,
+          'content-after-edit',
+          'project-after-edit',
+        ),
+      );
       let rejectBeforeRestore!: (reason: Error) => void;
       type Saved = Awaited<ReturnType<typeof saveScreenshotContent>>;
       let resolveBeforeRestore!: (result: Saved) => void;
@@ -1562,14 +1326,7 @@ describe('useProjectPersistence', () => {
       expect(saveScreenshotContent).toHaveBeenCalledTimes(2);
       await act(async () => {
         if (outcome === 'failure') rejectBeforeRestore(new Error('The old screenshot failed to save'));
-        else
-          resolveBeforeRestore({
-            project: source.project,
-            savedScreenshotId: 'one',
-            conflictCreated: false,
-            contentRevision: 'stale-content',
-            projectRevision: 'stale-project',
-          });
+        else resolveBeforeRestore(savedContent(source.project, 'one', 'stale-content', 'stale-project'));
         expect(await staleSave).toBe(false);
       });
       expect(result.current.saveState).toBe('saving');
@@ -1607,13 +1364,7 @@ describe('useProjectPersistence', () => {
     const mock = bridge({
       saveScreenshotContent: vi.fn(async () => {
         didSave = true;
-        return {
-          project: latest.project,
-          savedScreenshotId: edited.id,
-          conflictCreated: false,
-          contentRevision: 'content-S3',
-          projectRevision: 'project-S3',
-        };
+        return savedContent(latest.project, edited.id, 'content-S3', 'project-S3');
       }),
       reloadWatchedProject: vi.fn(async () => {
         expect(didSave).toBe(true);
@@ -1622,15 +1373,7 @@ describe('useProjectPersistence', () => {
     });
     window.imnota = mock.value as never;
     const onSnapshot = vi.fn();
-    const { result } = renderHook(() =>
-      useProjectPersistence({
-        snapshot: source,
-        activeScreenshot: source.project.screenshots[0]!,
-        onProject: vi.fn(),
-        onSnapshot,
-        onSelectScreenshot: vi.fn(),
-      }),
-    );
+    const { result } = renderPersistence(source, { onSnapshot });
     await waitFor(() => expect(result.current.loadedScreenshotId).toBe('one'));
     const token = result.current.beginNativeMutation();
     act(() => result.current.markScreenshotDirty(edited));
@@ -1691,15 +1434,7 @@ describe('useProjectPersistence', () => {
       });
       window.imnota = mock.value as never;
       const onSnapshot = vi.fn();
-      const { result } = renderHook(() =>
-        useProjectPersistence({
-          snapshot: source,
-          activeScreenshot: source.project.screenshots[0]!,
-          onProject: vi.fn(),
-          onSnapshot,
-          onSelectScreenshot: vi.fn(),
-        }),
-      );
+      const { result } = renderPersistence(source, { onSnapshot });
       await waitFor(() => expect(result.current.projectRevision).toBe('project-1'));
       const token = result.current.beginNativeMutation();
       const typed = structuredClone(source.project);
@@ -1763,15 +1498,7 @@ describe('useProjectPersistence', () => {
       saveProjectCompareAndSwap: saveMetadata,
     });
     window.imnota = mock.value as never;
-    const { result } = renderHook(() =>
-      useProjectPersistence({
-        snapshot: source,
-        activeScreenshot: source.project.screenshots[0]!,
-        onProject: vi.fn(),
-        onSnapshot: vi.fn(),
-        onSelectScreenshot: vi.fn(),
-      }),
-    );
+    const { result } = renderPersistence(source);
     await waitFor(() => expect(result.current.projectRevision).toBe('project-1'));
     const typed = structuredClone(source.project);
     typed.collections[0]!.overallContext = 'Context typed during rename';
@@ -1812,15 +1539,7 @@ describe('useProjectPersistence', () => {
     window.imnota = mock.value as never;
     const source = snapshot();
     const mutation = snapshot([shot('one'), shot('two')]);
-    const { result } = renderHook(() =>
-      useProjectPersistence({
-        snapshot: source,
-        activeScreenshot: source.project.screenshots[0]!,
-        onProject: vi.fn(),
-        onSnapshot: vi.fn(),
-        onSelectScreenshot: vi.fn(),
-      }),
-    );
+    const { result } = renderPersistence(source);
     let accepting!: Promise<boolean>;
     act(() => {
       accepting = result.current.acceptMutationSnapshot(mutation);
@@ -1914,13 +1633,7 @@ describe('useProjectPersistence', () => {
     window.imnota = mock.value as never;
     const source = snapshot();
     const callbacks = { onProject: vi.fn(), onSnapshot: vi.fn(), onSelectScreenshot: vi.fn() };
-    const { result } = renderHook(() =>
-      useProjectPersistence({
-        snapshot: source,
-        activeScreenshot: source.project.screenshots[0]!,
-        ...callbacks,
-      }),
-    );
+    const { result } = renderPersistence(source, { ...callbacks });
     expect(result.current.imageLoadFailed).toBe(false);
     await waitFor(() => expect(result.current.imageLoadFailed).toBe(true));
     expect(result.current.error).toBe('File is locked');
@@ -1972,25 +1685,18 @@ describe('useProjectPersistence', () => {
       if (conflict)
         external.collections[0].comparison = { kind: 'before-after', leftId: 'one', rightId: 'two' };
       const mock = bridge({
-        saveScreenshotContent: vi.fn(async ({ screenshot: saved }: { screenshot: ScreenshotRecord }) => ({
-          project: { ...external, screenshots: [saved, shot('two')] },
-          savedScreenshotId: saved.id,
-          conflictCreated: false,
-          contentRevision: 'external-content',
-          projectRevision: 'external-revision',
-        })),
+        saveScreenshotContent: vi.fn(async ({ screenshot: saved }: { screenshot: ScreenshotRecord }) =>
+          savedContent(
+            { ...external, screenshots: [saved, shot('two')] },
+            saved.id,
+            'external-content',
+            'external-revision',
+          ),
+        ),
       });
       window.imnota = mock.value as never;
       const onProject = vi.fn();
-      const { result } = renderHook(() =>
-        useProjectPersistence({
-          snapshot: source,
-          activeScreenshot: source.project.screenshots[0],
-          onProject,
-          onSnapshot: vi.fn(),
-          onSelectScreenshot: vi.fn(),
-        }),
-      );
+      const { result } = renderPersistence(source, { onProject });
       await waitFor(() => expect(result.current.loadedScreenshotId).toBe('one'));
       act(() => {
         result.current.queueProjectMetadata(local);

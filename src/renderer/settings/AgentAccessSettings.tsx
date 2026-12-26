@@ -5,9 +5,9 @@ import {
   agentAccessSetupPrompt,
   localAgentAccessHttpSnippet,
   localAgentAccessStdioSnippet,
-  localAgentAccessUrl,
+  LOCAL_AGENT_ACCESS_URL,
   type PreferenceSettings,
-} from './preferences';
+} from '../../shared/preferences';
 import './agent-access-settings.css';
 
 export function AgentAccessSettings({
@@ -70,8 +70,8 @@ export function AgentAccessSettings({
           <strong>Allow local agent access</strong>
           <small>
             Lets a coding agent read prepared prompt bundles from this workspace over MCP. Off by default. The
-            listener binds only to {localAgentAccessUrl()} or a spawned <kbd>--mcp</kbd> stdio process. Imnota
-            does not write any editor or agent configuration.
+            listener binds only to {LOCAL_AGENT_ACCESS_URL} or a spawned <kbd>--mcp</kbd> stdio process.
+            Imnota does not write any editor or agent configuration.
           </small>
         </span>
         <input
@@ -127,38 +127,27 @@ export function AgentAccessSettings({
         <p className="settings-snippet-note">
           Generic <code>mcpServers</code> entries, if you prefer to edit the configuration yourself.
         </p>
-        <div className="settings-snippet">
-          <div className="settings-snippet-heading">
-            <strong>HTTP</strong>
-            <Button
-              variant="ghost"
-              disabled={Boolean(copying)}
-              busy={copying === 'http'}
-              onClick={() => void copySnippet('http', localAgentAccessHttpSnippet())}
-            >
-              <Copy size={14} aria-hidden="true" />
-              {copied === 'http' ? 'Copied' : attempted === 'http' && copyError ? 'Copy failed' : 'Copy'}
-            </Button>
+        {[
+          { label: 'http', name: 'HTTP', snippet: localAgentAccessHttpSnippet() },
+          { label: 'stdio', name: 'Stdio', snippet: localAgentAccessStdioSnippet() },
+        ].map(({ label, name, snippet }) => (
+          <div className="settings-snippet" key={label}>
+            <div className="settings-snippet-heading">
+              <strong>{name}</strong>
+              <Button
+                variant="ghost"
+                disabled={Boolean(copying)}
+                busy={copying === label}
+                onClick={() => void copySnippet(label, snippet)}
+              >
+                <Copy size={14} aria-hidden="true" />
+                {copied === label ? 'Copied' : attempted === label && copyError ? 'Copy failed' : 'Copy'}
+              </Button>
+            </div>
+            {copyFeedback(label)}
+            <pre>{snippet}</pre>
           </div>
-          {copyFeedback('http')}
-          <pre>{localAgentAccessHttpSnippet()}</pre>
-        </div>
-        <div className="settings-snippet">
-          <div className="settings-snippet-heading">
-            <strong>Stdio</strong>
-            <Button
-              variant="ghost"
-              disabled={Boolean(copying)}
-              busy={copying === 'stdio'}
-              onClick={() => void copySnippet('stdio', localAgentAccessStdioSnippet())}
-            >
-              <Copy size={14} aria-hidden="true" />
-              {copied === 'stdio' ? 'Copied' : attempted === 'stdio' && copyError ? 'Copy failed' : 'Copy'}
-            </Button>
-          </div>
-          {copyFeedback('stdio')}
-          <pre>{localAgentAccessStdioSnippet()}</pre>
-        </div>
+        ))}
         <p className="settings-snippet-note">
           Optional skill and rule files are in the documentation. Imnota never writes agent configuration for
           you.

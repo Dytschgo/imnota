@@ -221,9 +221,6 @@
   flex: 1;
   min-width: 180px;
 }
-.hosted-share-success {
-  text-align: left;
-}
 .hosted-share-success > svg {
   color: var(--success);
 }

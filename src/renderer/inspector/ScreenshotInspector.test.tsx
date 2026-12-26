@@ -24,18 +24,26 @@ const shot: ScreenshotRecord = {
   includeInExport: true,
 };
 
+function baseProps() {
+  return {
+    selectedAnnotation: null,
+    onUpdateShot: vi.fn(),
+    onDescriptionChange: vi.fn(),
+    onUndoDescription: vi.fn(),
+    canUndoDescription: false,
+    onChangeAnnotation: vi.fn(),
+    onDeleteAnnotation: vi.fn(),
+    onDuplicate: vi.fn(),
+  };
+}
+
 function renderInspector(selectedAnnotation: Annotation | null, onDeleteAnnotation = vi.fn()) {
   render(
     <ScreenshotInspector
+      {...baseProps()}
+      onDeleteAnnotation={onDeleteAnnotation}
       shot={shot}
       selectedAnnotation={selectedAnnotation}
-      onUpdateShot={vi.fn()}
-      onDescriptionChange={vi.fn()}
-      onUndoDescription={vi.fn()}
-      canUndoDescription={false}
-      onChangeAnnotation={vi.fn()}
-      onDeleteAnnotation={onDeleteAnnotation}
-      onDuplicate={vi.fn()}
     />,
   );
   return onDeleteAnnotation;
@@ -79,16 +87,7 @@ it('edits and removes recorded source info, and explains when it is off', () => 
     app: 'Visual Studio Code',
     windowTitle: 'C:\\Users\\Dylan\\App.tsx - Visual Studio Code',
   };
-  const props = {
-    selectedAnnotation: null,
-    onUpdateShot,
-    onDescriptionChange: vi.fn(),
-    onUndoDescription: vi.fn(),
-    canUndoDescription: false,
-    onChangeAnnotation: vi.fn(),
-    onDeleteAnnotation: vi.fn(),
-    onDuplicate: vi.fn(),
-  };
+  const props = { ...baseProps(), onUpdateShot };
   const { rerender } = render(
     <ScreenshotInspector {...props} shot={{ ...shot, source }} sourceContextEnabled />,
   );
@@ -133,18 +132,13 @@ function numericInspector(kind: Annotation['kind']) {
       <>
         <button onClick={() => setAnnotation(original)}>Undo</button>
         <ScreenshotInspector
+          {...baseProps()}
           shot={shot}
           selectedAnnotation={annotation}
-          onUpdateShot={vi.fn()}
-          onDescriptionChange={vi.fn()}
-          onUndoDescription={vi.fn()}
-          canUndoDescription={false}
           onChangeAnnotation={(patch) => {
             onChange(patch);
             setAnnotation((previous) => ({ ...previous, ...patch }));
           }}
-          onDeleteAnnotation={vi.fn()}
-          onDuplicate={vi.fn()}
         />
       </>
     );
@@ -204,16 +198,7 @@ it.each([
 it('preserves unfinished source fields through autosave rerenders and commits on blur', () => {
   const source = { via: 'capture' as const, capturedAt: '2026-10-10T10:15:00.000Z', app: 'Visual' };
   const onUpdateShot = vi.fn();
-  const props = {
-    selectedAnnotation: null,
-    onUpdateShot,
-    onDescriptionChange: vi.fn(),
-    onUndoDescription: vi.fn(),
-    canUndoDescription: false,
-    onChangeAnnotation: vi.fn(),
-    onDeleteAnnotation: vi.fn(),
-    onDuplicate: vi.fn(),
-  };
+  const props = { ...baseProps(), onUpdateShot };
   const { rerender } = render(<ScreenshotInspector {...props} shot={{ ...shot, source }} />);
   const app = screen.getByLabelText('App');
   fireEvent.focus(app);

@@ -80,12 +80,10 @@ describe('project schema properties', () => {
       fc.property(currentProject(), (project) => {
         const validated = validateProject(project);
         expect(validated).toEqual(project);
-        expect(ids(validated)).toEqual(ids(project));
         // Validation is idempotent, and what is written to project.json reads back identically.
         expect(validateProject(validated)).toEqual(validated);
         const reread = parseProjectFile(JSON.parse(JSON.stringify(validated)));
         expect(reread).toEqual(JSON.parse(JSON.stringify(validated)));
-        expect(ids(reread as ProjectData)).toEqual(ids(project));
       }),
       runs(150),
     );

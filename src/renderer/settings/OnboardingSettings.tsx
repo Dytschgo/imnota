@@ -1,5 +1,5 @@
 import { CheckCircle2, Circle, Play } from 'lucide-react';
-import type { OnboardingPreferences } from './preferences';
+import type { OnboardingPreferences } from '../../shared/preferences';
 import './settings.css';
 
 export interface OnboardingSettingsProps {

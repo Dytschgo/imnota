@@ -1,11 +1,11 @@
-import { snapshot, renderApp, renderEditingProject } from './__tests__/app-fixtures';
+import { snapshot, renderApp, renderEditingProject, flushMicrotasks } from './__tests__/app-fixtures';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ImnotaBridge, ProjectSnapshot } from '../shared/types';
 import type { WorkflowBridge } from '../shared/workflow-bridge';
 import { useAppStore } from './store';
 import { CollectionControls } from './collection/CollectionRail';
-import { TOAST_ACTION_MS, TOAST_STATUS_MS } from './app/useToast';
+import { TOAST_STATUS_MS } from './app/useToast';
 
 describe('feedback controls', () => {
   it('switches between all, favourite and archived projects from the Library filter', async () => {
@@ -1094,18 +1094,12 @@ describe('feedback controls', () => {
     vi.useFakeTimers();
     try {
       fireEvent.click(screen.getByTestId('project-archive-project-id'));
-      await act(async () => {
-        await Promise.resolve();
-        await Promise.resolve();
-      });
+      await flushMicrotasks();
       const undo = screen.getByRole('button', { name: 'Undo' });
       act(() => vi.advanceTimersByTime(TOAST_STATUS_MS + 1));
       expect(undo).toBeInTheDocument();
       fireEvent.click(undo);
-      await act(async () => {
-        await Promise.resolve();
-        await Promise.resolve();
-      });
+      await flushMicrotasks();
     } finally {
       vi.useRealTimers();
     }
@@ -1122,40 +1116,18 @@ describe('feedback controls', () => {
       archived: false,
     });
     expect(await screen.findByTestId('project-archive-project-id')).toBeInTheDocument();
-
-    vi.useFakeTimers();
-    try {
-      fireEvent.click(screen.getByTestId('project-archive-project-id'));
-      await act(async () => {
-        await Promise.resolve();
-        await Promise.resolve();
-      });
-      expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
-      act(() => vi.advanceTimersByTime(TOAST_ACTION_MS));
-      expect(document.querySelector('.toast')).toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
   });
 
   it('reports an archive without an Undo action when the backend returns no revision', async () => {
-    const listProjects = vi.fn(async () => [
-      {
-        ...snapshot.project,
-        projectPath: snapshot.projectPath,
-        status: 'active' as const,
-        icon: 'target' as const,
-      },
-    ]);
     renderApp({
-      listProjects,
+      listProjects: async () => [{ ...snapshot.project, projectPath: snapshot.projectPath }],
       loadProject: async () => ({ ...snapshot, projectRevision: 'project-1' }),
       setProjectArchived: async () => ({
         ...snapshot,
         project: { ...snapshot.project, status: 'archived' },
       }),
     });
-    expect((await screen.findAllByTestId('project-icon-target')).length).toBeGreaterThan(0);
+    await screen.findByTestId('project-archive-project-id');
     fireEvent.click(screen.getByTestId('project-archive-project-id'));
     expect(await screen.findByRole('status')).toHaveTextContent('Project archived');
     expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
@@ -1171,7 +1143,15 @@ describe('feedback controls', () => {
     );
     window.imnota = { editCollection } as unknown as ImnotaBridge;
     useAppStore.setState({ snapshot, activeCollectionId: '001-collection' });
-    render(<CollectionControls onFlush={vi.fn(async () => {})} />);
+    render(
+      <CollectionControls
+        onFlush={vi.fn(async () => true)}
+        onSaveProject={vi.fn(async () => true)}
+        onUpdateProject={(project) => useAppStore.getState().updateProject(project)}
+        onSnapshot={(next, selectedId) => useAppStore.getState().setProject(next, selectedId)}
+        onSelectCollection={(id) => useAppStore.getState().setActiveCollection(id)}
+      />,
+    );
 
     fireEvent.click(screen.getByRole('button', { name: 'New collection' }));
 

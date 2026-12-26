@@ -14,7 +14,7 @@ export const DEFAULT_WORKSPACE_SETTINGS: Readonly<WorkspaceSettings> = {
 /** Top-level `settings.json` keys owned by the preference envelope, not by application settings. */
 const ENVELOPE_KEYS = new Set(['preferences', 'preferenceProfile', 'theme']);
 
-export interface WorkspaceSettingsResult {
+interface WorkspaceSettingsResult {
   settings: WorkspaceSettings;
   /**
    * Top-level keys this build does not define, written by a newer or older build.

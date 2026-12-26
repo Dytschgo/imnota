@@ -6,7 +6,7 @@ import { collectionDisplayName } from '../collection/collection-display-name';
 import { useAppStore, type AppView } from '../store';
 import { SideNav } from './SideNav';
 
-export interface AppShellProps {
+interface AppShellProps {
   children: ReactNode;
   searchShortcut?: string;
   saveState?: 'saved' | 'saving' | 'error';
@@ -26,11 +26,9 @@ export interface AppShellProps {
   onSetProjectPinned?(projectPath: string, pinned: boolean): void | Promise<void>;
   onAbout(): void;
   onDropFiles?(files: FileList): void | Promise<void>;
-  navigationShortcuts?: Partial<
-    Record<'projects' | 'recent' | 'favourites' | 'back' | 'forward' | 'settings', string>
-  >;
+  navigationShortcuts?: Partial<Record<'projects' | 'recent' | 'back' | 'forward' | 'settings', string>>;
   /** Rendered beside About while navigation is open; otherwise in the top bar. */
-  renderUpdateControl?(placement: 'nav' | 'topbar'): ReactNode;
+  renderUpdateControl?(): ReactNode;
 }
 
 export function AppShell({
@@ -92,11 +90,19 @@ export function AppShell({
     if (target) shellRef.current?.querySelector<HTMLButtonElement>(target)?.focus();
     previousView.current = store.view;
   }, [store.navigationOpen, store.view]);
-  const recentCollections = store.recentCollections;
   const activeProjectPath = store.snapshot?.projectPath;
   const activeCollection = store.snapshot?.project.collections.find(
     (collection) => collection.id === store.activeCollectionId,
   );
+  const activeCollectionName = activeCollection
+    ? collectionDisplayName(
+        activeCollection.name,
+        store.snapshot!.projectPath,
+        store
+          .snapshot!.project.collections.filter((other) => other.id !== activeCollection.id)
+          .map((other) => other.name),
+      )
+    : undefined;
   return (
     <div
       ref={shellRef}
@@ -116,7 +122,7 @@ export function AppShell({
         activeProjectPath={activeProjectPath}
         navigationOpen={store.navigationOpen}
         projects={store.projects}
-        recentCollections={recentCollections}
+        recentCollections={store.recentCollections}
         navigationShortcuts={navigationShortcuts}
         view={store.view}
         onAbout={onAbout}
@@ -126,7 +132,7 @@ export function AppShell({
         onSelectProject={onSelectProject}
         onSetProjectPinned={onSetProjectPinned}
         onSetNavigationOpen={(navigationOpen) => store.set({ navigationOpen })}
-        updateControl={store.navigationOpen ? renderUpdateControl?.('nav') : undefined}
+        updateControl={store.navigationOpen ? renderUpdateControl?.() : undefined}
       />
       <main className="main-shell">
         <header className="topbar">
@@ -139,7 +145,7 @@ export function AppShell({
               <PanelLeft size={16} aria-hidden="true" />
             </IconButton>
           )}
-          {!store.navigationOpen && renderUpdateControl?.('topbar')}
+          {!store.navigationOpen && renderUpdateControl?.()}
           <div className="topbar-navigation" aria-label="Navigation history">
             <IconButton
               label="Back"
@@ -173,29 +179,8 @@ export function AppShell({
             {store.snapshot && store.view !== 'settings' && (
               <>
                 <span className="crumb-separator">/</span>
-                <span
-                  className="crumb-current"
-                  title={
-                    activeCollection
-                      ? collectionDisplayName(
-                          activeCollection.name,
-                          store.snapshot!.projectPath,
-                          store
-                            .snapshot!.project.collections.filter((other) => other.id !== activeCollection.id)
-                            .map((other) => other.name),
-                        )
-                      : undefined
-                  }
-                >
-                  {activeCollection
-                    ? collectionDisplayName(
-                        activeCollection.name,
-                        store.snapshot!.projectPath,
-                        store
-                          .snapshot!.project.collections.filter((other) => other.id !== activeCollection.id)
-                          .map((other) => other.name),
-                      )
-                    : 'Collection'}
+                <span className="crumb-current" title={activeCollectionName}>
+                  {activeCollectionName ?? 'Collection'}
                 </span>
                 {saveState && (
                   <span className={`save-state ${saveState}`} data-testid="save-state" role="status">

@@ -1,11 +1,5 @@
-import type { WorkflowBridge, WorkflowError, WorkflowResult } from '../../shared/workflow-bridge';
-import type { ImnotaBridge, ScreenshotRecord } from '../../shared/types';
-
-export type RendererBridge = ImnotaBridge & WorkflowBridge;
-
-export function getRendererBridge(): RendererBridge {
-  return window.imnota as RendererBridge;
-}
+import type { WorkflowError, WorkflowResult } from '../../shared/workflow-bridge';
+import type { ScreenshotRecord } from '../../shared/types';
 
 export class WorkflowRequestError extends Error {
   readonly workflowError: WorkflowError;

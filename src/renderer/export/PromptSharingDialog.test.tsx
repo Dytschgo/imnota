@@ -29,7 +29,6 @@ function bundleRow(overrides: Partial<PromptBundleCardModel> = {}): PromptBundle
     planId: 'plan-before-split',
     bundleNumber: 1,
     pictureNumbers: [1, 2, 3, 4],
-    screenshotCount: 4,
     excludedCount: 0,
     width: 800,
     height: 2400,
@@ -41,8 +40,8 @@ function bundleRow(overrides: Partial<PromptBundleCardModel> = {}): PromptBundle
 
 it('counts excluded items once across splits and hides outdated totals during replanning', () => {
   const bundles = [
-    bundleRow({ pictureNumbers: [1, 2], screenshotCount: 2, textCount: 1, excludedCount: 2 }),
-    bundleRow({ bundleNumber: 2, pictureNumbers: [4], screenshotCount: 1, excludedCount: 2 }),
+    bundleRow({ pictureNumbers: [1, 2], textCount: 1, excludedCount: 2 }),
+    bundleRow({ bundleNumber: 2, pictureNumbers: [4], excludedCount: 2 }),
   ];
   const { rerender } = render(<PromptSharingDialog {...baseProps} bundles={bundles} />);
   expect(screen.getByText('4 items in 2 bundles · 2 excluded')).toBeVisible();
@@ -52,10 +51,7 @@ it('counts excluded items once across splits and hides outdated totals during re
     expect(screen.queryByText(/excluded/)).not.toBeInTheDocument();
   }
   rerender(
-    <PromptSharingDialog
-      {...baseProps}
-      bundles={[bundleRow({ pictureNumbers: [], screenshotCount: 0, textCount: 1 })]}
-    />,
+    <PromptSharingDialog {...baseProps} bundles={[bundleRow({ pictureNumbers: [], textCount: 1 })]} />,
   );
   expect(screen.getByText('1 item')).toBeVisible();
   expect(screen.queryByText(/0 excluded|in 1 bundle/)).not.toBeInTheDocument();
@@ -152,7 +148,6 @@ it.each(['checking', 'planning', 'rendering', 'writing', 'copying'] as const)(
       planId: 'plan-current',
       bundleNumber,
       pictureNumbers: [bundleNumber],
-      screenshotCount: 1,
       excludedCount: 0,
       width: 800,
       height: 600,
@@ -236,7 +231,7 @@ it('shows a useful empty state without offering a misleading copy action', () =>
   );
   expect(screen.getByRole('dialog')).toBeInTheDocument();
   expect(screen.getByText('No screenshots are included. Turn one on first.')).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Copy Bundle' })).not.toBeInTheDocument();
+  expect(screen.queryByTestId('copy-bundle-1')).not.toBeInTheDocument();
 });
 
 it('reports typed progress, offers cancellation, and avoids receiver-detection claims', () => {
@@ -250,7 +245,7 @@ it('reports typed progress, offers cancellation, and avoids receiver-detection c
     />,
   );
   expect(screen.getByRole('status')).toHaveTextContent('Rendering Bundle 2 of 4');
-  expect(screen.queryByText('No prompt bundle to share')).not.toBeInTheDocument();
+  expect(screen.queryByText('Nothing to export yet')).not.toBeInTheDocument();
   expect(screen.queryByText(/Reading the saved collection|Choose a bundle to copy/)).not.toBeInTheDocument();
   // Rendering is not a completed fraction: the bar is indeterminate, with no percentage.
   expect(screen.getByRole('progressbar')).not.toHaveAttribute('value');
@@ -263,10 +258,7 @@ it('reports typed progress, offers cancellation, and avoids receiver-detection c
 
 it('only offers picture copy help when images are available', () => {
   const { rerender } = render(
-    <PromptSharingDialog
-      {...baseProps}
-      bundles={[bundleRow({ pictureNumbers: [], screenshotCount: 0, textCount: 1 })]}
-    />,
+    <PromptSharingDialog {...baseProps} bundles={[bundleRow({ pictureNumbers: [], textCount: 1 })]} />,
   );
   expect(screen.queryByText('Copy help')).not.toBeInTheDocument();
   expect(screen.queryByText(/PNG separately/)).not.toBeInTheDocument();
@@ -317,33 +309,13 @@ it('reports completed exports at 100% regardless of the last bundle number', () 
   expect(screen.getByRole('status')).not.toHaveTextContent(/preparing/i);
 });
 
-it('shows repeat copying without a generation percentage', () => {
-  render(
-    <PromptSharingDialog
-      {...baseProps}
-      bundles={[]}
-      progress={{ phase: 'copying', bundleNumber: 1, totalBundles: 4, message: 'Copying Bundle 1' }}
-      onCancel={vi.fn()}
-    />,
-  );
+it.each([
+  { phase: 'copying', bundleNumber: 1, totalBundles: 4, message: 'Copying Bundle 1' },
+  { phase: 'checking', message: 'Loading saved bundles' },
+] as const)('shows $phase without generation progress', (progress) => {
+  render(<PromptSharingDialog {...baseProps} bundles={[]} progress={progress} onCancel={vi.fn()} />);
 
-  expect(screen.getByRole('status')).toHaveTextContent('Copying Bundle 1');
-  expect(screen.getByRole('status')).not.toHaveTextContent(/preparing|%/i);
-  expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
-  expect(screen.getByTestId('prompt-sharing-dialog')).toHaveAttribute('aria-busy', 'true');
-});
-
-it('shows saved-bundle validation without generation progress', () => {
-  render(
-    <PromptSharingDialog
-      {...baseProps}
-      bundles={[]}
-      progress={{ phase: 'checking', message: 'Loading saved bundles' }}
-      onCancel={vi.fn()}
-    />,
-  );
-
-  expect(screen.getByRole('status')).toHaveTextContent('Loading saved bundles');
+  expect(screen.getByRole('status')).toHaveTextContent(progress.message);
   expect(screen.getByRole('status')).not.toHaveTextContent(/preparing|%/i);
   expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
   expect(screen.getByTestId('prompt-sharing-dialog')).toHaveAttribute('aria-busy', 'true');
@@ -412,7 +384,6 @@ it.each([false, true])(
           artifactSessionId: 'session-current',
           bundleNumber: 1,
           pictureNumbers: [1],
-          screenshotCount: 1,
           excludedCount: 0,
           width: 1280,
           height: 800,
@@ -492,7 +463,6 @@ it('shows a failure once, with technical details and a Rebuild bundles action', 
     artifactSessionId: 'session-1',
     bundleNumber: 1,
     pictureNumbers: [1],
-    screenshotCount: 1,
     excludedCount: 0,
     width: 800,
     height: 600,
@@ -530,7 +500,6 @@ const recoveryBundle = {
   planId: 'plan-recovery',
   bundleNumber: 1,
   pictureNumbers: [1],
-  screenshotCount: 1,
   excludedCount: 0,
   width: 800,
   height: 600,

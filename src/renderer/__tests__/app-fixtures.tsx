@@ -2,11 +2,12 @@ import { setReloadProtection } from '../app/reload-guard';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, vi } from 'vitest';
 import { Profiler, type ProfilerOnRenderCallback } from 'react';
-import type { ImnotaBridge, ProjectSnapshot } from '../../shared/types';
+import type { ImnotaBridge, ProjectSnapshot, ScreenshotRecord } from '../../shared/types';
 import type { WorkflowBridge } from '../../shared/workflow-bridge';
 import { DEFAULT_PREFERENCE_SETTINGS } from '../../shared/preferences';
 import { useAppStore } from '../store';
 import App from '../App';
+import { CANVAS_COMMAND_EVENT, type CanvasCommand } from '../canvas/commands';
 
 // Import these fixtures before App in feature tests so Vitest registers the canvas mock first.
 const annotationCanvasSpy = vi.hoisted(() => vi.fn());
@@ -33,6 +34,7 @@ afterEach(() => {
     search: '',
     rightPanelOpen: true,
     recentCollections: [],
+    settings: { ...useAppStore.getState().settings, confirmBeforeDeletion: true },
   });
   if (navigatorPlatformDescriptor) Object.defineProperty(navigator, 'platform', navigatorPlatformDescriptor);
   else Reflect.deleteProperty(navigator, 'platform');
@@ -70,11 +72,6 @@ export const snapshot: ProjectSnapshot = {
   },
 };
 
-export function addMenuItem(name: RegExp): HTMLElement {
-  fireEvent.click(screen.getByTestId('add-item-trigger'));
-  return screen.getByRole('menuitem', { name });
-}
-
 export function takeDelayedScreenshot(seconds: 3 | 5): void {
   fireEvent.click(screen.getByTestId('add-item-trigger'));
   fireEvent.click(screen.getByRole('menuitemradio', { name: `Capture after ${seconds} seconds` }));
@@ -82,8 +79,36 @@ export function takeDelayedScreenshot(seconds: 3 | 5): void {
 }
 
 export function pasteFromAddMenu(): void {
-  fireEvent.click(addMenuItem(/^Paste from clipboard/));
+  fireEvent.click(screen.getByTestId('add-item-trigger'));
+  fireEvent.click(screen.getByRole('menuitem', { name: /^Paste from clipboard/ }));
 }
+
+export function flushMicrotasks() {
+  return act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+export function captureCanvasCommands(): CanvasCommand[] {
+  const canvasProps = annotationCanvasSpy.mock.calls.at(-1)?.[0] as {
+    stageRef: { current: { container(): HTMLElement } | null };
+  };
+  const container = document.createElement('div');
+  canvasProps.stageRef.current = { container: () => container };
+  const commands: CanvasCommand[] = [];
+  container.addEventListener(CANVAS_COMMAND_EVENT, (event) => {
+    commands.push((event as CustomEvent<CanvasCommand>).detail);
+  });
+  return commands;
+}
+
+export const screenshotContent: ImnotaBridge['loadScreenshotContent'] = async () => ({
+  image: { filename: 'screen.png', dataUrl: '', width: 100, height: 100 },
+  annotations: [],
+  description: 'Original note',
+  contentRevision: 'a'.repeat(64),
+});
 
 export let changeViewport: (narrow: boolean) => void;
 
@@ -135,7 +160,6 @@ export function renderApp(
         platform: 'windows',
         performanceClass: 'standard',
         reducedEffectsRecommended: false,
-        reasons: [],
       },
     }),
     getNativeCapabilities: async () => ({
@@ -194,6 +218,24 @@ export function renderApp(
   );
 }
 
+export const screenshot: ScreenshotRecord = {
+  id: 'shot',
+  collectionId: '001-collection',
+  originalFilename: 'screen.png',
+  storedFilename: 'screen.png',
+  title: 'Screen',
+  description: 'Original note',
+  position: 0,
+  createdAt: snapshot.project.createdAt,
+  updatedAt: snapshot.project.updatedAt,
+  priority: 'medium',
+  annotationFile: 'collections/001-collection/annotations/screen.png.json',
+  descriptionFile: 'collections/001-collection/descriptions/screen.png.md',
+  originalWidth: 100,
+  originalHeight: 100,
+  includeInExport: true,
+};
+
 export async function renderEditingProject(
   overrides: Partial<ImnotaBridge & WorkflowBridge> = {},
   narrowViewport = false,
@@ -202,25 +244,7 @@ export async function renderEditingProject(
     ...snapshot,
     project: {
       ...snapshot.project,
-      screenshots: [
-        {
-          id: 'shot',
-          collectionId: '001-collection',
-          originalFilename: 'screen.png',
-          storedFilename: 'screen.png',
-          title: 'Screen',
-          description: 'Original note',
-          position: 0,
-          createdAt: snapshot.project.createdAt,
-          updatedAt: snapshot.project.updatedAt,
-          priority: 'medium',
-          annotationFile: 'collections/001-collection/annotations/screen.png.json',
-          descriptionFile: 'collections/001-collection/descriptions/screen.png.md',
-          originalWidth: 100,
-          originalHeight: 100,
-          includeInExport: true,
-        },
-      ],
+      screenshots: [{ ...screenshot }],
     },
   };
   const save = vi.fn<ImnotaBridge['saveScreenshotContent']>(async (input) => ({
@@ -239,12 +263,7 @@ export async function renderEditingProject(
   renderApp(
     {
       saveScreenshotContent: save,
-      loadScreenshotContent: async () => ({
-        image: { filename: 'screen.png', dataUrl: '', width: 100, height: 100 },
-        annotations: [],
-        description: 'Original note',
-        contentRevision: 'a'.repeat(64),
-      }),
+      loadScreenshotContent: screenshotContent,
       ...overrides,
     },
     narrowViewport,

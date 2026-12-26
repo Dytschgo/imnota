@@ -2,26 +2,23 @@ import { annotationMarkListItems } from './annotation-marks';
 import { sourceMarkdownLines, type ScreenshotSource } from './source-context';
 import { pictureSourceSizeLine } from './markdown';
 import { textAnnotationReferences } from './annotation-order';
-import { screenshotHasRedaction, visibleTextMarkdownLines } from './screenshot-ocr';
-import type { Annotation } from './types';
-import type { ScreenshotComparison } from './types';
+import { screenshotHasRedaction } from './screenshot-ocr';
+import type { Annotation, Priority, ScreenshotComparison } from './types';
 import { comparisonRole, comparisonSummary } from './screenshot-comparison';
 
-export type PromptPriority = 'low' | 'medium' | 'high';
-export type PromptVisualKind = 'screenshot' | 'drawing';
-export type PromptAnnotationInput = Annotation;
+type PromptVisualKind = 'screenshot' | 'drawing';
 export interface PromptScreenshotInput {
   id: string;
   position: number;
   title: string;
   originalFilename: string;
   description: string;
-  priority: PromptPriority;
+  priority: Priority;
   includeInExport: boolean;
   nativeWidth: number;
   nativeHeight: number;
   contentRevision: string;
-  annotations: readonly PromptAnnotationInput[];
+  annotations: readonly Annotation[];
   visibleText?: string;
   /** Recorded capture/import source, written under the picture heading. */
   source?: ScreenshotSource;
@@ -63,13 +60,12 @@ export interface MeasuredPromptScreenshot {
   width: number;
   height: number;
   estimatedPngCharacters?: number;
-  dataUrl?: string;
 }
-export interface PromptTextNote {
+interface PromptTextNote {
   number: number;
   text: string;
 }
-export interface PromptBundlePicture {
+interface PromptBundlePicture {
   screenshotId: string;
   pictureNumber: number;
   kind: PromptVisualKind;
@@ -77,35 +73,22 @@ export interface PromptBundlePicture {
   comparisonRole?: string;
   originalFilename: string;
   description: string;
-  priority: PromptPriority;
+  priority: Priority;
   contentRevision: string;
   notes: PromptTextNote[];
   marks: string[];
   visibleText?: string;
   source?: ScreenshotSource;
-  sourceFilename?: string;
   estimatedPngCharacters?: number;
-  dataUrl?: string;
   width: number;
   height: number;
   nativeWidth: number;
   nativeHeight: number;
 }
-export interface PromptBundleText {
-  itemId: string;
-  markdown: string;
-  contentRevision: string;
-}
-export type PromptBundleEntry =
+type PromptBundleEntry =
   | { kind: 'visual'; itemId: string }
   | { kind: 'text'; itemId: string; markdown: string; contentRevision: string };
-export interface PromptBundleLayoutOptions {
-  outerMargin: number;
-  labelHeight: number;
-  labelGap: number;
-  pictureGap: number;
-}
-export interface PromptBundleLayoutItem {
+interface PromptBundleLayoutItem {
   screenshotId: string;
   pictureNumber: number;
   x: number;
@@ -114,12 +97,12 @@ export interface PromptBundleLayoutItem {
   width: number;
   height: number;
 }
-export interface PromptBundleLayout {
+interface PromptBundleLayout {
   width: number;
   height: number;
   items: PromptBundleLayoutItem[];
 }
-export interface PromptBundleLimits {
+interface PromptBundleLimits {
   maxEdge: number;
   maxPixels: number;
   maxEstimatedPngCharacters: number;
@@ -130,11 +113,9 @@ export interface PromptBundle {
   number: number;
   total: number;
   pictures: PromptBundlePicture[];
-  textItems: PromptBundleText[];
+  textItems: Extract<PromptBundleEntry, { kind: 'text' }>[];
   entries: PromptBundleEntry[];
   pictureNumbers: number[];
-  excludedPictureNumbers: number[];
-  excludedCount: number;
   excludedVisuals: Array<{ number: number; kind: PromptVisualKind }>;
   excludedTextCount: number;
   markdown: string;
@@ -148,7 +129,6 @@ export interface PromptBundle {
 }
 export interface PromptBundlePlan {
   kind: 'ready';
-  collectionId: string;
   collectionName: string;
   overallContext: string;
   bundles: PromptBundle[];
@@ -157,20 +137,18 @@ export interface PromptBundleNoContent {
   kind: 'no-content';
   message: string;
 }
-export type PromptBundlePlanResult = PromptBundlePlan | PromptBundleNoContent;
+type PromptBundlePlanResult = PromptBundlePlan | PromptBundleNoContent;
 export interface PromptBundleProgress {
   phase: 'checking' | 'planning' | 'rendering' | 'writing' | 'copying' | 'complete' | 'cancelled' | 'error';
   bundleNumber?: number;
   totalBundles?: number;
   message?: string;
 }
-export interface PlanPromptBundleOptions {
+interface PlanPromptBundleOptions {
   limits?: Partial<PromptBundleLimits>;
-  layout?: Partial<PromptBundleLayoutOptions>;
   breakBeforeScreenshotIds?: ReadonlySet<string>;
-  markdownIdentity?: PromptBundleMarkdownIdentity;
 }
-export interface PromptBundleMarkdownIdentity {
+interface PromptBundleMarkdownIdentity {
   setName: string;
 }
 export const DEFAULT_PROMPT_BUNDLE_LIMITS: PromptBundleLimits = {
@@ -179,7 +157,7 @@ export const DEFAULT_PROMPT_BUNDLE_LIMITS: PromptBundleLimits = {
   maxEstimatedPngCharacters: 32_000_000,
   encodedSizeHeadroom: 1.15,
 };
-export const DEFAULT_PROMPT_BUNDLE_LAYOUT: PromptBundleLayoutOptions = {
+const DEFAULT_PROMPT_BUNDLE_LAYOUT = {
   outerMargin: 32,
   labelHeight: 36,
   labelGap: 12,
@@ -192,10 +170,6 @@ function positiveInteger(value: number, label: string): number {
   if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${label} must be a positive integer.`);
   return value;
 }
-function nonnegativeInteger(value: number, label: string): number {
-  if (!Number.isSafeInteger(value) || value < 0) throw new Error(`${label} must be a non-negative integer.`);
-  return value;
-}
 function cleanHeading(value: string, fallback: string): string {
   return value.replace(/[\r\n]+/g, ' ').trim() || fallback;
 }
@@ -203,7 +177,7 @@ function normalized(value: string): string {
   return value.replace(/\r\n?/g, '\n');
 }
 
-export function mapPromptTextNotes(annotations: readonly PromptAnnotationInput[]): PromptTextNote[] {
+export function mapPromptTextNotes(annotations: readonly Annotation[]): PromptTextNote[] {
   return textAnnotationReferences(annotations).map(({ annotation, noteNumber }) => ({
     number: noteNumber,
     text: normalized(annotation.text ?? ''),
@@ -212,19 +186,14 @@ export function mapPromptTextNotes(annotations: readonly PromptAnnotationInput[]
 
 export function calculatePromptBundleLayout(
   pictures: readonly Pick<PromptBundlePicture, 'screenshotId' | 'pictureNumber' | 'width' | 'height'>[],
-  overrides: Partial<PromptBundleLayoutOptions> = {},
 ): PromptBundleLayout {
-  const options = { ...DEFAULT_PROMPT_BUNDLE_LAYOUT, ...overrides };
-  nonnegativeInteger(options.outerMargin, 'Outer margin');
-  positiveInteger(options.labelHeight, 'Label height');
-  nonnegativeInteger(options.labelGap, 'Label gap');
-  nonnegativeInteger(options.pictureGap, 'Picture gap');
+  const options = DEFAULT_PROMPT_BUNDLE_LAYOUT;
   if (!pictures.length) return { width: 0, height: 0, items: [] };
   const widest = Math.max(...pictures.map((picture) => positiveInteger(picture.width, 'Picture width')));
   const width = widest + options.outerMargin * 2;
   let y = options.outerMargin;
   const items = pictures.map((picture, index) => {
-    const pictureWidth = positiveInteger(picture.width, 'Picture width');
+    const pictureWidth = picture.width;
     const pictureHeight = positiveInteger(picture.height, 'Picture height');
     const item = {
       screenshotId: picture.screenshotId,
@@ -249,11 +218,7 @@ function estimatePngCharacters(pictures: readonly PromptBundlePicture[], headroo
   if (!Number.isFinite(headroom) || headroom < 1)
     throw new Error('Encoded-size headroom must be at least 1.');
   return Math.ceil(
-    pictures.reduce(
-      (total, picture) => total + (picture.estimatedPngCharacters ?? picture.dataUrl?.length ?? 0),
-      0,
-    ) *
-      headroom +
+    pictures.reduce((total, picture) => total + (picture.estimatedPngCharacters ?? 0), 0) * headroom +
       (pictures.length ? 4096 : 0),
   );
 }
@@ -265,8 +230,8 @@ function fitsClipboard(layout: PromptBundleLayout, estimate: number, limits: Pro
     estimate <= limits.maxEstimatedPngCharacters
   );
 }
-function visualLabel(picture: PromptBundlePicture): string {
-  return `${picture.kind === 'drawing' ? 'Drawing' : 'Picture'} ${picture.pictureNumber}`;
+function visualLabel(kind: PromptVisualKind | undefined, number: number): string {
+  return `${kind === 'drawing' ? 'Drawing' : 'Picture'} ${number}`;
 }
 
 function appendCollectionDetails(
@@ -275,9 +240,7 @@ function appendCollectionDetails(
   overallContext: string,
   target: 'bundle' | 'overview',
 ): void {
-  const excluded = bundle.excludedVisuals.map(
-    (visual) => `${visual.kind === 'drawing' ? 'Drawing' : 'Picture'} ${visual.number}`,
-  );
+  const excluded = bundle.excludedVisuals.map((visual) => visualLabel(visual.kind, visual.number));
   const count = bundle.excludedTextCount;
   if (count) excluded.push(`${count} text block${count === 1 ? '' : 's'}`);
   if (excluded.length) lines.push(`Excluded: ${excluded.join(', ')}`, '');
@@ -307,7 +270,7 @@ function appendEntries(lines: string[], bundle: PromptBundle, target: 'bundle' |
     }
     const picture = visualById.get(entry.itemId);
     if (!picture) continue;
-    const label = visualLabel(picture);
+    const label = visualLabel(picture.kind, picture.pictureNumber);
     lines.push(`${heading} ${label} — ${cleanHeading(picture.title, picture.originalFilename)}`, '');
     if (picture.kind === 'screenshot') {
       const details = [`Priority: ${picture.priority[0].toUpperCase()}${picture.priority.slice(1)}`];
@@ -324,13 +287,12 @@ function appendEntries(lines: string[], bundle: PromptBundle, target: 'bundle' |
     for (const note of picture.notes)
       lines.push(`${heading}# ${label} / Note ${note.number}`, '', note.text, '');
     if (picture.marks.length) lines.push(`${heading}# ${label} / Marks`, '', ...picture.marks, '');
-    if (picture.visibleText)
-      lines.push(...visibleTextMarkdownLines(picture.visibleText, heading === '###' ? 4 : 3));
+    if (picture.visibleText) lines.push(`${heading}# Visible text`, '', picture.visibleText, '');
   }
 }
 
 export function markdownForBundle(
-  collection: PromptCollectionInput,
+  collection: Pick<PromptCollectionInput, 'collectionName' | 'overallContext'>,
   bundle: PromptBundle,
   identity?: PromptBundleMarkdownIdentity,
 ): string {
@@ -384,10 +346,8 @@ function resolveRendered(
   measured: ReadonlyMap<string, MeasuredPromptScreenshot>,
 ): PromptBundlePicture {
   const rendered = measured.get(item.id);
-  const label = item.kind === 'drawing' ? `Drawing ${number}` : `Picture ${number}`;
+  const label = visualLabel(item.kind, number);
   if (!rendered) throw new Error(`Measured visual is missing for ${label}.`);
-  if (rendered.dataUrl !== undefined && !rendered.dataUrl.startsWith('data:image/png;base64,'))
-    throw new Error(`Rendered visual for ${label} is not a PNG data URL.`);
   positiveInteger(rendered.width, `${label} width`);
   positiveInteger(rendered.height, `${label} height`);
   if (
@@ -414,9 +374,7 @@ function resolveRendered(
         }),
     visibleText: screenshotVisibleText(item),
     ...(item.kind !== 'drawing' && item.source ? { source: item.source } : {}),
-    sourceFilename: drawing ? item.sourceFilename : undefined,
     estimatedPngCharacters: rendered.estimatedPngCharacters,
-    dataUrl: rendered.dataUrl,
     width: rendered.width,
     height: rendered.height,
     nativeWidth: item.nativeWidth,
@@ -453,9 +411,6 @@ export function planPromptBundles(
   const visualNumbers = new Map<string, number>();
   let visualCount = 0;
   for (const item of ordered) if (item.kind !== 'text') visualNumbers.set(item.id, ++visualCount);
-  const excludedPictureNumbers = ordered
-    .filter((item) => item.kind !== 'text' && !item.includeInExport)
-    .map((item) => visualNumbers.get(item.id)!);
   const excludedVisuals = ordered
     .filter((item) => item.kind !== 'text' && !item.includeInExport)
     .map((item) => ({
@@ -483,7 +438,7 @@ export function planPromptBundles(
     const picture = resolveRendered(item, visualNumbers.get(item.id)!, measured);
     picture.comparisonRole = comparisonRole(collection.comparison, item.id);
     const candidate = [...current.pictures, picture];
-    const layout = calculatePromptBundleLayout(candidate, options.layout);
+    const layout = calculatePromptBundleLayout(candidate);
     const estimate = estimatePngCharacters(candidate, limits.encodedSizeHeadroom);
     if (current.pictures.length && !fitsClipboard(layout, estimate, limits)) {
       finalize();
@@ -493,24 +448,18 @@ export function planPromptBundles(
   }
   finalize();
   const bundles = groups.map((group, index): PromptBundle => {
-    const layout = calculatePromptBundleLayout(group.pictures, options.layout);
+    const layout = calculatePromptBundleLayout(group.pictures);
     const estimatedPngCharacters = estimatePngCharacters(group.pictures, limits.encodedSizeHeadroom);
     const clipboardSafe = !group.pictures.length || fitsClipboard(layout, estimatedPngCharacters, limits);
     const bundle: PromptBundle = {
       number: index + 1,
       total: groups.length,
       pictures: group.pictures,
-      textItems: group.entries
-        .filter((entry): entry is Extract<PromptBundleEntry, { kind: 'text' }> => entry.kind === 'text')
-        .map((entry) => ({
-          itemId: entry.itemId,
-          markdown: entry.markdown,
-          contentRevision: entry.contentRevision,
-        })),
+      textItems: group.entries.filter(
+        (entry): entry is Extract<PromptBundleEntry, { kind: 'text' }> => entry.kind === 'text',
+      ),
       entries: group.entries,
       pictureNumbers: group.pictures.map((picture) => picture.pictureNumber),
-      excludedPictureNumbers,
-      excludedCount: excludedPictureNumbers.length,
       excludedVisuals,
       excludedTextCount,
       markdown: '',
@@ -527,12 +476,11 @@ export function planPromptBundles(
       delivery: clipboardSafe ? 'clipboard' : 'file-only',
       warning: clipboardSafe ? undefined : FILE_ONLY_WARNING,
     };
-    bundle.markdown = markdownForBundle(collection, bundle, options.markdownIdentity);
+    bundle.markdown = markdownForBundle(collection, bundle);
     return bundle;
   });
   return {
     kind: 'ready',
-    collectionId: collection.collectionId,
     collectionName: collection.collectionName,
     overallContext: collection.overallContext,
     bundles,
@@ -543,18 +491,12 @@ export function applyPromptBundleMarkdownIdentity(
   plan: PromptBundlePlan,
   identity: PromptBundleMarkdownIdentity,
 ): PromptBundlePlan {
-  const collection: PromptCollectionInput = {
-    collectionId: plan.collectionId,
-    collectionName: plan.collectionName,
-    overallContext: plan.overallContext,
-    screenshots: [],
-  };
   return {
     ...plan,
     bundles: plan.bundles.map((bundle) => ({
       ...bundle,
       reference: `${identity.setName} - ${String(bundle.number).padStart(2, '0')}`,
-      markdown: markdownForBundle(collection, bundle, identity),
+      markdown: markdownForBundle(plan, bundle, identity),
     })),
   };
 }

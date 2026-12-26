@@ -65,7 +65,7 @@ const contentItemBaseSchema = z.object({
   updatedAt: z.string(),
 });
 
-export const drawingRecordSchema = contentItemBaseSchema.extend({
+const drawingRecordSchema = contentItemBaseSchema.extend({
   kind: z.literal('drawing'),
   title: z.string().max(500),
   description: z.string().max(100_000).optional().default(''),
@@ -79,7 +79,7 @@ export const drawingRecordSchema = contentItemBaseSchema.extend({
   originalHeight: z.number().int().positive().max(16_384),
 });
 
-export const textBlockRecordSchema = contentItemBaseSchema.extend({
+const textBlockRecordSchema = contentItemBaseSchema.extend({
   kind: z.literal('text'),
   markdownFilename: filenameSchema.refine((value) => value.endsWith('.md'), {
     message: 'Text content must be a Markdown filename.',
@@ -148,7 +148,7 @@ const projectV4Schema = z.object({
 export const projectSchema = z.discriminatedUnion('schemaVersion', [projectV3Schema, projectV4Schema]);
 
 const legacyReference = z.string().min(1);
-export const legacyScreenshotSchema = z.object({
+const legacyScreenshotSchema = z.object({
   roundId: filenameSchema.default('001-first-feedback'),
   id: z.string().min(1),
   originalFilename: z.string(),

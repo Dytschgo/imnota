@@ -23,8 +23,7 @@ import type { ShortcutPlatform } from '../../shared/shortcuts';
 import { copyVariantLabels } from './copy-variant-labels';
 import './prompt-bundles.css';
 
-export type PromptBundleCardState =
-  'idle' | 'preparing' | 'writing' | 'copying' | 'copied' | 'cancelled' | 'error';
+export type PromptBundleCardState = 'idle' | 'writing' | 'copying' | 'copied' | 'error';
 
 export type PromptDeliveryOutcome =
   'combined' | 'markdown' | 'image' | 'paths' | 'terminal' | 'files' | 'opened';
@@ -49,7 +48,6 @@ export interface PromptBundleCardModel {
   artifactSessionId?: string;
   bundleNumber: number;
   pictureNumbers: readonly number[];
-  screenshotCount: number;
   textCount?: number;
   /** Collection-wide, shared by every bundle in this plan. */
   excludedCount: number;
@@ -87,10 +85,7 @@ export interface PromptBundleCardProps {
   defaultCopyVariant?: WindowsCopyVariantId;
   onCopyFresh(request: PromptBundleActionRequest): void | Promise<void>;
   onCopyVariant?(request: PromptBundleActionRequest, variant: WindowsCopyVariantId): void | Promise<void>;
-  onSelectCopyVariant?(
-    request: PromptBundleActionRequest,
-    variant: WindowsCopyVariantId,
-  ): void | Promise<void>;
+  onSelectCopyVariant?(variant: WindowsCopyVariantId): void | Promise<void>;
   onPrepareFreshFiles(request: PromptBundleActionRequest): void | Promise<void>;
   onCopyMarkdown?(request: PromptBundleActionRequest): void | Promise<void>;
   onCopyImage?(request: PromptBundleActionRequest): void | Promise<void>;
@@ -102,7 +97,7 @@ export interface PromptBundleCardProps {
   onAgentHandoff?(request: PromptBundleActionRequest): void | Promise<void>;
 }
 
-const busyStates: readonly PromptBundleCardState[] = ['preparing', 'writing', 'copying'];
+const busyStates: readonly PromptBundleCardState[] = ['writing', 'copying'];
 /** Long enough for the success ring to finish one lap and fade. */
 export const COPY_CELEBRATION_MS = 2200;
 
@@ -137,7 +132,7 @@ function useCopyCelebration({ state, outcome, opened, error, planId, copyRevisio
   return celebrating && ['idle', 'copied'].includes(state) && !failed && !opened;
 }
 
-function requestFor(bundle: PromptBundleCardModel): PromptBundleActionRequest {
+export function requestFor(bundle: PromptBundleCardModel): PromptBundleActionRequest {
   return {
     planId: bundle.planId,
     artifactSessionId: bundle.artifactSessionId,
@@ -208,14 +203,13 @@ export function PromptBundleCard({
     primaryVariant === 'rich' ? onCopyFresh(request) : onCopyVariant?.(request, primaryVariant);
   const variantLabels = copyVariantLabels(platform);
   const dialog = optionsRef.current?.closest<HTMLElement>('[role="dialog"]');
-  const menuPortal = dialog ?? (typeof document === 'undefined' ? undefined : document.body);
+  const menuPortal = dialog ?? document.body;
 
   // Keep the row mounted to observe direct-copy outcomes across plan replacement,
   // but discard the old plan's transient menu just as a remount used to do.
   useLayoutEffect(() => {
     if (menuRef.current?.contains(document.activeElement)) restoreFocusAfterOption.current = true;
     setOptionsOpen(false);
-    setMenuPosition(undefined);
   }, [bundle.planId]);
 
   useLayoutEffect(() => {
@@ -352,7 +346,6 @@ export function PromptBundleCard({
   return (
     <article
       data-testid="prompt-bundle-card"
-      data-bundle-number={bundle.bundleNumber}
       data-state={bundle.state}
       data-active={active || undefined}
       data-tone={tone}
@@ -402,14 +395,14 @@ export function PromptBundleCard({
           <dl className="prompt-bundle-facts">
             {bundle.width > 0 && bundle.height > 0 && (
               <div>
-                <dt>Canvas</dt>
+                <dt className="sr-only">Canvas</dt>
                 <dd>
                   {bundle.width} × {bundle.height}
                 </dd>
               </div>
             )}
             <div>
-              <dt>Size</dt>
+              <dt className="sr-only">Size</dt>
               <dd>{formatBytes(bundle.estimatedBytes)}</dd>
             </div>
           </dl>
@@ -520,7 +513,6 @@ export function PromptBundleCard({
             <ChevronDown size={14} aria-hidden="true" />
           </Button>
           {optionsOpen &&
-            menuPortal &&
             createPortal(
               <div
                 ref={menuRef}
@@ -545,7 +537,7 @@ export function PromptBundleCard({
                       aria-label={variantLabels[variant].label}
                       aria-current={primaryVariant === variant ? 'true' : undefined}
                       disabled={!onSelectCopyVariant}
-                      onClick={() => runOption(() => onSelectCopyVariant?.(request, variant))}
+                      onClick={() => runOption(() => onSelectCopyVariant?.(variant))}
                     >
                       {primaryVariant === variant ? (
                         <Check size={14} aria-hidden="true" />

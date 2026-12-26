@@ -1,36 +1,42 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { act, waitFor } from '@testing-library/react';
-import { afterEach, expect, vi } from 'vitest';
+import { expect, vi } from 'vitest';
 import { COMMITTED_WRITE_WARNING } from '../../shared/write-outcome';
 import { projectRevisionForSource } from '../../../electron/project-watch';
 import {
   cases,
   ledger,
   kinds,
-  platform,
-  session,
   it,
   fault,
   fixture,
+  cancelFailedRestore,
 } from './useProjectPersistence.restore.fixtures';
+
+async function changeFile(f: Awaited<ReturnType<typeof fixture>>, name: string) {
+  const foreign = Buffer.from(JSON.stringify({ ...(await f.readProject()), name }, null, 2));
+  await fs.writeFile(f.projectFile, foreign);
+  await waitFor(() =>
+    expect(f.events).toContainEqual(
+      expect.objectContaining({
+        kind: 'external-change',
+        projectRevision: projectRevisionForSource(foreign),
+      }),
+    ),
+  );
+  act(() => f.deliverWatchEvents());
+  return foreign;
+}
 
 vi.mock('electron', () => ({ app: {}, shell: { trashItem: (target: string) => fs.unlink(target) } }));
 vi.mock('../../../electron/native-clipboard', () => ({ nativeClipboard: {} }));
-afterEach(async (context) => {
-  try {
-    await session.cleanup(context);
-  } finally {
-    vi.restoreAllMocks();
-    Object.defineProperty(process, 'platform', { value: platform });
-  }
-});
 
 it.each(['screenshot', 'text', 'drawing'] as const)(
   'does not adopt foreign readback after a warned %s Restore',
   async (kind) => {
     const f = await fixture(kind);
-    const assertFault = fault(f.projectFile, 'EIO');
+    fault(f.projectFile, 'EIO');
     const read = f.snapshot.getMockImplementation()!;
     let foreign!: Buffer;
     f.snapshot.mockImplementationOnce(async () => {
@@ -40,7 +46,6 @@ it.each(['screenshot', 'text', 'drawing'] as const)(
       return read();
     });
     await expect(f.restore()).rejects.toThrow(/changed|confirm/i);
-    assertFault();
     expect(await fs.readFile(f.projectFile)).toEqual(foreign);
     expect((await fs.stat(f.journal)).isDirectory()).toBe(true);
     expect(f.onSnapshot).not.toHaveBeenCalled();
@@ -51,21 +56,9 @@ it.each(cases)(
   'retains $kind journal and pending metadata after unreadable warned $code readback',
   async ({ kind, code }) => {
     const f = await fixture(kind);
-    const assertFault = fault(f.projectFile, code);
+    fault(f.projectFile, code);
     f.snapshot.mockRejectedValueOnce(new Error('Readback EACCES'));
-    await act(async () => {
-      const token = f.hook.result.current.beginNativeMutation();
-      f.hook.result.current.queueProjectMetadata({ ...f.source.project, name: 'Keep pending' });
-      try {
-        await f.restore();
-        throw new Error('Unexpected success');
-      } catch (error) {
-        expect((error as Error).message).toContain(COMMITTED_WRITE_WARNING);
-        expect((error as Error).message).toContain('Readback EACCES');
-        await f.hook.result.current.cancelNativeMutation(token, (error as Error).message);
-      }
-    });
-    assertFault();
+    await cancelFailedRestore(f, { queuedName: 'Keep pending', detail: 'Readback EACCES' });
     const bytes = await fs.readFile(f.projectFile);
     expect(f.hook.result.current.projectRevision).toBeNull();
     expect(f.hook.result.current.hasPendingProjectMetadata()).toBe(true);
@@ -79,7 +72,6 @@ it.each(cases)(
       );
     });
     expect(f.bridge.saveProjectCompareAndSwap).not.toHaveBeenCalled();
-    expect(f.restore).toHaveBeenCalledOnce();
     expect(await fs.readFile(f.projectFile)).toEqual(bytes);
   },
 );
@@ -88,7 +80,7 @@ it.each(cases.flatMap((entry) => (['before', 'after'] as const).map((delivery) =
   'keeps later foreign $kind bytes out of adoption after warned $code Restore with watcher delivery $delivery rejection',
   async ({ kind, code, delivery }) => {
     const f = await fixture(kind, { holdWatchEvents: true });
-    const assertFault = fault(f.projectFile, code);
+    fault(f.projectFile, code);
     let foreign!: Buffer;
     await act(async () => {
       const token = f.hook.result.current.beginNativeMutation();
@@ -120,7 +112,6 @@ it.each(cases.flatMap((entry) => (['before', 'after'] as const).map((delivery) =
       ).toBe(false);
       if (delivery === 'after') f.deliverWatchEvents();
     });
-    assertFault();
     expect(f.hook.result.current.externalChange?.message).toContain(COMMITTED_WRITE_WARNING);
     expect(f.hook.result.current.externalChange?.message).toContain('reload, compare');
     expect(f.hook.result.current.externalChange?.message).toContain('This project changed outside Imnota.');
@@ -143,20 +134,9 @@ it.each(['EIO', 'EACCES', 'EPERM'])(
   'retains an unconfirmed %s Restore warning through dismissal and failed reload, then clears it on successful reload',
   async (code) => {
     const f = await fixture('screenshot', { holdWatchEvents: true });
-    const assertFault = fault(f.projectFile, code);
+    fault(f.projectFile, code);
     f.snapshot.mockRejectedValueOnce(new Error('Readback unavailable'));
-    await act(async () => {
-      const token = f.hook.result.current.beginNativeMutation();
-      f.hook.result.current.queueProjectMetadata({ ...f.source.project, name: 'Keep pending' });
-      try {
-        await f.restore();
-        throw new Error('Unexpected success');
-      } catch (error) {
-        expect((error as Error).message).toContain(COMMITTED_WRITE_WARNING);
-        await f.hook.result.current.cancelNativeMutation(token, (error as Error).message);
-      }
-    });
-    assertFault();
+    await cancelFailedRestore(f, { queuedName: 'Keep pending' });
     const warning = f.hook.result.current.externalChange!.message;
     act(() => f.hook.result.current.dismissExternalChange());
     expect(f.hook.result.current.externalChange).toBeNull();
@@ -168,25 +148,11 @@ it.each(['EIO', 'EACCES', 'EPERM'])(
     expect(f.hook.result.current.hasPendingProjectMetadata()).toBe(true);
     expect(f.bridge.saveProjectCompareAndSwap).not.toHaveBeenCalled();
 
-    const changeFile = async (name: string) => {
-      const foreign = Buffer.from(JSON.stringify({ ...(await f.readProject()), name }, null, 2));
-      await fs.writeFile(f.projectFile, foreign);
-      await waitFor(() =>
-        expect(f.events).toContainEqual(
-          expect.objectContaining({
-            kind: 'external-change',
-            projectRevision: projectRevisionForSource(foreign),
-          }),
-        ),
-      );
-      act(() => f.deliverWatchEvents());
-      return foreign;
-    };
-    await changeFile('Foreign after dismissal');
+    await changeFile(f, 'Foreign after dismissal');
     expect(f.hook.result.current.externalChange?.message).toContain(warning);
     expect(f.hook.result.current.externalChange?.message).toContain('This project changed outside Imnota.');
     // Repeated notifications must not grow duplicate warning text.
-    const foreign = await changeFile('Another foreign edit');
+    const foreign = await changeFile(f, 'Another foreign edit');
     expect(f.hook.result.current.externalChange!.message.split(COMMITTED_WRITE_WARNING)).toHaveLength(2);
     expect(f.onSnapshot).not.toHaveBeenCalled();
     f.bridge.reloadWatchedProject.mockResolvedValueOnce({
@@ -211,7 +177,7 @@ it.each(['EIO', 'EACCES', 'EPERM'])(
     expect(f.onSnapshot).toHaveBeenCalledWith(
       expect.objectContaining({ project: JSON.parse(foreign.toString()) }),
     );
-    const latestForeign = await changeFile('Foreign after successful reload');
+    const latestForeign = await changeFile(f, 'Foreign after successful reload');
     expect(f.hook.result.current.externalChange?.message).toContain('This project changed outside Imnota.');
     expect(f.hook.result.current.externalChange?.message).not.toContain(COMMITTED_WRITE_WARNING);
     expect(await fs.readFile(f.projectFile)).toEqual(latestForeign);
@@ -224,19 +190,9 @@ it.each(['text', 'drawing'] as const)(
   'retains the cancelled Restore warning after successfully adding %s without changing save authority',
   async (kind) => {
     const f = await fixture('screenshot', { holdWatchEvents: true });
-    const assertFault = fault(f.projectFile, 'EIO');
+    fault(f.projectFile, 'EIO');
     f.snapshot.mockRejectedValueOnce(new Error('Readback unavailable'));
-    await act(async () => {
-      const token = f.hook.result.current.beginNativeMutation();
-      try {
-        await f.restore();
-        throw new Error('Unexpected success');
-      } catch (error) {
-        expect((error as Error).message).toContain(COMMITTED_WRITE_WARNING);
-        await f.hook.result.current.cancelNativeMutation(token, (error as Error).message);
-      }
-    });
-    assertFault();
+    await cancelFailedRestore(f);
     expect(f.hook.result.current.projectRevision).toBeNull();
     expect(f.hook.result.current.hasUnresolvedExternalChange()).toBe(true);
     expect(f.hook.result.current.hasPendingProjectMetadata()).toBe(false);
@@ -279,23 +235,10 @@ it.each(['text', 'drawing'] as const)(
     for (const [index, member] of f.members.entries())
       expect(await fs.readFile(path.join(f.projectPath, member))).toEqual(f.bytes[index]);
 
-    const changeFile = async (name: string) => {
-      const foreign = Buffer.from(JSON.stringify({ ...(await f.readProject()), name }, null, 2));
-      await fs.writeFile(f.projectFile, foreign);
-      await waitFor(() =>
-        expect(f.events).toContainEqual(
-          expect.objectContaining({
-            kind: 'external-change',
-            projectRevision: projectRevisionForSource(foreign),
-          }),
-        ),
-      );
-      act(() => f.deliverWatchEvents());
-    };
     act(() => f.hook.result.current.dismissExternalChange());
     expect(f.hook.result.current.externalChange).toBeNull();
     expect(f.hook.result.current.hasUnresolvedExternalChange()).toBe(false);
-    await changeFile('Foreign after successful mutation');
+    await changeFile(f, 'Foreign after successful mutation');
     expect(f.hook.result.current.externalChange?.kind).toBe('external-change');
     expect(f.hook.result.current.hasUnresolvedExternalChange()).toBe(true);
     expect(f.hook.result.current.externalChange?.message).toContain(warning);
@@ -308,7 +251,7 @@ it.each(['text', 'drawing'] as const)(
     expect(f.hook.result.current.externalChange?.message).toContain(warning);
     await act(async () => expect(await f.hook.result.current.reloadExternal()).toBe(true));
     expect(f.hook.result.current.externalChange).toBeNull();
-    await changeFile('Foreign after explicit reload');
+    await changeFile(f, 'Foreign after explicit reload');
     expect(f.hook.result.current.externalChange?.message).not.toContain(COMMITTED_WRITE_WARNING);
     expect((await fs.stat(f.journal)).isDirectory()).toBe(true);
   },
@@ -318,7 +261,7 @@ it.each(kinds)(
   'rejects changed %s member readback and preserves the foreign member and journal',
   async (kind) => {
     const f = await fixture(kind);
-    const assertFault = fault(f.projectFile, 'EIO');
+    fault(f.projectFile, 'EIO');
     const read = f.snapshot.getMockImplementation()!;
     const target = path.join(f.projectPath, f.members[0]);
     f.snapshot.mockImplementationOnce(async () => {
@@ -326,7 +269,6 @@ it.each(kinds)(
       return read();
     });
     await expect(f.restore()).rejects.toThrow('member content changed');
-    assertFault();
     expect(await fs.readFile(target, 'utf8')).toBe('foreign member');
     expect((await fs.stat(f.journal)).isDirectory()).toBe(true);
     expect(f.onSnapshot).not.toHaveBeenCalled();

@@ -60,29 +60,6 @@ describe('annotationMarkListItems', () => {
       image,
     );
     expect(items).toEqual(['- rectangle `r1` at 10.0%,10.0% 20.0%×20.0%', '- 3 redacted regions']);
-    const text = items.join('\n');
-    for (const leaked of [
-      'b1',
-      'b2',
-      'p1',
-      'blur',
-      'pixelate',
-      '18.5%',
-      '41.0%',
-      '26.5%',
-      '29.0%',
-      '61.5%',
-      '67.0%',
-      '15.5%',
-      '13.0%',
-      '75.0%',
-      '80.0%',
-      '37',
-      '53',
-      '123',
-      '31',
-    ])
-      expect(text).not.toContain(leaked);
   });
 
   it('adds no redaction line when there are no masks', () => {
