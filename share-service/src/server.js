@@ -4,7 +4,7 @@ import { backupMetadata } from './metadata-backup.js';
 
 const service = createService();
 await cleanupExpired({ db: service.db, config: service.config });
-await reconcileArtifacts({ db: service.db, config: service.config, aggressive: true });
+await reconcileArtifacts({ db: service.db, config: service.config });
 await backupMetadata({ db: service.db, config: service.config, onlyIfDue: true });
 const server = service.app.listen(service.config.port, () => {
   console.log(
@@ -30,11 +30,17 @@ const cleanupTimer = setInterval(() => {
 }, service.config.cleanupIntervalMs);
 cleanupTimer.unref();
 
-const backupTimer = setInterval(() => {
-  backupMetadata({ db: service.db, config: service.config, onlyIfDue: true })
-    .then((result) => console.log('Metadata backup:', result))
-    .catch((error) => console.error('Scheduled metadata backup failed:', error));
-}, service.config.backupIntervalMs);
+// Check more often than the backup interval: after a restart the last copy can already be nearly due.
+const backupTimer = setInterval(
+  () => {
+    backupMetadata({ db: service.db, config: service.config, onlyIfDue: true })
+      .then((result) => {
+        if (!result.skipped) console.log('Metadata backup:', result);
+      })
+      .catch((error) => console.error('Scheduled metadata backup failed:', error));
+  },
+  Math.min(service.config.backupIntervalMs, service.config.cleanupIntervalMs),
+);
 backupTimer.unref();
 
 function shutdown(signal) {

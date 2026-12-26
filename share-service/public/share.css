@@ -1050,7 +1050,7 @@ select {
   border: 1px solid var(--share-line);
   border-radius: 50%;
 }
-.pairing-steps [aria-current='step'] .step-number {
+.pairing-steps li[aria-current='step'] .step-number {
   background: #6857f5;
   border-color: #6857f5;
   color: #fff;

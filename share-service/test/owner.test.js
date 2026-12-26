@@ -305,3 +305,15 @@ test('persistent owner throttle is bounded and owner page contains login and das
   instance.advance(1_001);
   await login(instance);
 });
+
+test('active owner sessions expire at their absolute deadline', async (t) => {
+  const instance = await fixture({ ownerSessionIdleMs: 120_000, ownerSessionAbsoluteMs: 300_000 });
+  t.after(() => instance.destroy());
+  const cookie = await login(instance);
+  for (let tick = 0; tick < 4; tick++) {
+    instance.advance(60_000);
+    await ownerSession(instance, cookie);
+  }
+  instance.advance(60_001);
+  await instance.api.get('/api/owner/session').set('Cookie', cookie).expect(401);
+});

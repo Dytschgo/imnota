@@ -32,7 +32,7 @@ function copyControls({ label, markdownPath, imagePath }) {
 
 function bundleCard(item, { total, structured, renderedMarkdown }) {
   const label = total > 1 ? `bundle ${item.number}` : 'bundle';
-  const heading = total > 1 ? `Bundle ${item.number} <span>of ${total}</span>` : 'Prompt bundle';
+  const heading = total > 1 ? `Bundle ${item.number}` : 'Prompt bundle';
   const facts = [
     item.asset ? `Image ${item.asset.width} × ${item.asset.height}` : 'Text only',
     'Markdown',

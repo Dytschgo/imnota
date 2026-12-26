@@ -320,6 +320,12 @@ form > button:hover {
   align-self: stretch;
   background: var(--green);
 }
+.status-rail.is-warning {
+  background: var(--amber);
+}
+.service-state.is-warning {
+  color: var(--amber);
+}
 .service-state {
   color: var(--ink);
   font-size: 15px;

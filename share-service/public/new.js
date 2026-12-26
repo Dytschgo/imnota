@@ -37,6 +37,7 @@ createButton.addEventListener('click', async () => {
   createButton.textContent = 'Creating code…';
   error.textContent = '';
   status.textContent = 'Creating a private, one-time upload code.';
+  let failureMessage = 'Could not connect. Check your connection and try again.';
   try {
     const response = await fetch('/api/pairing', {
       method: 'POST',
@@ -45,10 +46,14 @@ createButton.addEventListener('click', async () => {
       signal: AbortSignal.timeout(20_000),
     });
     const payload = await response.json();
-    if (!response.ok) throw new Error(payload.error?.message ?? 'Could not create an upload code.');
+    if (!response.ok) {
+      failureMessage = payload.error?.message ?? 'Could not create an upload code.';
+      throw new Error(failureMessage);
+    }
     expiresAt = Date.parse(payload.expiresAt);
     if (!/^[A-Za-z0-9_-]{43}$/.test(payload.uploadToken) || !Number.isFinite(expiresAt)) {
-      throw new Error('The service returned an invalid code. Please try again.');
+      failureMessage = 'The service returned an invalid code. Please try again.';
+      throw new Error(failureMessage);
     }
     code.value = payload.uploadToken;
     result.hidden = false;
@@ -70,7 +75,7 @@ createButton.addEventListener('click', async () => {
     error.textContent =
       caught.name === 'TimeoutError'
         ? 'The connection timed out. Check your connection and try again.'
-        : caught.message || 'Could not connect. Check your connection and try again.';
+        : failureMessage;
     status.textContent = '';
     createButton.disabled = false;
     createButton.textContent = 'Try creating a code again';

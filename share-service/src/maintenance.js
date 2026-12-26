@@ -13,12 +13,18 @@ export async function directorySize(directory) {
   for (const entry of entries) {
     const entryPath = path.join(directory, entry.name);
     if (entry.isDirectory()) total += await directorySize(entryPath);
-    else if (entry.isFile()) total += (await fsp.stat(entryPath)).size;
+    else if (entry.isFile()) {
+      try {
+        total += (await fsp.stat(entryPath)).size;
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+    }
   }
   return total;
 }
 
-export async function reconcileArtifacts({ db, config, now = Date.now(), aggressive = false }) {
+export async function reconcileArtifacts({ db, config, now = Date.now() }) {
   const activeIds = new Set(
     db
       .prepare('SELECT id FROM shares')
@@ -36,18 +42,37 @@ export async function reconcileArtifacts({ db, config, now = Date.now(), aggress
     const id = isStagingName ? entry.name.slice('.staging-'.length) : entry.name;
     if (activeIds.has(id) && !isStagingName) continue;
     const staging = stagingById.get(id);
-    const stats = await fsp.stat(path.join(config.uploadsDir, entry.name));
-    const oldEnough = (staging?.created_at ?? stats.mtimeMs) <= cutoff;
-    if (!aggressive && !oldEnough) continue;
+    const stats = await fsp.stat(path.join(config.uploadsDir, entry.name)).catch((error) => {
+      if (error.code === 'ENOENT') return undefined;
+      throw error;
+    });
+    if (!stats || Math.max(staging?.created_at ?? 0, stats.mtimeMs) > cutoff) continue;
+    if (db.prepare('SELECT id FROM shares WHERE id = ?').get(id)) continue;
     await fsp.rm(path.join(config.uploadsDir, entry.name), { recursive: true, force: true });
     deletedDirectories += 1;
   }
   let deletedReservations = 0;
   for (const staging of stagingRows) {
     if (activeIds.has(staging.id)) continue;
-    if (!aggressive && staging.created_at > cutoff) continue;
-    await fsp.rm(path.join(config.uploadsDir, `.staging-${staging.id}`), { recursive: true, force: true });
-    await fsp.rm(path.join(config.uploadsDir, staging.id), { recursive: true, force: true });
+    if (staging.created_at > cutoff) continue;
+    if (db.prepare('SELECT id FROM shares WHERE id = ?').get(staging.id)) continue;
+    const artifacts = [`.staging-${staging.id}`, staging.id].map((name) =>
+      path.join(config.uploadsDir, name),
+    );
+    const stats = await Promise.all(
+      artifacts.map((artifact) =>
+        fsp.stat(artifact).catch((error) => {
+          if (error.code === 'ENOENT') return undefined;
+          throw error;
+        }),
+      ),
+    );
+    if (stats.some((stat) => stat && stat.mtimeMs > cutoff)) continue;
+    for (const artifact of artifacts) {
+      if (db.prepare('SELECT id FROM shares WHERE id = ?').get(staging.id)) break;
+      await fsp.rm(artifact, { recursive: true, force: true });
+    }
+    if (db.prepare('SELECT id FROM shares WHERE id = ?').get(staging.id)) continue;
     deletedReservations += db.prepare('DELETE FROM staging_uploads WHERE id = ?').run(staging.id).changes;
   }
   return { deletedDirectories, deletedReservations };
