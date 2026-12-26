@@ -174,38 +174,43 @@
 
 .annotation-palette {
   display: grid;
-  grid-template-columns: repeat(5, 14px);
-  gap: 3px;
+  grid-template-columns: repeat(5, 24px);
   flex: none;
 }
 
+/* The button owns its full cell. Only the inset color chip changes on hover. */
 .annotation-palette button {
   position: relative;
-  width: 14px;
-  height: 14px;
+  width: 24px;
+  height: 24px;
   padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+}
+
+.annotation-palette button::before {
+  content: '';
+  position: absolute;
+  inset: 4px;
   border: 1px solid rgba(127, 127, 127, 0.45);
   border-radius: 3px;
   background: var(--swatch);
 }
 
-.annotation-palette button:hover,
-.annotation-palette button:focus-visible {
-  z-index: 1;
-  transform: scale(1.25);
+.annotation-palette button:hover::before {
+  inset: 3px;
 }
 
 .annotation-palette button:focus-visible {
-  outline: 2px solid var(--imnota-accent-hover);
-  outline-offset: 2px;
+  outline: 2px solid var(--ink);
+  outline-offset: -1px;
 }
 
-.annotation-palette button.is-active::after {
-  content: '';
-  position: absolute;
-  inset: -3px;
-  border: 1px solid var(--ink);
-  border-radius: 5px;
+.annotation-palette button.is-active::before {
+  box-shadow:
+    0 0 0 1px var(--surface),
+    0 0 0 2px var(--ink);
 }
 
 .actual-size-label {

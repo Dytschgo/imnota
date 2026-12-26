@@ -229,7 +229,7 @@ export function buildSamplePromptMarkdown(annotations: Annotation[], explanation
 
 ![Annotated component search](./component-search.png)
 
-Priority for agent: Medium
+Priority: Medium
 
 ${explanation.trim() || 'Keep the component search easy to use while someone reviews several results.'}${noteMarkdown}`;
 }

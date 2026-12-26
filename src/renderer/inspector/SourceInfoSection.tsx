@@ -29,9 +29,7 @@ export function SourceInfoSection({ source, enabled, onUpdateShot }: SourceInfoS
       </span>
       {!source ? (
         <p className="section-intro">
-          {enabled
-            ? 'No source info was recorded for this screenshot.'
-            : 'Source info is off. To record it for new screenshots, turn it on in Settings → Features.'}
+          {enabled ? 'No source recorded.' : 'Source info is off. Enable in Settings → Features.'}
         </p>
       ) : (
         <>

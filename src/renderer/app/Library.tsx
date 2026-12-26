@@ -11,7 +11,6 @@ import { useAppStore } from '../store';
 export function Library({
   onOpenCollection,
   onNew,
-  onOpen,
   onSelect,
   onEdit,
   onArchive,
@@ -26,7 +25,6 @@ export function Library({
 }: {
   onOpenCollection(projectPath: string, collectionId: string): void | Promise<void>;
   onNew(): void;
-  onOpen(): void;
   onSelect(projectPath: string): void;
   onEdit(projectPath: string): void;
   onArchive(projectPath: string): void;
@@ -74,30 +72,18 @@ export function Library({
   return (
     <section className="library">
       <div className="library-heading">
-        <div>
-          <h1>
-            {view === 'favourites'
-              ? 'Favourite projects'
-              : view === 'recent'
-                ? 'Recent collections'
-                : view === 'archived'
-                  ? 'Archived'
-                  : 'Projects'}
-          </h1>
-          <p>
-            {projects.length} local project{projects.length === 1 ? '' : 's'} · {settings.workspacePath}
-          </p>
-        </div>
-        <div className="library-actions">
-          <Button variant="ghost" onClick={onOpen}>
-            <FolderOpen size={16} aria-hidden="true" />
-            Open project
-          </Button>
-          <Button variant="primary" onClick={onNew}>
-            <Plus size={16} aria-hidden="true" />
-            New project
-          </Button>
-        </div>
+        <h1>
+          {view === 'favourites'
+            ? 'Favourite projects'
+            : view === 'recent'
+              ? 'Recent collections'
+              : view === 'archived'
+                ? 'Archived'
+                : 'Projects'}
+        </h1>
+        <p>
+          {projects.length} local project{projects.length === 1 ? '' : 's'} · {settings.workspacePath}
+        </p>
       </div>
       {view !== 'recent' && (
         <div className="library-filter" role="group" aria-label="Show projects">
@@ -193,9 +179,7 @@ export function Library({
             icon={<FolderOpen size={22} aria-hidden="true" />}
             title={search ? 'No matching collections' : 'No recent collections yet'}
             description={
-              search
-                ? 'Try another collection or project name.'
-                : 'Open a project or collection to find it here next time.'
+              search ? 'Try another collection or project name.' : 'Open a collection to add it here.'
             }
             action={
               !search ? <Button onClick={() => void onBrowseProjects()}>Browse projects</Button> : undefined
@@ -230,9 +214,7 @@ export function Library({
                     </div>
                     <div className="project-row-copy">
                       <strong>{project.name}</strong>
-                      <span className={project.description ? undefined : 'project-row-placeholder'}>
-                        {project.description || 'No description yet'}
-                      </span>
+                      {project.description && <span>{project.description}</span>}
                       <small>
                         {project.screenshots.length} screenshot{project.screenshots.length === 1 ? '' : 's'} ·
                         edited {new Date(project.updatedAt).toLocaleDateString()}
@@ -331,10 +313,10 @@ export function Library({
           }
           description={
             view === 'favourites'
-              ? 'Open a project and use the heart button to keep it here.'
+              ? 'Select the heart on a project.'
               : view === 'archived'
-                ? 'Archived projects and collections stay here until you restore them.'
-                : 'Create a local project, then add the screenshots that explain the work.'
+                ? 'Archive a project or collection to see it here.'
+                : 'Start with a local project.'
           }
           action={
             view !== 'favourites' && view !== 'archived' ? (
