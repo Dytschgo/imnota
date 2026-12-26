@@ -5,10 +5,13 @@ import type { ProjectData } from '../src/shared/types.js';
 import type { CaptureDisplay, CaptureRectangle } from '../src/shared/capture.js';
 import { nativeClipboard } from './native-clipboard.js';
 import {
+  captureRectangleDrag,
+  waitForCapturedRectangle,
   planCrossDisplaySmokeSelection,
   syntheticCaptureColor,
   type CrossDisplaySmokeSelection,
 } from './capture-smoke-contract.js';
+import { sampleCanvasGeometry, waitForStableCanvasSample } from './stable-canvas.js';
 import { screenshotPath } from './collections.js';
 import type { CaptureWindowCandidate } from './capture-windows.js';
 import { withSourceWindowFixture } from './source-window-fixture.js';
@@ -797,23 +800,26 @@ export async function exerciseRegionCapture(
     captured.source.url
   )
     throw new Error('Region capture source metadata is missing or invents a window/URL.');
-  await driver.waitFor({ selector: `[data-testid="screenshot-${captured.id}"]` });
-  const selected = await driver.evaluate<boolean>(
-    `document.querySelector(${JSON.stringify(`[data-testid="screenshot-${captured.id}"]`)})?.closest('.shot-item')?.classList.contains('active') === true`,
-  );
-  if (!selected) throw new Error('Saved capture was not selected in the screenshot rail.');
+  await driver.waitForScreenshotCanvas(captured);
 
   // The restored window can put Rectangle in the toolbar overflow menu.
   await driver.click({ selector: '[data-testid="annotation-canvas"]' });
   await driver.press('R');
   await driver.waitFor({ selector: '.canvas-meta', text: 'Tool: rectangle' });
-  const canvas = await driver.waitFor({ selector: '[data-testid="annotation-canvas"]' });
-  await driver.drag(
-    { x: Math.round(canvas.x + canvas.width * 0.4), y: Math.round(canvas.y + canvas.height * 0.4) },
-    { x: Math.round(canvas.x + canvas.width * 0.6), y: Math.round(canvas.y + canvas.height * 0.58) },
-  );
+  const expected = { id: captured.id, width: captured.originalWidth, height: captured.originalHeight };
+  const geometry = await waitForStableCanvasSample(() => sampleCanvasGeometry(driver, expected), delay);
+  const { from, to } = captureRectangleDrag(geometry);
+  await driver.drag(from, to);
+  await driver.waitFor({
+    selector: '[data-testid="annotation-canvas-status"]',
+    text: 'Rectangle selected, 1 of 1,',
+  });
   await driver.press('S', [process.platform === 'darwin' ? 'meta' : 'control']);
   await driver.waitFor({ selector: '[data-testid="save-state"]', text: 'Saved', exact: true });
+  await waitForCapturedRectangle(async () =>
+    JSON.parse(await fs.readFile(path.join(projectPath, captured.annotationFile), 'utf8')),
+  );
+  await driver.waitForScreenshotCanvas(captured);
   await waitForPaint(driver);
   if (artifactDirectory)
     artifacts.push(await driver.capture(artifactDirectory, 'capture-annotation-synthetic.png', captured));

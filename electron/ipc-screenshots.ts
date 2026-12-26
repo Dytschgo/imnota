@@ -191,9 +191,10 @@ export function registerScreenshotIpc(router: IpcRouter, host: IpcHost): void {
     const safePath = await assertProjectPath(input.projectPath);
     if (!Array.isArray(input.paths) || input.paths.length > 50)
       throw new Error('Choose up to 50 screenshots at a time.');
+    const warnings: string[] = [];
     for (const source of input.paths)
-      await importOne(safePath, source, path.basename(source), input.collectionId);
-    return makeSnapshot(safePath);
+      warnings.push(...(await importOne(safePath, source, path.basename(source), input.collectionId)));
+    return withSnapshotWarnings(await makeSnapshot(safePath), warnings);
   });
   handle('screenshots:paste', async (_event, projectPath: string, collectionId?: string) => {
     const safePath = await assertProjectPath(projectPath);
@@ -202,10 +203,14 @@ export function registerScreenshotIpc(router: IpcRouter, host: IpcHost): void {
       throw new Error('The clipboard does not contain an image. Copy a screenshot and try again.');
     const filename = `pasted-${new Date().toISOString().replace(/[:.]/g, '-')}.png`;
     const temp = path.join(app.getPath('temp'), filename);
-    await fs.writeFile(temp, image.toPNG());
-    await importOne(safePath, temp, filename, collectionId);
-    await fs.unlink(temp).catch(() => undefined);
-    return makeSnapshot(safePath);
+    let warnings: string[];
+    try {
+      await fs.writeFile(temp, image.toPNG());
+      warnings = await importOne(safePath, temp, filename, collectionId);
+    } finally {
+      await fs.unlink(temp).catch(() => undefined);
+    }
+    return withSnapshotWarnings(await makeSnapshot(safePath), warnings);
   });
   handle('screenshots:duplicate', async (_event, input) => {
     const safePath = await assertProjectPath(input.projectPath);

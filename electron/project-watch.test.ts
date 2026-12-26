@@ -177,6 +177,8 @@ describe('project file watch and compare-and-swap', () => {
         emit: (event) => events.push(event),
       });
       await manager.start(projectPath);
+      // The one-time startup check has its own coverage; this case drives debounced flushes only.
+      for (const { timer } of callbacks.splice(0)) clearTimeout(timer);
       first = JSON.stringify({ revision: 'first self write' });
       await fs.writeFile(projectFile, first);
       manager.recordSelfWrite(projectFile, first);

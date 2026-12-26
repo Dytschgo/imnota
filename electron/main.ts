@@ -64,7 +64,13 @@ import {
   slugify,
 } from '../src/shared/utils.js';
 import { validateProject, parseProjectFile, annotationSchema, notesSchema } from '../src/shared/schema.js';
-import { assertNoLinks, CommittedWriteError, isWithin, type CaptureWrittenFileIdentity } from './files.js';
+import {
+  assertNoLinks,
+  CommittedWriteError,
+  isWithin,
+  writeNewFiles,
+  type CaptureWrittenFileIdentity,
+} from './files.js';
 import { persistSettings, trashApplicationFile, writeApplicationFile } from './application-persistence.js';
 import { preventForeignNavigation } from './window-navigation.js';
 import { ThumbnailCache, thumbnailSize } from './thumbnail-cache.js';
@@ -113,6 +119,7 @@ import { registerPromptExportIpc } from './ipc-prompt-export.js';
 import { registerPreferenceIpc } from './ipc-preferences.js';
 import { registerSystemIpc } from './ipc-system.js';
 import { registerContentIpc } from './ipc-content.js';
+import { assertDecodableImageFile } from './image-dimensions.js';
 import { importScreenshot } from './screenshot-import.js';
 import { registerScreenshotIpc } from './ipc-screenshots.js';
 import { registerProjectIpc } from './ipc-projects.js';
@@ -425,6 +432,8 @@ async function unlinkTracked(filePath: string): Promise<void> {
 
 const screenshotTransactionOperations: ScreenshotTransactionOperations = {
   write: atomicWrite,
+  writeNewFiles: (directory, files) =>
+    diagnostics.filesystem('write', directory, () => writeNewFiles(directory, files)),
   unlink: unlinkTracked,
   removeDirectory: (target) =>
     diagnostics.filesystem('remove-directory', target, () => fs.rm(target, { recursive: true, force: true })),
@@ -727,7 +736,8 @@ function dataUrlFromBuffer(buffer: Uint8Array, mime: string): string {
   return `data:${mime};base64,${Buffer.from(buffer).toString('base64')}`;
 }
 
-const thumbnailCache = new ThumbnailCache((filePath) => {
+const thumbnailCache = new ThumbnailCache(async (filePath) => {
+  await assertDecodableImageFile(filePath, 'This image');
   const image = nativeImage.createFromPath(filePath);
   if (image.isEmpty()) throw new Error('The image preview could not be loaded.');
   return image.resize({ ...thumbnailSize(image.getSize()), quality: 'good' }).toDataURL();
@@ -968,9 +978,17 @@ async function importOne(
   sourcePath: string,
   originalFilename = path.basename(sourcePath),
   collectionId?: string,
-): Promise<void> {
-  await importScreenshot(
-    { atomicWrite, readProject, uniqueStoredName, nextScreenshotPosition },
+): Promise<string[]> {
+  return importScreenshot(
+    {
+      assertProjectRevision,
+      commitFileTransaction,
+      discardFileTransaction: (target, token) =>
+        discardScreenshotTransaction(target, token, screenshotTransactionOperations),
+      nextScreenshotPosition,
+      readProjectMutationBaseline,
+      uniqueStoredName,
+    },
     projectPath,
     sourcePath,
     originalFilename,
@@ -983,6 +1001,7 @@ async function loadImage(projectPath: string, screenshot: ScreenshotRecord): Pro
   const filePath = screenshotPath(projectPath, screenshot);
   await assertNoLinks(filePath);
   if (!isWithin(projectPath, filePath)) throw new Error('Image path is outside the project.');
+  await assertDecodableImageFile(filePath, screenshot.originalFilename);
   const image = nativeImage.createFromPath(filePath);
   if (image.isEmpty()) throw new Error('The screenshot could not be loaded.');
   const buffer = await fs.readFile(filePath);
