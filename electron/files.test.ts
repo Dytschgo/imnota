@@ -252,20 +252,12 @@ describe('atomic replacement', () => {
     expect(await fs.readdir(directory)).toEqual(['drawing.json']);
   });
 
-  it('preserves committed data and removes the temporary file when a lock persists', async () => {
-    Object.defineProperty(process, 'platform', { value: 'win32' });
-    const replace = vi.spyOn(fs, 'rename').mockRejectedValue(failure('EPERM'));
-    await expect(atomicWrite(target, 'candidate')).rejects.toMatchObject({ code: 'EPERM' });
-    expect(replace).toHaveBeenCalledTimes(6);
-    expect(await fs.readFile(target, 'utf8')).toBe('baseline');
-    expect(await fs.readdir(directory)).toEqual(['drawing.json']);
-  });
-
   it('bounds persistent lock retries, cleans the temporary file, and advances queued writes', async () => {
     Object.defineProperty(process, 'platform', { value: 'win32' });
     let calls = 0;
     const replace = vi.spyOn(fs, 'rename').mockImplementation(async (...args) => {
       if (++calls <= 6) throw failure('EPERM');
+      expect(await fs.readFile(target, 'utf8')).toBe('baseline');
       return rename(...args);
     });
     const first = expect(atomicWrite(target, 'failed candidate')).rejects.toMatchObject({ code: 'EPERM' });

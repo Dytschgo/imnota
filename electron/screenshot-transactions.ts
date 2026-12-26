@@ -11,7 +11,13 @@ import {
   type NewFile,
   type WriteNewFiles,
 } from './files.js';
-import { quarantineDamagedJournal, type DamagedJournalReporter } from './journal-quarantine.js';
+import { contentItemRelativePaths } from './content-paths.js';
+import {
+  quarantineDamagedJournal,
+  type DamagedJournalReport,
+  type DamagedJournalReporter,
+} from './journal-quarantine.js';
+import type { DrawingRecord } from '../src/shared/content-items.js';
 
 const TRANSACTION_DIRECTORY = '.imnota-transactions';
 const MAX_TRANSACTION_WRITES = 256;
@@ -26,12 +32,15 @@ const KINDS = [
   'content-duplicate',
   'capture',
 ] as const;
-const PHASES = ['staged', 'applying', 'rolled-back', 'committed'] as const;
+// `applying` is durable before the first live write, and a complete rollback returns to `staged`.
+// A staged journal therefore owns no live bytes, whatever the project looks like now. Released
+// builds reject unknown phases, so do not add one.
+const PHASES = ['staged', 'applying', 'committed'] as const;
 
 export type ScreenshotTransactionKind = (typeof KINDS)[number];
 type TransactionPhase = (typeof PHASES)[number];
 
-export type ScreenshotTransactionBaseline = { state: 'absent' } | { state: 'present'; sha256: string };
+type ScreenshotTransactionBaseline = { state: 'absent' } | { state: 'present'; sha256: string };
 
 export interface ScreenshotTransactionWrite {
   relativePath: string;
@@ -39,7 +48,7 @@ export interface ScreenshotTransactionWrite {
   expectedBefore: ScreenshotTransactionBaseline;
 }
 
-export interface StageScreenshotTransactionInput {
+interface StageScreenshotTransactionInput {
   kind: ScreenshotTransactionKind;
   writes: ScreenshotTransactionWrite[];
 }
@@ -58,10 +67,10 @@ export interface ScreenshotTransactionCommitResult {
   warning?: string;
 }
 
-export interface ScreenshotTransactionRecoveryResult {
+interface ScreenshotTransactionRecoveryResult {
   token: string;
   kind: ScreenshotTransactionKind;
-  status: 'candidate-staged' | 'baseline-restored' | 'committed';
+  status: 'candidate-staged' | 'baseline-restored' | 'committed' | 'superseded';
   candidateAvailable: boolean;
   cleanup?: 'complete' | 'pending';
   warning?: string;
@@ -390,7 +399,7 @@ async function imageBytes(directory: string, image: StoredImage): Promise<Buffer
   return value;
 }
 
-function equalBytes(left: Buffer | null, right: Buffer | null): boolean {
+export function equalBytes(left: Buffer | null, right: Buffer | null): boolean {
   return left === null ? right === null : right !== null && left.equals(right);
 }
 
@@ -481,10 +490,7 @@ async function rollbackToBefore(
     );
 
   const failures: string[] = [];
-  const entries = manifest.entries
-    .filter((entry) => entry !== commit)
-    .slice()
-    .reverse();
+  const entries = manifest.entries.filter((entry) => entry !== commit).reverse();
   for (const entry of entries) {
     try {
       const state = await classifyLive(root, directory, entry);
@@ -521,16 +527,21 @@ function expectedJournalFiles(manifest: TransactionManifest): Set<string> {
   return expected;
 }
 
+/**
+ * Remove a settled journal. A crash can leave a file here that the manifest does not list, such as
+ * an unfinished manifest replacement. That must not block Keep or later saves, and its name alone
+ * does not prove it can be deleted, so the whole journal is moved aside and reported instead.
+ */
 async function cleanupTransaction(
   directory: string,
   manifest: TransactionManifest,
   operations: ScreenshotTransactionOperations,
-): Promise<void> {
+): Promise<DamagedJournalReport | undefined> {
   await assertNoLinks(directory);
   const expected = expectedJournalFiles(manifest);
   const entries = await fs.readdir(directory, { withFileTypes: true });
   for (const entry of entries) {
-    if (!entry.isFile() || !expected.has(entry.name))
+    if (!entry.isFile())
       throw new ScreenshotTransactionError(
         'cleanup-failed',
         'Transaction cleanup stopped because the journal contains an unknown path.',
@@ -538,7 +549,16 @@ async function cleanupTransaction(
       );
     await assertNoLinks(path.join(directory, entry.name));
   }
+  if (entries.some((entry) => !expected.has(entry.name)))
+    return quarantineDamagedJournal(path.dirname(path.dirname(directory)), directory, 'superseded');
   await operations.removeDirectory(directory);
+  return undefined;
+}
+
+function extraFilesWarning(report: DamagedJournalReport | undefined): string | undefined {
+  return report
+    ? `An interrupted write left an extra recovery file. Nothing was deleted. Its files are kept in ${report.relativePath} inside the project folder.`
+    : undefined;
 }
 
 async function cleanupIncompleteTransaction(
@@ -572,10 +592,11 @@ async function cleanupCommittedBeforeStage(
     const { directory, manifest } = loaded;
     try {
       if (manifest.phase === 'committed') {
-        await cleanupTransaction(directory, manifest, operations);
+        const kept = await cleanupTransaction(directory, manifest, operations);
+        if (kept) await operations.damagedJournal?.(kept);
         continue;
       }
-      if (manifest.phase === 'rolled-back') continue;
+      if (manifest.phase === 'staged') continue;
       const commit = manifest.entries.find((entry) => entry.relativePath.toLowerCase() === 'project.json')!;
       if ((await classifyLive(root, directory, commit)) !== 'after') continue;
       const result = await finishCommitted(directory, manifest, operations);
@@ -607,12 +628,9 @@ async function finishCommitted(
     // project.json is the authoritative commit point. Recovery can infer commit from it.
   }
   try {
-    await cleanupTransaction(directory, committedManifest, operations);
-    return {
-      status: 'committed',
-      cleanup: 'complete',
-      ...(durabilityWarning ? { warning: durabilityWarning } : {}),
-    };
+    const kept = await cleanupTransaction(directory, committedManifest, operations);
+    const warning = [durabilityWarning, extraFilesWarning(kept)].filter(Boolean).join(' ');
+    return { status: 'committed', cleanup: 'complete', ...(warning ? { warning } : {}) };
   } catch (error) {
     return {
       status: 'committed',
@@ -756,6 +774,133 @@ export async function stageScreenshotTransaction(
   };
 }
 
+function drawingRecords(source: Buffer | null): DrawingRecord[] | null {
+  try {
+    const { contentItems } = JSON.parse(source!.toString('utf8')) as { contentItems?: DrawingRecord[] };
+    return (contentItems ?? []).filter(
+      (item) =>
+        item.kind === 'drawing' &&
+        [item.collectionId, item.sourceFilename, item.imageFilename].every(
+          (value) => typeof value === 'string',
+        ),
+    );
+  } catch {
+    return null;
+  }
+}
+
+/** The complete drawing version to restore, or null when the live pair must stay as it is. */
+function drawingVersionToRestore(
+  live: DrawingRecord,
+  before: DrawingRecord | undefined,
+  after: DrawingRecord | undefined,
+  states: LiveState[],
+): 'before' | 'after' | null {
+  const changed = new Set(states.filter((state) => state !== 'same'));
+  const fits = (stored: DrawingRecord | undefined) =>
+    stored?.originalWidth === live.originalWidth && stored?.originalHeight === live.originalHeight;
+  // Two files changed outside the app belong together.
+  if (states.every((state) => state === 'other')) return null;
+  // project.json still describes the last saved drawing, so any other pair is incomplete.
+  if (fits(before) && live.updatedAt === before?.updatedAt)
+    return changed.has('after') || changed.has('other') ? 'before' : null;
+  // project.json describes the new drawing: complete a pair that still mixes both versions. Any other
+  // difference was made after the save had finished.
+  if (fits(after) && live.updatedAt === after?.updatedAt)
+    return changed.size > 1 && !changed.has('other') ? 'after' : null;
+  // The drawing's record was saved again. Bytes from neither version belong to that later save.
+  if (changed.has('other')) return null;
+  const consistent = changed.size < 2;
+  const matchesRecord = changed.has('after') ? fits(after) : fits(before) || changed.size === 0;
+  if (consistent && matchesRecord) return null;
+  if (fits(before)) return 'before';
+  return fits(after) ? 'after' : null;
+}
+
+const EXTERNAL_COPY_PATTERN = /^external-([0-9]{4})-[0-9a-f]{8}\.bin$/;
+
+/** Paths whose outside edits an interrupted repair already copied into this journal. */
+async function preservedExternalPaths(directory: string, manifest: TransactionManifest): Promise<string[]> {
+  const paths = (await fs.readdir(directory)).flatMap((name) => {
+    const index = EXTERNAL_COPY_PATTERN.exec(name)?.[1];
+    return manifest.entries[Number(index)]?.relativePath ?? [];
+  });
+  return [...new Set(paths)];
+}
+
+/**
+ * The editor shows a drawing's source and export copies its PNG, so a half-applied pair could export
+ * something the user removed. Before a partly applied save is set aside, return such a pair to one
+ * stored version. A file changed outside the app is copied into the journal before it is replaced.
+ */
+async function settleDrawings(
+  root: string,
+  directory: string,
+  manifest: TransactionManifest,
+  operations: ScreenshotTransactionOperations,
+): Promise<boolean> {
+  const entryFor = (relativePath: string) =>
+    manifest.entries.find((entry) => entry.relativePath.toLowerCase() === relativePath.toLowerCase());
+  const commit = entryFor('project.json')!;
+  const before = drawingRecords(await imageBytes(directory, commit.before)) ?? [];
+  const after = drawingRecords(await imageBytes(directory, commit.after)) ?? [];
+  let settled = false;
+  for (const item of drawingRecords(await readOptional(livePath(root, 'project.json'))) ?? before) {
+    const paths = contentItemRelativePaths(item);
+    const source = entryFor(paths.source!);
+    const image = entryFor(paths.image!);
+    if (!source || !image) continue;
+    const members = [
+      { entry: source, state: await classifyLive(root, directory, source) },
+      { entry: image, state: await classifyLive(root, directory, image) },
+    ];
+    const target = drawingVersionToRestore(
+      item,
+      before.find(({ id }) => id === item.id),
+      after.find(({ id }) => id === item.id),
+      members.map(({ state }) => state),
+    );
+    if (!target) continue;
+    for (const { entry, state } of members) {
+      if (state === target || state === 'same') continue;
+      const live = livePath(root, entry.relativePath);
+      const edited = state === 'other' ? await readOptional(live) : null;
+      if (edited) {
+        // Numbered like the journal's other files, so the manifest names the original path.
+        const index = String(manifest.entries.indexOf(entry)).padStart(4, '0');
+        const name = `external-${index}-${randomUUID().slice(0, 8)}.bin`;
+        await writeJournalFile(path.join(directory, name), edited, operations);
+      }
+      await applyImage(live, await imageBytes(directory, entry[target]), operations);
+      settled = true;
+    }
+  }
+  return settled;
+}
+
+/** Keep a save that can no longer be replayed for manual recovery, where no build discovers it. */
+async function supersede(
+  root: string,
+  directory: string,
+  manifest: TransactionManifest,
+  operations: ScreenshotTransactionOperations,
+  changedPaths: string[] = [],
+): Promise<string> {
+  // Only an applying journal can have changed live files.
+  const applying = manifest.phase === 'applying';
+  const settled = applying && (await settleDrawings(root, directory, manifest, operations));
+  const { relativePath } = await quarantineDamagedJournal(root, directory, 'superseded');
+  return [
+    'An earlier interrupted save no longer matches this project, so it cannot be restored automatically.',
+    changedPaths.length ? `Changed since then: ${changedPaths.join(', ')}.` : '',
+    applying ? 'Some files may already contain part of it.' : '',
+    settled ? 'Half-saved drawings were returned to one complete version. Check them before you export.' : '',
+    `Nothing was deleted. Its files are kept in ${relativePath} inside the project folder.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
 export async function commitScreenshotTransaction(
   projectPath: string,
   token: string,
@@ -768,26 +913,34 @@ export async function commitScreenshotTransaction(
   const commit = manifest.entries.find((entry) => entry.relativePath.toLowerCase() === 'project.json')!;
 
   if (manifest.phase === 'committed') return finishCommitted(directory, manifest, operations);
-  const initialCommitState = await classifyLive(root, directory, commit);
-  if (manifest.phase === 'rolled-back' && initialCommitState !== 'before')
-    throw new ScreenshotTransactionError(
-      'baseline-changed',
-      'project.json changed externally; transaction data was preserved without overwriting it.',
-      token,
-      true,
-    );
-  if (initialCommitState === 'after') return finishCommitted(directory, manifest, operations);
-  if (initialCommitState === 'same')
-    throw new ScreenshotTransactionError(
-      'invalid-journal',
-      'project.json does not provide a distinct transaction commit point.',
-      token,
-      true,
-    );
-  await assertExpectedState(root, directory, manifest.entries, ['before', 'after']);
+  if (manifest.phase === 'staged') {
+    await assertExpectedState(root, directory, manifest.entries, ['before']);
+  } else {
+    if ((await classifyLive(root, directory, commit)) === 'after')
+      return finishCommitted(directory, manifest, operations);
+    await assertExpectedState(root, directory, manifest.entries, ['before', 'after']);
+  }
+
+  if (manifest.phase === 'staged') {
+    const staged = manifest;
+    try {
+      manifest = await setPhase(directory, staged, 'applying', operations);
+    } catch (error) {
+      // No live write has started, so matching live bytes belong to someone else. The marker may
+      // have been published without a confirmed flush; put `staged` back when that is possible.
+      await setPhase(directory, staged, 'staged', operations).catch(() => undefined);
+      const failure = error instanceof CommittedWriteError ? (error.cause ?? error) : error;
+      throw new ScreenshotTransactionError(
+        'commit-failed',
+        `Save failed before any project file changed, and the candidate remains recoverable: ${failure instanceof Error ? failure.message : String(failure)}`,
+        token,
+        true,
+        { cause: failure },
+      );
+    }
+  }
 
   try {
-    manifest = await setPhase(directory, manifest, 'applying', operations);
     for (const entry of manifest.entries.filter((candidate) => candidate !== commit)) {
       const state = await classifyLive(root, directory, entry);
       if (state === 'other')
@@ -837,7 +990,7 @@ export async function commitScreenshotTransaction(
     }
     try {
       await rollbackToBefore(root, directory, manifest, operations);
-      await setPhase(directory, manifest, 'rolled-back', operations);
+      await setPhase(directory, manifest, 'staged', operations);
     } catch (rollbackError) {
       throw new ScreenshotTransactionError(
         'rollback-failed',
@@ -924,6 +1077,17 @@ export async function recoverScreenshotTransactions(
 ): Promise<ScreenshotTransactionRecoveryResult[]> {
   const root = await projectRoot(projectPath);
   const results: ScreenshotTransactionRecoveryResult[] = [];
+  const superseded = async (
+    directory: string,
+    manifest: TransactionManifest,
+    changedPaths?: string[],
+  ): Promise<ScreenshotTransactionRecoveryResult> => ({
+    token: manifest.token,
+    kind: manifest.kind,
+    status: 'superseded',
+    candidateAvailable: false,
+    warning: await supersede(root, directory, manifest, operations, changedPaths),
+  });
   for (const token of await transactionTokens(root, operations)) {
     const loaded = await loadManifestOrQuarantine(root, token, operations);
     if (!loaded) continue;
@@ -941,8 +1105,13 @@ export async function recoverScreenshotTransactions(
       });
       continue;
     }
-    if (manifest.phase === 'rolled-back') {
-      results.push({ token, kind: manifest.kind, status: 'candidate-staged', candidateAvailable: true });
+    if (manifest.phase === 'staged') {
+      const states = await Promise.all(manifest.entries.map((entry) => classifyLive(root, directory, entry)));
+      if (states.every((state) => stateIsAccepted(state, ['before']))) {
+        results.push({ token, kind: manifest.kind, status: 'candidate-staged', candidateAvailable: true });
+        continue;
+      }
+      results.push(await superseded(directory, manifest));
       continue;
     }
     const commitState = await classifyLive(root, directory, commit);
@@ -958,12 +1127,6 @@ export async function recoverScreenshotTransactions(
       });
       continue;
     }
-    // `applying` is recorded before any live file changes, so a staged journal owns no live
-    // bytes. Earlier builds also returned to `staged` after a complete rollback.
-    if (manifest.phase === 'staged' && commitState === 'other') {
-      results.push({ token, kind: manifest.kind, status: 'candidate-staged', candidateAvailable: true });
-      continue;
-    }
     if (commitState === 'same')
       throw new ScreenshotTransactionError(
         'invalid-journal',
@@ -971,15 +1134,27 @@ export async function recoverScreenshotTransactions(
         token,
         true,
       );
-    const hadAppliedBytes = (
-      await Promise.all(
-        manifest.entries
-          .filter((entry) => entry !== commit)
-          .map((entry) => classifyLive(root, directory, entry)),
-      )
-    ).includes('after');
+    // The project was saved again after this save stopped partway. Undoing it now could overwrite
+    // that work, and refusing to open would leave no way forward.
+    if (commitState === 'other') {
+      results.push(await superseded(directory, manifest));
+      continue;
+    }
+    const members = manifest.entries.filter((entry) => entry !== commit);
+    const states = await Promise.all(members.map((entry) => classifyLive(root, directory, entry)));
+    // Someone edited one of these files after the save stopped. Decide before undoing anything, so
+    // that edit stays and the project still opens.
+    const changedPaths = new Set([
+      ...members.filter((_, index) => states[index] === 'other').map((entry) => entry.relativePath),
+      ...(await preservedExternalPaths(directory, manifest)),
+    ]);
+    if (changedPaths.size) {
+      results.push(await superseded(directory, manifest, [...changedPaths]));
+      continue;
+    }
+    const hadAppliedBytes = states.includes('after');
     await rollbackToBefore(root, directory, manifest, operations);
-    await setPhase(directory, manifest, 'rolled-back', operations);
+    await setPhase(directory, manifest, 'staged', operations);
     results.push({
       token,
       kind: manifest.kind,
@@ -990,19 +1165,14 @@ export async function recoverScreenshotTransactions(
   return results;
 }
 
-export function replayScreenshotTransaction(
-  projectPath: string,
-  token: string,
-  operations: ScreenshotTransactionOperations = defaultOperations,
-): Promise<ScreenshotTransactionCommitResult> {
-  return commitScreenshotTransaction(projectPath, token, operations);
-}
+export { commitScreenshotTransaction as replayScreenshotTransaction };
 
+/** Returns a warning when the discarded journal had to be kept. */
 export async function discardScreenshotTransaction(
   projectPath: string,
   token: string,
   operations: ScreenshotTransactionOperations = defaultOperations,
-): Promise<void> {
+): Promise<string | undefined> {
   const root = await projectRoot(projectPath);
   const { directory, manifest } = await loadManifest(root, token);
   if (manifest.phase === 'committed')
@@ -1012,5 +1182,5 @@ export async function discardScreenshotTransaction(
       token,
     );
   await assertExpectedState(root, directory, manifest.entries, ['before']);
-  await cleanupTransaction(directory, manifest, operations);
+  return extraFilesWarning(await cleanupTransaction(directory, manifest, operations));
 }

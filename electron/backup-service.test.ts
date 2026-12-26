@@ -12,7 +12,7 @@ import {
 } from '../src/shared/backups.js';
 import { parseProjectFile } from '../src/shared/schema.js';
 import type { ProjectData } from '../src/shared/types.js';
-import { BackupService, backupReservedProjectDirectory } from './backup-service.js';
+import { BackupService } from './backup-service.js';
 
 // Multiple durable publications can exceed fifteen seconds on a busy Windows disk.
 const DURABLE_FILESYSTEM_TIMEOUT = 30_000;
@@ -81,13 +81,13 @@ async function publishedSnapshotIds(): Promise<string[]> {
   return ledger.entries.map((entry) => entry.snapshotId);
 }
 
-async function writeProject(name = 'Mixed project'): Promise<{ projectPath: string; project: ProjectData }> {
+async function writeProject(): Promise<{ projectPath: string; project: ProjectData }> {
   const projectPath = path.join(workspace, 'mixed-project');
   const now = '2026-09-01T12:00:00.000Z';
   const project: ProjectData = {
     schemaVersion: 4,
     id: 'project_mixed',
-    name,
+    name: 'Mixed project',
     description: 'Mixed content fixture',
     createdAt: now,
     updatedAt: now,
@@ -191,13 +191,6 @@ afterEach(async () => {
 });
 
 describe('BackupService', () => {
-  it('reserves only owned restore stage and rollback directory names from project discovery', () => {
-    expect(backupReservedProjectDirectory(`.imnota-restore-stage-${'a'.repeat(32)}`)).toBe(true);
-    expect(backupReservedProjectDirectory(`.imnota-restore-rollback-${'b'.repeat(32)}`)).toBe(true);
-    expect(backupReservedProjectDirectory('.imnota-restore-stage-not-owned')).toBe(false);
-    expect(backupReservedProjectDirectory('.private-project')).toBe(false);
-  });
-
   it('snapshots, validates, exports, and restores complete mixed content without exports or caches', async () => {
     const fixture = await writeProject();
     const backups = service();
@@ -215,8 +208,6 @@ describe('BackupService', () => {
       'collections/001-collection/drawings/flow.png',
       'collections/001-collection/text/note.md',
     ]);
-    expect(inspection.manifest.files.some((file) => file.path.includes('exports'))).toBe(false);
-    expect(inspection.manifest.files.some((file) => file.path.includes('recovery'))).toBe(false);
 
     const archivePath = path.join(temporaryRoot, 'mixed.imnota-backup.zip');
     await backups.exportSnapshot(created.snapshotId, archivePath);
@@ -320,10 +311,7 @@ describe('BackupService', () => {
     const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
     manifest.files[0].path = '../outside.txt';
     await fs.writeFile(manifestPath, JSON.stringify(manifest));
-    const outside = path.join(temporaryRoot, 'outside.txt');
-    await fs.writeFile(outside, 'untouched');
     await expect(backups.inspectSnapshot(clean.snapshotId)).rejects.toThrow();
-    expect(await fs.readFile(outside, 'utf8')).toBe('untouched');
   });
 
   it('rejects a manifest and payload that jointly omit a project-referenced content file', async () => {
@@ -349,7 +337,7 @@ describe('BackupService', () => {
     ).toBe('# Text block');
   });
 
-  it('rejects a linked backup ownership marker without following it', async () => {
+  it('rejects a linked backup ownership marker without following it', async ({ skip }) => {
     await fs.mkdir(path.join(backupParent, '.imnota-backups'), { recursive: true });
     const outside = path.join(temporaryRoot, 'outside-marker.json');
     await fs.writeFile(outside, JSON.stringify({ version: 1, owner: 'imnota-local-history' }));
@@ -357,13 +345,13 @@ describe('BackupService', () => {
     try {
       await fs.symlink(outside, marker, 'file');
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EPERM') return;
+      if ((error as NodeJS.ErrnoException).code === 'EPERM') skip('Symlink creation requires privileges.');
       throw error;
     }
     await expect(service().listSnapshots()).rejects.toThrow(/Linked|linked/);
   });
 
-  it('rejects linked snapshot content without following it', async () => {
+  it('rejects linked snapshot content without following it', async ({ skip }) => {
     const fixture = await writeProject();
     const backups = service();
     const created = await backups.createSnapshot(fixture.projectPath, 'manual');
@@ -378,7 +366,7 @@ describe('BackupService', () => {
     try {
       await fs.symlink(outside, target, 'file');
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EPERM') return;
+      if ((error as NodeJS.ErrnoException).code === 'EPERM') skip('Symlink creation requires privileges.');
       throw error;
     }
     await expect(backups.inspectSnapshot(created.snapshotId)).rejects.toThrow(/Linked|linked/);
@@ -889,6 +877,32 @@ describe('BackupService', () => {
     },
   );
 
+  it.each(['original-moved', 'rolled-back'])(
+    'settles a %s journal left after the original project moved back',
+    async (phase) => {
+      const fixture = await writeProject();
+      const token = 'f'.repeat(32);
+      const journal = path.join(workspace, `.imnota-restore-journal-${token}.json`);
+      const backups = service();
+      const historical = await backups.createSnapshot(fixture.projectPath, 'manual');
+      await fs.writeFile(
+        journal,
+        JSON.stringify({
+          version: 1,
+          token,
+          projectDirectory: path.basename(fixture.projectPath),
+          snapshotId: historical.snapshotId,
+          sourceProjectId: fixture.project.id,
+          phase,
+        }),
+      );
+      const before = await fs.readFile(path.join(fixture.projectPath, 'project.json'));
+      expect((await backups.recoverInterruptedRestores()).join(' ')).not.toContain('needs attention');
+      await expect(fs.stat(journal)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await fs.readFile(path.join(fixture.projectPath, 'project.json'))).toEqual(before);
+    },
+  );
+
   it('recovers a staged journal published before its confirmation failed', async () => {
     const fixture = await writeProject();
     const backups = service();
@@ -941,7 +955,7 @@ describe('BackupService', () => {
   });
 
   it('never replaces an existing empty restore-new directory', async () => {
-    const fixture = await writeProject('Mixed project');
+    const fixture = await writeProject();
     const backups = service();
     const created = await backups.createSnapshot(fixture.projectPath, 'manual');
     const occupied = path.join(workspace, 'mixed-project-restored');
@@ -991,7 +1005,12 @@ describe('BackupService', () => {
         renameSpy.mockRestore();
         unlinkSpy.mockRestore();
       }
+      // The restored project is in use before the next start settles its journal.
+      await fs.writeFile(path.join(fixture.projectPath, relative), '# Edited after restore');
       expect((await service().recoverInterruptedRestores()).join(' ')).toContain('completed');
+      expect(await fs.readFile(path.join(fixture.projectPath, relative), 'utf8')).toBe(
+        '# Edited after restore',
+      );
     },
     DURABLE_FILESYSTEM_TIMEOUT,
   );

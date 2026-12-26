@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { ProjectData, ScreenshotRecord } from '../src/shared/types.js';
 import { screenshotSchema, validateProject } from '../src/shared/schema.js';
-import { DELETED_ITEM_RETENTION_MS, deleteRetentionExpired } from '../src/shared/recently-deleted.js';
+import { deleteRetentionExpired } from '../src/shared/recently-deleted.js';
 import { nowIso } from '../src/shared/utils.js';
 import { assertNoLinks, atomicWrite, CommittedWriteError, isWithin } from './files.js';
 import { quarantineDamagedJournal, type DamagedJournalReporter } from './journal-quarantine.js';
@@ -60,19 +60,19 @@ export interface ScreenshotTrashSummary {
   deletedAt: string;
 }
 
-export interface DeleteScreenshotResult {
+interface DeleteScreenshotResult {
   project: ProjectData;
   undoToken: string;
   warning?: string;
 }
 
-export interface UndoScreenshotResult {
+interface UndoScreenshotResult {
   project: ProjectData;
   cleanup: 'complete' | 'pending';
   warning?: string;
 }
 
-export interface ScreenshotTrashRecoveryResult {
+interface ScreenshotTrashRecoveryResult {
   undoToken: string;
   screenshotId: string;
   status: 'baseline-restored' | 'deletion-committed' | 'undo-committed' | 'recovery-pending';
@@ -81,7 +81,7 @@ export interface ScreenshotTrashRecoveryResult {
   warning?: string;
 }
 
-export class ScreenshotTrashError extends Error {
+class ScreenshotTrashError extends Error {
   constructor(
     public readonly code:
       | 'invalid-project'
@@ -276,14 +276,8 @@ function equalBytes(left: Buffer | null, right: Buffer | null): boolean {
   return left === null ? right === null : right !== null && left.equals(right);
 }
 
-async function classify(
-  target: string,
-  directory: string,
-  expected: StoredBytes,
-): Promise<'expected' | 'other'> {
-  return equalBytes(await readOptional(target), await backupBytes(directory, expected))
-    ? 'expected'
-    : 'other';
+async function classify(target: string, directory: string, expected: StoredBytes): Promise<boolean> {
+  return equalBytes(await readOptional(target), await backupBytes(directory, expected));
 }
 
 async function writeProtected(
@@ -484,7 +478,7 @@ async function restoreDeleteBaseline(
         continue;
       }
       await applyStored(target, directory, item.bytes, operations);
-      if ((await classify(target, directory, item.bytes)) !== 'expected')
+      if (!(await classify(target, directory, item.bytes)))
         failures.push(`${item.relativePath} did not restore byte-exactly`);
     } catch (error) {
       failures.push(`${item.relativePath}: ${error instanceof Error ? error.message : String(error)}`);
@@ -510,7 +504,7 @@ async function ensureReferencedContent(
     try {
       if ((await readOptional(target)) !== null) continue;
       await applyStored(target, directory, item.bytes, operations);
-      if ((await classify(target, directory, item.bytes)) !== 'expected')
+      if (!(await classify(target, directory, item.bytes)))
         failures.push(`${item.relativePath} did not restore byte-exactly`);
     } catch (error) {
       failures.push(`${item.relativePath}: ${error instanceof Error ? error.message : String(error)}`);
@@ -569,10 +563,10 @@ function expectedJournalFiles(manifest: TrashManifest): Set<string> {
   return expected;
 }
 
-async function cleanupUndo(
+async function assertKnownJournalFiles(
   directory: string,
   manifest: TrashManifest,
-  operations: ResolvedTrashOperations,
+  operation: 'cleanup' | 'retention',
 ): Promise<void> {
   await assertNoLinks(directory);
   const expected = expectedJournalFiles(manifest);
@@ -581,21 +575,26 @@ async function cleanupUndo(
     if (!entry.isFile() || !expected.has(entry.name))
       throw new ScreenshotTrashError(
         'invalid-manifest',
-        'Undo cleanup stopped because the journal contains an unknown path.',
+        `Undo ${operation} stopped because the journal contains an unknown path.`,
         manifest.token,
       );
     await assertNoLinks(path.join(directory, entry.name));
   }
+}
+
+async function cleanupUndo(
+  directory: string,
+  manifest: TrashManifest,
+  operations: ResolvedTrashOperations,
+): Promise<void> {
+  await assertKnownJournalFiles(directory, manifest, 'cleanup');
   await operations.removeDirectory(directory);
 }
 
-async function cleanupIncompleteUndo(
-  directory: string,
-  operations: ResolvedTrashOperations,
-): Promise<boolean> {
+async function cleanupIncompleteUndo(directory: string, operations: ResolvedTrashOperations): Promise<void> {
   await assertNoLinks(directory);
   const entries = await fs.readdir(directory, { withFileTypes: true });
-  if (entries.some((entry) => entry.name === 'manifest.json')) return false;
+  if (entries.some((entry) => entry.name === 'manifest.json')) return;
   for (const entry of entries) {
     if (
       !entry.isFile() ||
@@ -609,7 +608,6 @@ async function cleanupIncompleteUndo(
     await assertNoLinks(path.join(directory, entry.name));
   }
   await operations.removeDirectory(directory);
-  return true;
 }
 
 async function finishUndo(
@@ -771,14 +769,14 @@ export async function deleteScreenshotToTrash(
       if ((await readOptional(target)) !== null)
         throw new Error(`${item.relativePath} remained after the trash operation.`);
     }
-    if ((await classify(metadataPath, directory, manifest.metadataBefore)) !== 'expected')
+    if (!(await classify(metadataPath, directory, manifest.metadataBefore)))
       throw new ScreenshotTrashError(
         'baseline-changed',
         'project.json changed before the delete commit point; backup was preserved.',
         manifest.token,
       );
     await applyStored(metadataPath, directory, manifest.metadataDeleted, operations);
-    if ((await classify(metadataPath, directory, manifest.metadataDeleted)) !== 'expected')
+    if (!(await classify(metadataPath, directory, manifest.metadataDeleted)))
       throw new Error('project.json did not reach its deleted state.');
     try {
       manifest = await setPhase(directory, manifest, 'deleted', operations);
@@ -800,7 +798,7 @@ export async function deleteScreenshotToTrash(
       };
     }
   } catch (error) {
-    if ((await classify(metadataPath, directory, manifest.metadataDeleted)) === 'expected') {
+    if (await classify(metadataPath, directory, manifest.metadataDeleted)) {
       try {
         manifest = await setPhase(directory, manifest, 'deleted', operations);
       } catch {
@@ -818,7 +816,7 @@ export async function deleteScreenshotToTrash(
       };
     }
     try {
-      if ((await classify(metadataPath, directory, manifest.metadataBefore)) !== 'expected')
+      if (!(await classify(metadataPath, directory, manifest.metadataBefore)))
         throw new ScreenshotTrashError(
           'baseline-changed',
           'project.json changed externally; delete recovery did not overwrite it.',
@@ -873,7 +871,7 @@ export async function undoScreenshotDelete(
 
   if (manifest.phase === 'restored')
     return finishUndo(directory, manifest, currentProject, operations, confirm);
-  if (manifest.undoAfter && (await classify(metadataPath, directory, manifest.undoAfter)) === 'expected') {
+  if (manifest.undoAfter && (await classify(metadataPath, directory, manifest.undoAfter))) {
     const restored = validateProject(
       JSON.parse((await backupBytes(directory, manifest.undoAfter))!.toString('utf8')),
     );
@@ -882,7 +880,7 @@ export async function undoScreenshotDelete(
   if (manifest.phase === 'undoing') {
     if (!manifest.undoBefore || !manifest.undoAfter)
       throw new ScreenshotTrashError('invalid-manifest', 'Undo journal is missing its CAS images.', token);
-    if ((await classify(metadataPath, directory, manifest.undoBefore)) !== 'expected')
+    if (!(await classify(metadataPath, directory, manifest.undoBefore)))
       throw new ScreenshotTrashError(
         'baseline-changed',
         'project.json changed during the interrupted Undo; all backups were preserved.',
@@ -901,11 +899,10 @@ export async function undoScreenshotDelete(
     throw new ScreenshotTrashError('undo-failed', 'This screenshot has already been restored.', token);
 
   const restoredProject = withScreenshot(currentProject, manifest.screenshot, token);
-  const undoBefore = currentMetadata;
   const undoAfter = Buffer.from(JSON.stringify(restoredProject, null, 2));
-  const undoBeforeStored = storedBytes('undo-before.bin', undoBefore);
+  const undoBeforeStored = storedBytes('undo-before.bin', currentMetadata);
   const undoAfterStored = storedBytes('undo-after.bin', undoAfter);
-  await writeProtected(path.join(directory, 'undo-before.bin'), undoBefore!, operations);
+  await writeProtected(path.join(directory, 'undo-before.bin'), currentMetadata, operations);
   await writeProtected(path.join(directory, 'undo-after.bin'), undoAfter, operations);
   manifest = {
     ...manifest,
@@ -929,10 +926,10 @@ export async function undoScreenshotDelete(
           token,
         );
       await applyStored(target, directory, item.bytes, operations);
-      if ((await classify(target, directory, item.bytes)) !== 'expected')
+      if (!(await classify(target, directory, item.bytes)))
         throw new Error(`${item.relativePath} did not restore byte-exactly.`);
     }
-    if ((await classify(metadataPath, directory, undoBeforeStored)) !== 'expected')
+    if (!(await classify(metadataPath, directory, undoBeforeStored)))
       throw new ScreenshotTrashError(
         'baseline-changed',
         'project.json changed before the Undo commit point; candidate was preserved.',
@@ -940,19 +937,15 @@ export async function undoScreenshotDelete(
       );
     metadataWriteStarted = true;
     await applyStored(metadataPath, directory, undoAfterStored, operations);
-    if ((await classify(metadataPath, directory, undoAfterStored)) !== 'expected')
+    if (!(await classify(metadataPath, directory, undoAfterStored)))
       throw new Error('project.json did not reach its restored state.');
     return finishUndo(directory, manifest, restoredProject, operations, confirm);
   } catch (error) {
     if (error instanceof RestoreConfirmationError) throw error;
     let committed: boolean;
     try {
-      committed = (await classify(metadataPath, directory, undoAfterStored)) === 'expected';
-      if (
-        !committed &&
-        metadataWriteStarted &&
-        (await classify(metadataPath, directory, undoBeforeStored)) !== 'expected'
-      )
+      committed = await classify(metadataPath, directory, undoAfterStored);
+      if (!committed && metadataWriteStarted && !(await classify(metadataPath, directory, undoBeforeStored)))
         throw new Error('The project changed again during Restore.');
     } catch (readError) {
       throw new RestoreConfirmationError(
@@ -1058,23 +1051,25 @@ export async function recoverScreenshotTrashTransactions(
     if (!loaded) continue;
     let { manifest } = loaded;
     const { directory } = loaded;
-    if (manifest.phase === 'deleted') {
+    const report = (
+      status: ScreenshotTrashRecoveryResult['status'],
+      extra: Pick<ScreenshotTrashRecoveryResult, 'cleanup' | 'warning'> = {},
+    ) =>
       results.push({
         undoToken: token,
         screenshotId: manifest.screenshot.id,
-        status: 'deletion-committed',
-        undoAvailable: true,
+        status,
+        undoAvailable: status === 'deletion-committed',
+        ...extra,
       });
+    if (manifest.phase === 'deleted') {
+      report('deletion-committed');
       continue;
     }
 
     if (manifest.phase === 'prepared') {
       await cleanupUndo(directory, manifest, operations);
-      results.push({
-        undoToken: token,
-        screenshotId: manifest.screenshot.id,
-        status: 'baseline-restored',
-        undoAvailable: false,
+      report('baseline-restored', {
         cleanup: 'complete',
       });
       continue;
@@ -1092,11 +1087,7 @@ export async function recoverScreenshotTrashTransactions(
 
     if (manifest.phase === 'restored') {
       const finished = await finishUndo(directory, manifest, currentProject, operations);
-      results.push({
-        undoToken: token,
-        screenshotId: manifest.screenshot.id,
-        status: 'undo-committed',
-        undoAvailable: false,
+      report('undo-committed', {
         cleanup: finished.cleanup,
         warning: finished.warning,
       });
@@ -1106,27 +1097,19 @@ export async function recoverScreenshotTrashTransactions(
     if (manifest.phase === 'undoing') {
       if (!manifest.undoBefore || !manifest.undoAfter)
         throw new ScreenshotTrashError('invalid-manifest', 'Undo journal is missing its CAS images.', token);
-      if ((await classify(metadataPath, directory, manifest.undoAfter)) === 'expected') {
+      if (await classify(metadataPath, directory, manifest.undoAfter)) {
         const restored = validateProject(
           JSON.parse((await backupBytes(directory, manifest.undoAfter))!.toString('utf8')),
         );
         const finished = await finishUndo(directory, manifest, restored, operations);
-        results.push({
-          undoToken: token,
-          screenshotId: manifest.screenshot.id,
-          status: 'undo-committed',
-          undoAvailable: false,
+        report('undo-committed', {
           cleanup: finished.cleanup,
           warning: finished.warning,
         });
         continue;
       }
       if (currentProject.screenshots.some((item) => item.id === manifest.screenshot.id)) {
-        results.push({
-          undoToken: token,
-          screenshotId: manifest.screenshot.id,
-          status: 'recovery-pending',
-          undoAvailable: false,
+        report('recovery-pending', {
           cleanup: 'pending',
           warning:
             'An interrupted Undo collided with a later screenshot record; all backups were preserved. Reload and compare before retrying.',
@@ -1135,23 +1118,13 @@ export async function recoverScreenshotTrashTransactions(
       }
       await restoreDeletedState(root, directory, manifest, operations);
       manifest = await setPhase(directory, manifest, 'deleted', operations);
-      results.push({
-        undoToken: token,
-        screenshotId: manifest.screenshot.id,
-        status: 'deletion-committed',
-        undoAvailable: true,
-      });
+      report('deletion-committed');
       continue;
     }
 
-    if ((await classify(metadataPath, directory, manifest.metadataDeleted)) === 'expected') {
+    if (await classify(metadataPath, directory, manifest.metadataDeleted)) {
       manifest = await setPhase(directory, manifest, 'deleted', operations);
-      results.push({
-        undoToken: token,
-        screenshotId: manifest.screenshot.id,
-        status: 'deletion-committed',
-        undoAvailable: true,
-      });
+      report('deletion-committed');
       continue;
     }
 
@@ -1159,34 +1132,25 @@ export async function recoverScreenshotTrashTransactions(
       await ensureReferencedContent(root, directory, manifest, operations);
       manifest = await setPhase(directory, manifest, 'prepared', operations);
       await cleanupUndo(directory, manifest, operations);
-      results.push({
-        undoToken: token,
-        screenshotId: manifest.screenshot.id,
-        status: 'baseline-restored',
-        undoAvailable: false,
+      report('baseline-restored', {
         cleanup: 'complete',
       });
       continue;
     }
 
     manifest = await setPhase(directory, manifest, 'deleted', operations);
-    results.push({
-      undoToken: token,
-      screenshotId: manifest.screenshot.id,
-      status: 'deletion-committed',
-      undoAvailable: true,
-    });
+    report('deletion-committed');
   }
   return results;
 }
 
-export interface DeletedScreenshotSummary {
+interface DeletedScreenshotSummary {
   undoToken: string;
   screenshot: ScreenshotRecord;
   deletedAt: string;
 }
 
-export interface TrashPruneResult {
+interface TrashPruneResult {
   pruned: string[];
   failed: Array<{ undoToken?: string; error: unknown }>;
 }
@@ -1216,14 +1180,13 @@ async function journalDirectories(projectPath: string): Promise<string[]> {
 export async function listDeletedScreenshots(
   projectPath: string,
   now = Date.now(),
-  retentionMs = DELETED_ITEM_RETENTION_MS,
 ): Promise<DeletedScreenshotSummary[]> {
   const root = await projectRoot(projectPath);
   const summaries: DeletedScreenshotSummary[] = [];
   for (const token of await journalDirectories(root)) {
     const loaded = await loadManifest(root, token);
     if (loaded.manifest.phase !== 'deleted') continue;
-    if (deleteRetentionExpired(loaded.manifest.deletedAt, now, retentionMs)) continue;
+    if (deleteRetentionExpired(loaded.manifest.deletedAt, now)) continue;
     summaries.push({
       undoToken: token,
       screenshot: loaded.manifest.screenshot,
@@ -1265,18 +1228,7 @@ async function removeExpiredJournal(
   operations: ResolvedTrashOperations,
   assertCurrent: () => Promise<void>,
 ): Promise<void> {
-  await assertNoLinks(directory);
-  const expected = expectedJournalFiles(manifest);
-  const entries = await fs.readdir(directory, { withFileTypes: true });
-  for (const entry of entries) {
-    if (!entry.isFile() || !expected.has(entry.name))
-      throw new ScreenshotTrashError(
-        'invalid-manifest',
-        'Undo retention stopped because the journal contains an unknown path.',
-        manifest.token,
-      );
-    await assertNoLinks(path.join(directory, entry.name));
-  }
+  await assertKnownJournalFiles(directory, manifest, 'retention');
   await retireDeleteJournal(directory, operations.removeDirectory, assertCurrent);
 }
 
@@ -1290,7 +1242,6 @@ export async function pruneExpiredScreenshotDeletes(
   projectPath: string,
   now = Date.now(),
   suppliedOperations: ScreenshotTrashOperations = defaultOperations,
-  retentionMs = DELETED_ITEM_RETENTION_MS,
 ): Promise<TrashPruneResult> {
   const result: TrashPruneResult = { pruned: [], failed: [] };
   const operations = operationsWithDefaults(suppliedOperations);
@@ -1310,7 +1261,7 @@ export async function pruneExpiredScreenshotDeletes(
       const manifestBytes = await fs.readFile(manifestPath);
       const loaded = await loadManifest(root, token);
       if (loaded.manifest.phase !== 'deleted') continue;
-      if (!deleteRetentionExpired(loaded.manifest.deletedAt, now, retentionMs)) continue;
+      if (!deleteRetentionExpired(loaded.manifest.deletedAt, now)) continue;
       const projectBytes = await assertRestorableDelete(root, loaded.directory, loaded.manifest);
       await removeExpiredJournal(loaded.directory, loaded.manifest, operations, async () => {
         await assertNoLinks(manifestPath);

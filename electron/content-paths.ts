@@ -1,6 +1,6 @@
 import type { ContentItem } from '../src/shared/content-items.js';
 
-export interface ContentItemPaths {
+interface ContentItemPaths {
   source?: string;
   image?: string;
   markdown?: string;

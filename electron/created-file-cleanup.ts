@@ -15,7 +15,7 @@ function sameFile(a: WrittenFileIdentity, b: WrittenFileIdentity): boolean {
   return a.dev === b.dev && a.ino === b.ino && a.size === b.size;
 }
 
-function sameSample(a: WrittenFileIdentity, b: WrittenFileIdentity): boolean {
+export function sameSample(a: WrittenFileIdentity, b: WrittenFileIdentity): boolean {
   return sameFile(a, b) && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
 }
 

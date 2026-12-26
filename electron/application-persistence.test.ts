@@ -21,9 +21,9 @@ import {
   persistenceFault,
   type PersistenceLedger,
 } from '../src/test/persistence-ledger.js';
+import { ProjectWatchManager } from './project-watch.js';
 import { IpcRouter } from './ipc-router.js';
 import { registerSettingsIpc } from './ipc-settings.js';
-import { ProjectWatchManager, projectRevisionForSource } from './project-watch.js';
 import { assertProjectPath } from './project-path.js';
 import { LocalMcpServer } from './mcp-server.js';
 import { UpdateController } from './update-controller.js';
@@ -56,14 +56,17 @@ afterEach(async (context) => {
   }
 });
 
+function testDiagnostics(owner = ledger()) {
+  const directory = path.join(owner.fixtureRoots()[0], 'diagnostics');
+  const diagnostics = new PersistenceDiagnostics(() => directory, { version: 'test', platform });
+  owner.diagnostics(diagnostics);
+  return diagnostics;
+}
+
 it('publishes a successful trash before diagnostic completion can let its watch misclassify it', async () => {
   const target = path.join(root(), 'own-delete.md');
   await fs.writeFile(target, 'owned');
-  const diagnostics = new PersistenceDiagnostics(() => path.join(root(), 'diagnostics'), {
-    version: 'test',
-    platform,
-  });
-  ledger().diagnostics(diagnostics);
+  const diagnostics = testDiagnostics();
   const record = diagnostics.record.bind(diagnostics);
   let release!: () => void;
   const completion = new Promise<void>((resolve) => {
@@ -101,11 +104,7 @@ it.each(['EIO', 'EACCES', 'EPERM'])(
   async (code) => {
     const target = path.join(root(), 'kept.md');
     await fs.writeFile(target, 'preserved');
-    const diagnostics = new PersistenceDiagnostics(() => path.join(root(), 'diagnostics'), {
-      version: 'test',
-      platform,
-    });
-    ledger().diagnostics(diagnostics);
+    const diagnostics = testDiagnostics();
     const published = vi.fn();
     await expect(
       trashApplicationFile(target, {
@@ -123,11 +122,7 @@ it.each(['EIO', 'EACCES', 'EPERM'])(
 
 it('forwards descriptor evidence through the application write wrapper without changing publication', async () => {
   const target = path.join(root(), 'created.png');
-  const diagnostics = new PersistenceDiagnostics(() => path.join(root(), 'diagnostics'), {
-    version: 'test',
-    platform: process.platform,
-  });
-  ledger().diagnostics(diagnostics);
+  const diagnostics = testDiagnostics();
   let identity: WrittenFileEvidence | undefined;
   const published = vi.fn();
   const invalidated = vi.fn();
@@ -224,14 +219,9 @@ async function buildHarness(ledger: PersistenceLedger) {
   let preferences = structuredClone(DEFAULT_PREFERENCE_SETTINGS);
   const file = path.join(root, 'settings.json');
   await ledger.span('initial settings creation', () => fs.writeFile(file, JSON.stringify(settings)));
-  const diagnostics = new PersistenceDiagnostics(() => path.join(root, 'diagnostics'), {
-    version: 'test',
-    platform,
-  });
-  ledger.diagnostics(diagnostics);
+  const diagnostics = testDiagnostics(ledger);
   const publishWrite = vi.fn();
   const invalidate = vi.fn();
-  const invalidateWorkspace = vi.fn();
   const syncShortcut = vi.fn();
   const server = new LocalMcpServer({
     enabled: () => preferences.agentAccess.enabled,
@@ -260,7 +250,6 @@ async function buildHarness(ledger: PersistenceLedger) {
           writeApplicationFile(target, source, { diagnostics, recordSelfWrite: publishWrite, invalidate }),
         ),
       publish: (nextSettings, nextPreferences) => {
-        if (settings.workspacePath !== nextSettings.workspacePath) invalidateWorkspace();
         settings = nextSettings;
         preferences = nextPreferences;
       },
@@ -294,15 +283,12 @@ async function buildHarness(ledger: PersistenceLedger) {
     oldRoot,
     nextRoot,
     call,
-    router,
     persist: (next: WorkspaceSettings, prefs = preferences) =>
       ledger.checkFault(file, () => persist(next, prefs)),
     settings: () => settings,
     preferences: () => preferences,
     diagnostics,
     publishWrite,
-    invalidate,
-    invalidateWorkspace,
     syncShortcut,
     server,
     update,
@@ -310,7 +296,7 @@ async function buildHarness(ledger: PersistenceLedger) {
 }
 
 it.each(['EIO', 'EACCES', 'EPERM'])(
-  'publishes committed settings, index/authorization and later queued patches after directory %s',
+  'publishes committed settings, authorization and later queued patches after directory %s',
   async (code) => {
     const h = await harness();
     const assertFault = failWrite(h.file, 'directory', code);
@@ -329,7 +315,6 @@ it.each(['EIO', 'EACCES', 'EPERM'])(
       confirmBeforeDeletion: false,
       futureSetting: 'kept',
     });
-    expect(h.invalidateWorkspace).toHaveBeenCalledOnce();
     expect(h.publishWrite).toHaveBeenCalledTimes(2);
     expect(h.syncShortcut).toHaveBeenCalledTimes(2);
     await expect(
@@ -369,7 +354,6 @@ it.each(['candidate', 'rename'] as const)(
     await expect(h.call('settings:choose-workspace')).rejects.not.toBeInstanceOf(CommittedWriteError);
     expect(h.settings().workspacePath).toBe(h.oldRoot);
     expect(JSON.parse(await fs.readFile(h.file, 'utf8')).workspacePath).toBe(h.oldRoot);
-    expect(h.invalidateWorkspace).not.toHaveBeenCalled();
     expect(h.publishWrite).not.toHaveBeenCalled();
     expect(h.syncShortcut).not.toHaveBeenCalled();
     await h.call('settings:set', { interfaceScale: 1.2 });
@@ -412,11 +396,7 @@ it.each(
     const file = path.join(root(), 'project.json');
     const baseline = JSON.stringify(project);
     await fs.writeFile(file, baseline);
-    const diagnostics = new PersistenceDiagnostics(() => path.join(root(), 'diagnostics'), {
-      version: 'test',
-      platform,
-    });
-    ledger().diagnostics(diagnostics);
+    const diagnostics = testDiagnostics();
     const invalidated = vi.fn();
     const events: unknown[] = [];
     let listener: (event: string, filename: string | Buffer | null) => void = () => undefined;
@@ -468,12 +448,9 @@ it.each(
       await vi.waitFor(() => expect(reads).toBe(1));
       expect(events).toEqual([]);
     } else {
-      await vi.waitFor(() => expect(events).toHaveLength(1));
-      expect(events[0]).toMatchObject({
-        watchId: grant.watchId,
-        projectRevision: projectRevisionForSource(baseline),
-      });
-      events.length = 0;
+      // Nothing was committed, so the file still holds the bytes the watch started from.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(events).toEqual([]);
     }
     const readCount = reads;
     await write(JSON.stringify({ ...project, name: 'Following' }));

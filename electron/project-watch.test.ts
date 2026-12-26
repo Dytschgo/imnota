@@ -38,7 +38,7 @@ async function fixture(
     }),
     saveProject: async (_target, next) => {
       await fs.writeFile(projectFile, JSON.stringify(next));
-      manager.recordSelfProjectWrite(projectFile, JSON.stringify(next));
+      manager.recordSelfWrite(projectFile, JSON.stringify(next));
       return { projectPath, project: next, thumbnails: {}, recoveryFound: false };
     },
     emit: (event) => events.push(event),
@@ -53,7 +53,7 @@ describe('project file watch and compare-and-swap', () => {
     const grant = await manager.start(projectPath);
     const source = JSON.stringify({ ...project, name: 'Capture added' });
     await fs.writeFile(projectFile, source);
-    manager.recordSelfProjectWrite(projectFile, source);
+    manager.recordSelfWrite(projectFile, source);
     await manager.notifyProjectChanged(path.join(projectPath, '.'), 'A pending capture was added.');
     expect(events).toEqual([
       {
@@ -76,6 +76,60 @@ describe('project file watch and compare-and-swap', () => {
     expect(events).toHaveLength(1);
   });
 
+  it('ignores a late event for the project.json it started from, then reports real changes', async () => {
+    const { manager, projectPath, projectFile, project, listener, events } = await fixture();
+    await manager.start(projectPath);
+    listener()('rename', 'project.json');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(events).toEqual([]);
+    const original = await fs.readFile(projectFile);
+    await fs.writeFile(projectFile, JSON.stringify({ ...project, name: 'Outside' }));
+    listener()('rename', 'project.json');
+    await vi.waitFor(() => expect(events).toHaveLength(1));
+    // Going back to the first bytes is still news once a different version was reported.
+    await fs.writeFile(projectFile, original);
+    listener()('rename', 'project.json');
+    await vi.waitFor(() => expect(events).toHaveLength(2));
+    manager.stopAll();
+  });
+
+  it('reports a return to the own saved description after another version was loaded', async () => {
+    const { manager, projectPath, listener, events } = await fixture();
+    const { watchId } = await manager.start(projectPath);
+    const description = path.join(projectPath, 'screen.md');
+    const kept = path.join(projectPath, 'kept.md');
+    for (const file of [description, kept]) {
+      await fs.writeFile(file, 'Own');
+      manager.recordSelfWrite(file, 'Own');
+    }
+    await fs.writeFile(description, 'Outside');
+    await manager.reload(watchId);
+    await fs.writeFile(description, 'Own');
+    listener()('rename', 'screen.md');
+    // The untouched file's late event is still recognized as the app's own.
+    listener()('rename', 'kept.md');
+    await vi.waitFor(() => expect(events).toHaveLength(1));
+    expect(events[0].changedPaths).toEqual(['screen.md']);
+    manager.stopAll();
+  });
+
+  it.each(['starting', 'own saved'])(
+    'reports a return to the %s project.json after another version was loaded',
+    async (version) => {
+      const { manager, projectPath, projectFile, project, listener, events } = await fixture();
+      const { watchId, projectRevision } = await manager.start(projectPath);
+      if (version === 'own saved')
+        await manager.compareAndSwap(watchId, projectRevision, { ...project, name: 'Own' });
+      const original = await fs.readFile(projectFile);
+      await fs.writeFile(projectFile, JSON.stringify({ ...project, name: 'Outside' }));
+      await manager.reload(watchId);
+      await fs.writeFile(projectFile, original);
+      listener()('rename', 'project.json');
+      await vi.waitFor(() => expect(events).toHaveLength(1));
+      manager.stopAll();
+    },
+  );
+
   it('ignores internal export, trash, recovery, and screenshot transaction paths', () => {
     expect(ignoredProjectWatchPath('collections/001/exports/set/prompt.png')).toBe(true);
     expect(ignoredProjectWatchPath('.imnota-undo/token/manifest.json')).toBe(true);
@@ -97,7 +151,7 @@ describe('project file watch and compare-and-swap', () => {
 
       const ownSource = JSON.stringify({ marker: 'self' });
       await fs.writeFile(projectFile, ownSource);
-      manager.recordSelfProjectWrite(projectFile, ownSource);
+      manager.recordSelfWrite(projectFile, ownSource);
       listener()('change', 'project.json');
       await vi.advanceTimersByTimeAsync(220);
       // The debounced flush ran and compared the bytes; wait for that read, then confirm no event.
@@ -172,7 +226,6 @@ describe('project file watch and compare-and-swap', () => {
           callbacks.push({ run, timer });
           return timer;
         },
-        cancelSchedule: (timer) => clearTimeout(timer),
         loadSnapshot: async () => ({ projectPath, project, thumbnails: {}, recoveryFound: false }),
         saveProject: async () => ({ projectPath, project, thumbnails: {}, recoveryFound: false }),
         emit: (event) => events.push(event),
@@ -241,7 +294,7 @@ describe('project file watch and compare-and-swap', () => {
       }),
       saveProject: async () => {
         await fs.writeFile(projectFile, own);
-        manager.recordSelfProjectWrite(projectFile, own);
+        manager.recordSelfWrite(projectFile, own);
         await fs.writeFile(projectFile, external);
         return { projectPath, project, thumbnails: {}, recoveryFound: false };
       },
@@ -321,6 +374,64 @@ describe('project file watch and compare-and-swap', () => {
     },
   );
 
+  it.each(['project.json', 'screen.md'])(
+    'reports a %s change that arrives while a reload is reading',
+    async (changed) => {
+      let reads = 0;
+      let duringRead = async () => {};
+      const f = await fixture({
+        readWatchedFile: async (filePath) => {
+          const bytes = await fs.readFile(filePath).catch(() => null);
+          if (++reads === 2) await duringRead();
+          return bytes;
+        },
+      });
+      const { watchId } = await f.manager.start(f.projectPath);
+      const description = path.join(f.projectPath, 'screen.md');
+      await fs.writeFile(description, 'Own');
+      f.manager.recordSelfWrite(description, 'Own');
+      const outside = JSON.stringify({ ...f.project, name: 'Outside' });
+      duringRead = async () => {
+        if (changed === 'project.json') await fs.writeFile(f.projectFile, outside);
+        else await fs.writeFile(description, 'Outside');
+        f.listener()('rename', changed);
+      };
+      const { projectRevision } = await f.manager.reload(watchId);
+      if (changed === 'project.json') expect(projectRevision).toBe(projectRevisionForSource(outside));
+      else {
+        await vi.waitFor(() => expect(f.events).toHaveLength(1));
+        expect(f.events[0].changedPaths).toEqual(['screen.md']);
+      }
+      f.manager.stopAll();
+    },
+  );
+
+  it('reports a return to the own version that is noticed while a slow reload is reading', async () => {
+    let reads = 0;
+    let duringRead = async () => {};
+    const f = await fixture({
+      readWatchedFile: async (filePath) => {
+        if (++reads === 2) await duringRead();
+        return fs.readFile(filePath).catch(() => null);
+      },
+    });
+    const { watchId } = await f.manager.start(f.projectPath);
+    const description = path.join(f.projectPath, 'screen.md');
+    f.manager.recordSelfWrite(description, 'Own');
+    await fs.writeFile(description, 'Outside');
+    duringRead = async () => {
+      await fs.writeFile(description, 'Own');
+      f.listener()('rename', 'screen.md');
+      // Longer than the watcher's debounce.
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    };
+    await f.manager.reload(watchId);
+    expect(f.events).toEqual([]);
+    await vi.waitFor(() => expect(f.events).toHaveLength(1));
+    expect(f.events[0].changedPaths).toEqual(['screen.md']);
+    f.manager.stopAll();
+  });
+
   it('retries reload rather than pairing an older snapshot with a newer revision', async () => {
     const projectPath = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'imnota-watch-race-')));
     temporary.push(projectPath);
@@ -341,9 +452,8 @@ describe('project file watch and compare-and-swap', () => {
       emit: vi.fn(),
     });
     const grant = await manager.start(projectPath);
-    expect(grant.projectRevision).toMatch(/^[a-f0-9]{64}$/);
     const reloaded = await manager.reload(grant.watchId);
     expect(snapshots).toBe(2);
-    expect(reloaded.projectRevision).toMatch(/^[a-f0-9]{64}$/);
+    expect(reloaded.projectRevision).toBe(projectRevisionForSource(second));
   });
 });

@@ -7,6 +7,7 @@ import {
   discardScreenshotTransaction,
   screenshotTransactionBaseline,
   stageScreenshotTransaction,
+  equalBytes,
   ScreenshotTransactionError,
   type ScreenshotTransactionCommitResult,
   type ScreenshotTransactionKind,
@@ -15,12 +16,12 @@ import {
   type ScreenshotTransactionWrite,
 } from './screenshot-transactions.js';
 
-export interface PreparedRecoveryRestoreTransaction {
+interface PreparedRecoveryRestoreTransaction {
   writes: ScreenshotTransactionWrite[];
   assertBaseline(): Promise<void>;
 }
 
-export interface PrepareRecoveryRestoreTransactionInput {
+interface PrepareRecoveryRestoreTransactionInput {
   currentProject: ProjectData;
   recoveredProject: ProjectData;
   projectSource: Uint8Array;
@@ -50,26 +51,6 @@ export interface CommitScreenshotFileTransactionInput {
   onStaged?(staged: ScreenshotTransactionSummary): Promise<void>;
 }
 
-export interface ScreenshotTransactionAdapterDependencies {
-  stage(
-    projectPath: string,
-    input: { kind: ScreenshotTransactionKind; writes: ScreenshotTransactionWrite[] },
-    operations: ScreenshotTransactionOperations,
-  ): Promise<ScreenshotTransactionSummary>;
-  commit(
-    projectPath: string,
-    token: string,
-    operations: ScreenshotTransactionOperations,
-  ): Promise<ScreenshotTransactionCommitResult>;
-  discard(projectPath: string, token: string, operations: ScreenshotTransactionOperations): Promise<void>;
-}
-
-const defaultDependencies: ScreenshotTransactionAdapterDependencies = {
-  stage: stageScreenshotTransaction,
-  commit: commitScreenshotTransaction,
-  discard: discardScreenshotTransaction,
-};
-
 export function nextProjectMutationTimestamp(previous: string, now = new Date()): string {
   const previousTime = Date.parse(previous);
   if (!Number.isFinite(previousTime)) return now.toISOString();
@@ -85,16 +66,6 @@ async function readOptionalProjectFile(projectPath: string, relativePath: string
     if (error.code === 'ENOENT') return null;
     throw error;
   });
-}
-
-function sameBaseline(left: Uint8Array | null, right: Uint8Array | null): boolean {
-  const leftBaseline = screenshotTransactionBaseline(left);
-  const rightBaseline = screenshotTransactionBaseline(right);
-  return (
-    leftBaseline.state === rightBaseline.state &&
-    (leftBaseline.state === 'absent' ||
-      (rightBaseline.state === 'present' && leftBaseline.sha256 === rightBaseline.sha256))
-  );
 }
 
 export function prepareConflictTransactionWrites(
@@ -182,7 +153,7 @@ export async function prepareRecoveryRestoreTransaction(
   const assertBaseline = async () => {
     for (const [relativePath, expected] of observations) {
       const current = await readOptionalProjectFile(projectPath, relativePath);
-      if (!sameBaseline(current, expected))
+      if (!equalBytes(current, expected))
         throw new Error(`${relativePath} changed while recovery was awaiting confirmation.`);
     }
   };
@@ -198,10 +169,9 @@ export async function prepareRecoveryRestoreTransaction(
 export async function commitScreenshotFileTransaction(
   projectPath: string,
   input: CommitScreenshotFileTransactionInput,
-  dependencies: ScreenshotTransactionAdapterDependencies = defaultDependencies,
 ): Promise<ScreenshotTransactionCommitResult> {
   await input.assertBaseline();
-  const staged = await dependencies.stage(
+  const staged = await stageScreenshotTransaction(
     projectPath,
     { kind: input.kind, writes: input.writes },
     input.operations,
@@ -211,7 +181,7 @@ export async function commitScreenshotFileTransaction(
     await input.onStaged?.(staged);
   } catch (error) {
     try {
-      await dependencies.discard(projectPath, staged.token, input.operations);
+      await discardScreenshotTransaction(projectPath, staged.token, input.operations);
     } catch (discardError) {
       throw new AggregateError(
         [error, discardError],
@@ -233,5 +203,5 @@ export async function commitScreenshotFileTransaction(
       { cause: error },
     );
   }
-  return dependencies.commit(projectPath, staged.token, input.operations);
+  return commitScreenshotTransaction(projectPath, staged.token, input.operations);
 }

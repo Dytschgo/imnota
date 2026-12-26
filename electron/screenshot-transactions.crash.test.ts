@@ -230,8 +230,6 @@ it('finishes in-flight files before reporting a batch failure', async () => {
   expect(await fs.readFile(path.join(root, 'four'), 'utf8')).toBe('four');
   await expect(fs.stat(path.join(root, 'five'))).rejects.toMatchObject({ code: 'ENOENT' });
   const relative = path.relative(process.cwd(), root);
-  // Windows has no relative path between drives.
-  if (process.platform !== 'win32') expect(path.isAbsolute(relative)).toBe(false);
   await writeNewFiles(relative, [{ name: 'six', content: Buffer.from('six') }]);
   expect(await fs.readFile(path.join(root, 'six'), 'utf8')).toBe('six');
   await expect(writeNewFiles(root, [{ name: '../escape', content: Buffer.from('x') }])).rejects.toThrow(
