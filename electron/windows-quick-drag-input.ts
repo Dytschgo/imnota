@@ -34,7 +34,6 @@ if (parentPort) {
     }
     pause(100);
     pointer.up();
-    parentPort.postMessage({ completed: true });
   } finally {
     pointer.up();
     pointer.move(input.restore);

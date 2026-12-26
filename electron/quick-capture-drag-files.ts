@@ -47,7 +47,6 @@ export class QuickCaptureDragFiles {
       const markerStat = await fs.lstat(marker);
       if (
         !markerStat.isFile() ||
-        markerStat.isSymbolicLink() ||
         markerStat.nlink !== 1 ||
         markerStat.size !== Buffer.byteLength(OWNERSHIP_MARKER) ||
         (await fs.readFile(marker, 'utf8')) !== OWNERSHIP_MARKER
@@ -88,8 +87,7 @@ export class QuickCaptureDragFiles {
       const target = path.join(directory, 'Capture.png');
       // Own fresh directory only; do not recursively delete replacements or links.
       const stat = await fs.lstat(target).catch(() => undefined);
-      if (stat?.isFile() && !stat.isSymbolicLink() && stat.nlink === 1)
-        await fs.unlink(target).catch(() => undefined);
+      if (stat?.isFile() && stat.nlink === 1) await fs.unlink(target).catch(() => undefined);
       await fs.unlink(path.join(directory, '.imnota-owned')).catch(() => undefined);
       await fs.rmdir(directory).catch(() => undefined);
       throw error;

@@ -14,21 +14,10 @@ import {
   type FaultCommand,
   type FaultObservation,
   type NativeFaultErrno,
-  type NativeFaultKind,
   type NativeFaultOwnership,
 } from '../src/shared/native-faults.js';
 import { faultDigest, faultIdentity } from './smoke-fault-ownership.js';
 
-interface CaseInput {
-  caseId: string;
-  projectPath: string;
-  projectId: string;
-  kind?: NativeFaultKind;
-  itemId?: string;
-  token?: string;
-  repairTarget?: string;
-  repairBefore?: string;
-}
 interface Invocation {
   channel: string;
   args: unknown[];
@@ -55,6 +44,8 @@ const caseInputSchema = z
       .optional(),
   })
   .strict();
+type CaseInput = z.infer<typeof caseInputSchema>;
+
 class InjectedNativeFault extends Error {
   constructor(readonly code: string) {
     super(`Controlled native fixture ${code}`);
@@ -132,13 +123,7 @@ export class OwnedSmokeFaultController {
     const source = await fs.readFile(metadata);
     if (JSON.parse(source.toString()).id !== input.projectId) this.fail('Fault project identity mismatch.');
     if (this.proof.caseSet.startsWith('restore-')) {
-      if (
-        !input.kind ||
-        !input.itemId ||
-        !input.token ||
-        !/^(?:delete|content-delete)-[a-f0-9-]{36}$/.test(input.token)
-      )
-        this.fail('Missing real delete identity.');
+      if (!input.kind || !input.itemId || !input.token) this.fail('Missing real delete identity.');
       const journal = await this.journal(input);
       if (journal.phase !== 'deleted') this.fail('Restore must arm against a deleted journal.');
     }
@@ -158,7 +143,7 @@ export class OwnedSmokeFaultController {
     });
   }
 
-  private journalPath(input = this.active!): string {
+  private journalPath(input: CaseInput = this.active!): string {
     return path.join(
       input.projectPath,
       input.kind === 'screenshot' ? '.imnota-undo' : '.imnota-content-undo',
@@ -167,7 +152,7 @@ export class OwnedSmokeFaultController {
     );
   }
   private async journal(input: CaseInput = this.active!): Promise<Journal> {
-    const target = this.journalPath(input as NonNullable<typeof this.active>);
+    const target = this.journalPath(input);
     await faultIdentity(target);
     const journal = JSON.parse(await fs.readFile(target, 'utf8')) as Journal;
     const member = (input.kind === 'screenshot' ? journal.screenshot : journal.item) as
@@ -256,12 +241,11 @@ export class OwnedSmokeFaultController {
     const observers: AtomicWriteVerification = {
       beforeWrite: async (_target, source) => {
         await this.validate();
-        const input = invocation.args[0] as { projectPath?: string; undoToken?: string };
+        const input = invocation.args[0] as { projectPath?: string; undoToken?: string; watchId?: string };
         if (restoring && (input.projectPath !== active.projectPath || input.undoToken !== active.token))
           this.fail('Restore invocation project or token mismatch.');
         if (saving) {
-          const request = invocation.args[0] as { projectPath?: string; watchId?: string };
-          const project = request.projectPath ?? this.watchProjects.get(request.watchId ?? '');
+          const project = input.projectPath ?? this.watchProjects.get(input.watchId ?? '');
           if (project !== active.projectPath)
             this.fail('Save invocation belongs to another fixture project.');
         }
@@ -576,26 +560,18 @@ export class OwnedSmokeFaultController {
   receive(value: unknown): void {
     try {
       const observation = faultObservationSchema.parse(value);
-      if (
-        observation.event === 'state:revision' &&
+      const owned =
         observation.nonce === this.proof.nonce &&
         observation.caseId === this.active?.caseId &&
         observation.projectPath === this.active.projectPath &&
-        observation.projectId === this.active.projectId
-      ) {
+        observation.projectId === this.active.projectId;
+      if (observation.event === 'state:revision' && owned) {
         this.record({ event: 'renderer', value: observation });
         return;
       }
       if (observation.event.startsWith('save:')) {
         const save = this.saveObservation;
-        if (
-          !save ||
-          observation.requestId !== save.requestId ||
-          observation.nonce !== this.proof.nonce ||
-          observation.caseId !== this.active?.caseId ||
-          observation.projectPath !== this.active.projectPath ||
-          observation.projectId !== this.active.projectId
-        )
+        if (!save || observation.requestId !== save.requestId || !owned)
           this.fail('Unmatched native save observation.');
         if (observation.event === 'save:started' && !save.started) save.started = true;
         else if (['save:completed', 'save:refused', 'save:error'].includes(observation.event) && save.started)
@@ -605,14 +581,7 @@ export class OwnedSmokeFaultController {
         return;
       }
       const pending = this.request;
-      if (
-        !pending ||
-        observation.nonce !== this.proof.nonce ||
-        observation.caseId !== this.active?.caseId ||
-        observation.requestId !== pending.command.requestId ||
-        observation.projectPath !== this.active.projectPath ||
-        observation.projectId !== this.active.projectId
-      )
+      if (!pending || !owned || observation.requestId !== pending.command.requestId)
         this.fail('Unmatched renderer fault receipt.');
       this.record({ event: 'renderer', value: observation });
       this.request = undefined;

@@ -6,8 +6,7 @@ import { assertNoLinks, isWithin } from './files.js';
 
 export const projectPathInput = z.string().min(1).max(2000);
 
-/** Same sentinels the IPC project opener checks before treating a folder as a project. */
-export const PROJECT_LINK_SENTINELS = [
+const PROJECT_LINK_SENTINELS = [
   'project.json',
   'screenshots',
   'annotations',
@@ -22,7 +21,7 @@ export const PROJECT_LINK_SENTINELS = [
   '.imnota-recovery-backup.json',
 ] as const;
 
-/** Authorize a project folder with the same containment rules as Electron IPC. */
+/** Return the resolved project path, rejecting reserved, linked and out-of-workspace folders. */
 export async function assertProjectPath(
   workspacePath: string | null | undefined,
   projectPath: string,

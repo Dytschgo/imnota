@@ -14,7 +14,7 @@ export interface WindowsSendInputApi {
   getLastError(): number;
 }
 
-export interface WindowsSmokePointerApi extends WindowsSendInputApi {
+interface WindowsSmokePointerApi extends WindowsSendInputApi {
   setCursorPosition(x: number, y: number): boolean;
 }
 
@@ -60,12 +60,6 @@ interface KeyboardInput {
   keyUp?: boolean;
 }
 
-export interface WindowsKeyboardInputs {
-  buffer: Buffer;
-  count: number;
-  inputSize: number;
-}
-
 function loadWindowsSendInputApi(): WindowsSendInputApi {
   if (process.platform !== 'win32')
     throw new Error('Windows native smoke input is available only on Windows.');
@@ -83,7 +77,7 @@ function loadWindowsSendInputApi(): WindowsSendInputApi {
 export function windowsKeyboardInputs(
   inputs: readonly KeyboardInput[],
   pointerBytes: 4 | 8 = process.arch === 'ia32' ? 4 : 8,
-): WindowsKeyboardInputs {
+) {
   const inputSize = pointerBytes === 8 ? 40 : 28;
   const unionOffset = pointerBytes === 8 ? 8 : 4;
   const buffer = Buffer.alloc(inputSize * inputs.length);
@@ -97,26 +91,24 @@ export function windowsKeyboardInputs(
 }
 
 export function sendWindowsSmokeCaptureShortcut(api: WindowsSendInputApi = loadWindowsSendInputApi()): void {
+  const releases = [
+    { virtualKey: VK_F9, keyUp: true },
+    { virtualKey: VK_SHIFT, keyUp: true },
+    { virtualKey: VK_MENU, keyUp: true },
+    { virtualKey: VK_CONTROL, keyUp: true },
+  ];
   const inputs = windowsKeyboardInputs([
     { virtualKey: VK_CONTROL },
     { virtualKey: VK_MENU },
     { virtualKey: VK_SHIFT },
     { virtualKey: VK_F9 },
-    { virtualKey: VK_F9, keyUp: true },
-    { virtualKey: VK_SHIFT, keyUp: true },
-    { virtualKey: VK_MENU, keyUp: true },
-    { virtualKey: VK_CONTROL, keyUp: true },
+    ...releases,
   ]);
   const inserted = api.sendInput(inputs.count, inputs.buffer, inputs.inputSize);
   if (inserted !== inputs.count) {
     const error = api.getLastError();
-    const releases = windowsKeyboardInputs([
-      { virtualKey: VK_F9, keyUp: true },
-      { virtualKey: VK_SHIFT, keyUp: true },
-      { virtualKey: VK_MENU, keyUp: true },
-      { virtualKey: VK_CONTROL, keyUp: true },
-    ]);
-    api.sendInput(releases.count, releases.buffer, releases.inputSize);
+    const recovery = windowsKeyboardInputs(releases);
+    api.sendInput(recovery.count, recovery.buffer, recovery.inputSize);
     throw new Error(
       `Windows SendInput inserted ${inserted} of ${inputs.count} capture shortcut events (error ${error}).`,
     );

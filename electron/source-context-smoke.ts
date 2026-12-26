@@ -4,6 +4,7 @@ import { nativeImage } from 'electron';
 import { nativeClipboard } from './native-clipboard.js';
 import type { NativeUiDriver, SmokeCapture } from './smoke-native-driver.js';
 import type { SmokeWorkflowHost } from './smoke-workflow.js';
+import { openPromptAndCopyMarkdown } from './next-features-smoke.js';
 
 /** Actual packaged import, inspector persistence and Markdown export in a disposable workspace. */
 export async function exerciseSourceContext(
@@ -74,17 +75,7 @@ export async function exerciseSourceContext(
     );
   };
   const markdown = async () => {
-    await driver.click({ selector: '[data-testid="share-prompt-bundles"]' });
-    await driver.waitFor({
-      selector: '[data-testid="prompt-sharing-dialog"][aria-busy="false"] [data-testid="copy-bundle-1"]',
-    });
-    await driver.click({ selector: '[aria-label="Copy options"]' });
-    await driver.click({ selector: '[role="menuitem"]', text: 'Copy Markdown', exact: true });
-    await driver.waitFor({
-      selector: '.prompt-bundle-state-success',
-      text: 'Last copied: Markdown',
-      exact: true,
-    });
+    await openPromptAndCopyMarkdown(driver);
     const result = await nativeClipboard.readText();
     await driver.press('Escape');
     return result;

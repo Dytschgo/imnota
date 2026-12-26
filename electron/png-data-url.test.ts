@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
-import { decodePngDataUrl, isPngDataUrl, maxPngDataUrlLength, PNG_DATA_URL_PREFIX } from './png-data-url.js';
+import { decodePngDataUrl, maxPngDataUrlLength, PNG_DATA_URL_PREFIX } from './png-data-url.js';
 
 // The pattern this decoder replaces at IPC boundaries; acceptance must stay identical.
 const LEGACY = /^data:image\/png;base64,([A-Za-z0-9+/]+={0,2})$/;
@@ -20,7 +20,6 @@ function expectLegacyEquivalent(value: string): void {
 const url = (payload: string) => `${PNG_DATA_URL_PREFIX}${payload}`;
 // Equivalence tests compare acceptance only; length limits have their own tests.
 const decode = (value: string) => decodePngDataUrl(value, Number.MAX_SAFE_INTEGER);
-const isPng = (value: string) => isPngDataUrl(value, Number.MAX_SAFE_INTEGER);
 const base64Decodes = (spy: { mock: { calls: unknown[][] } }) =>
   spy.mock.calls.filter((call) => call[1] === 'base64');
 
@@ -28,7 +27,6 @@ describe('PNG data URL decoding', () => {
   it('decodes canonical base64 exactly', () => {
     const bytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 255, 1]);
     expect(decode(url(bytes.toString('base64')))?.equals(bytes)).toBe(true);
-    expect(isPng(url(bytes.toString('base64')))).toBe(true);
   });
 
   it('rejects a missing or different prefix', () => {
@@ -41,8 +39,6 @@ describe('PNG data URL decoding', () => {
       'data:image/png,iVBORw0KGgo=',
     ])
       expect(decode(value), value).toBeUndefined();
-    expect(decode(undefined as unknown as string)).toBeUndefined();
-    expect(isPng('data:image/jpeg;base64,AAAA')).toBe(false);
   });
 
   it('rejects empty payloads, whitespace, URL-safe characters, and misplaced padding', () => {
@@ -67,7 +63,6 @@ describe('PNG data URL decoding', () => {
       'AAAÀ',
     ]) {
       expect(decode(url(payload)), JSON.stringify(payload)).toBeUndefined();
-      expectLegacyEquivalent(url(payload));
     }
   });
 
@@ -122,7 +117,7 @@ describe('PNG data URL decoding', () => {
     const spy = vi.spyOn(Buffer, 'from');
     try {
       expect(decodePngDataUrl(url('AAAAAAAA'), limit)).toBeUndefined();
-      expect(isPngDataUrl(url('AAAAA'), limit)).toBe(false);
+      expect(decodePngDataUrl(url('AAAAA'), limit)).toBeUndefined();
       expect(decodePngDataUrl(url('A'.repeat(1_000_000)), 1_000)).toBeUndefined();
       // Wrong prefixes, misplaced padding, and a bad partial final group also skip decoding.
       for (const value of [

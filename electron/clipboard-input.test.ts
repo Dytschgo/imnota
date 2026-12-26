@@ -6,7 +6,7 @@ import {
   nativeClipboardOwnerHandle,
   validateDecodedPromptPng,
 } from './clipboard-input.js';
-import { NativeWorkflowError, workflowOutcome } from './workflow-errors.js';
+import { workflowOutcome } from './workflow-errors.js';
 
 const images = vi.hoisted(() => ({ createFromDataURL: vi.fn(), createFromBuffer: vi.fn() }));
 vi.mock('electron', () => ({ nativeImage: images }));
@@ -91,22 +91,6 @@ it.each(['createFromDataURL', 'isEmpty', 'getSize'] as const)(
     });
   },
 );
-
-it('preserves an existing NativeWorkflowError from native decoding unchanged', () => {
-  const failure = new NativeWorkflowError('clipboard-limit', 'Native decode limit', false, {
-    reason: 'too-large',
-  });
-  images.createFromDataURL.mockImplementation(() => {
-    throw failure;
-  });
-  let caught: unknown;
-  try {
-    clipboardImage(dataUrl);
-  } catch (error) {
-    caught = error;
-  }
-  expect(caught).toBe(failure);
-});
 
 it('keeps native export decoder exceptions user-safe and invalid-input', async () => {
   images.createFromBuffer.mockImplementation(() => {

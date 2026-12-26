@@ -73,7 +73,7 @@ export async function faultIdentity(target: string, directory = false) {
   return { dev: String(stat.dev), ino: String(stat.ino), nlink: String(stat.nlink) };
 }
 
-export function assertFaultRootsDisjoint(roots: string[]): void {
+function assertFaultRootsDisjoint(roots: string[]): void {
   for (let i = 0; i < roots.length; i++)
     for (let j = i + 1; j < roots.length; j++)
       if (isWithin(roots[i], roots[j]) || isWithin(roots[j], roots[i]))

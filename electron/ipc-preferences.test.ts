@@ -25,3 +25,29 @@ it('refuses an unsupported capture accelerator before persisting preferences', a
   ).rejects.toThrow('Capture screen area');
   expect(persistApplicationSettings).not.toHaveBeenCalled();
 });
+
+it('saves other shortcuts while an older unsupported capture key is unchanged', async () => {
+  const handlers = new Map<string, (...args: unknown[]) => unknown>();
+  const persistApplicationSettings = vi.fn();
+  const preferenceSettingsResult = resolvePreferenceSettings({}, false);
+  preferenceSettingsResult.settings.shortcuts.bindings['capture.region'] = 'Ctrl+Shift+Ö';
+  registerPreferenceIpc(
+    {
+      handleWorkflow: (name: string, run: (...args: unknown[]) => unknown) => handlers.set(name, run),
+    } as unknown as IpcRouter,
+    { preferenceSettingsResult, persistApplicationSettings } as unknown as IpcHost,
+  );
+  const save = (capture: string) =>
+    handlers.get('workflow:preferences:set')!(
+      {},
+      {
+        shortcuts: {
+          bindings: { ...preferenceSettingsResult.settings.shortcuts.bindings, 'capture.region': capture },
+        },
+      },
+    );
+  await save('Ctrl+Shift+Ö');
+  expect(persistApplicationSettings).toHaveBeenCalledOnce();
+  await expect(save('Ctrl+Shift+Ä')).rejects.toThrow('Capture screen area');
+  expect(persistApplicationSettings).toHaveBeenCalledOnce();
+});

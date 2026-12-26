@@ -13,8 +13,8 @@ import type { SmokeWorkflowHost } from './smoke-workflow.js';
 export async function exerciseLocalHistory(
   driver: NativeUiDriver,
   host: SmokeWorkflowHost,
-  artifactDirectory?: string,
-  checkpoint: SmokeCheckpoint = async () => undefined,
+  artifactDirectory: string | undefined,
+  checkpoint: SmokeCheckpoint,
 ): Promise<SmokeCapture[]> {
   const captures: SmokeCapture[] = [];
   await checkpoint('history: locating mixed fixture');
@@ -180,9 +180,8 @@ export async function exerciseLocalHistory(
   for (const [relative, source] of originals) {
     if (!(await fs.readFile(path.join(sourcePath, relative))).equals(source))
       throw new Error(`Restore-as-new changed the source ${relative}.`);
-    if (relative !== 'project.json' && !(await fs.readFile(path.join(restoredPath, relative))).equals(source))
-      throw new Error(`Restore-as-new changed the restored content ${relative}.`);
   }
+  await verifyContent(restoredPath);
   driver.setWindow(await host.reopenWindow());
   await driver.waitFor({ selector: '[data-testid="workspace"]' });
   await driver.waitFor({
@@ -214,13 +213,8 @@ export async function exerciseLocalHistory(
     file.path.endsWith(`/screenshots/${shot.storedFilename}`),
   );
   if (!originalImage) throw new Error('Snapshot original image is absent.');
-  const newer = Buffer.alloc(48 * 32 * 4);
-  for (let offset = 0; offset < newer.length; offset += 4) {
-    newer[offset] = 85;
-    newer[offset + 1] = 85;
-    newer[offset + 2] = 85;
-    newer[offset + 3] = 255;
-  }
+  const newer = Buffer.alloc(48 * 32 * 4, 85);
+  for (let offset = 3; offset < newer.length; offset += 4) newer[offset] = 255;
   await fs.writeFile(
     path.join(sourcePath, originalImage.path),
     nativeImage.createFromBitmap(newer, { width: 48, height: 32 }).toPNG(),

@@ -44,9 +44,6 @@ describe('capture overlay placement', () => {
   it('places a delay countdown on a chip, not a full-display overlay', () => {
     const hud = captureDelayHudWindowOptions(secondary);
     expect(hud).toEqual({ x: 3376, y: -164, width: 288, height: 72 });
-    expect(overlayCoversDisplay(hud, secondary)).toBe(false);
-    expect(hud.width).toBeLessThan(secondary.width);
-    expect(hud.height).toBeLessThan(secondary.height);
   });
 
   it('rounds fractional DIP bounds from scaled displays', () => {

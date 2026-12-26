@@ -125,7 +125,7 @@ export async function planHostedShares(
     }
   }
   if (current) parts.push(current);
-  const title = parts[0]?.title ?? 'Imnota prompt';
+  const title = parts[0].title;
   if (parts.length > 1)
     parts.forEach((part, index) => {
       // Leave room for the suffix without splitting a UTF-16 surrogate pair.

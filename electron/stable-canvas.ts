@@ -40,13 +40,11 @@ export async function sampleCanvasGeometry(
 export async function waitForStableCanvasSample<T>(
   sample: () => Promise<T | null>,
   wait: (ms: number) => Promise<void>,
-  timeoutMs = 10_000,
-  stableMs = 400,
 ): Promise<T> {
   const started = Date.now();
   let previous = '';
   let unchangedSince = started;
-  while (Date.now() - started < timeoutMs) {
+  while (Date.now() - started < 10_000) {
     const current = await sample();
     if (current === null) {
       previous = '';
@@ -56,7 +54,7 @@ export async function waitForStableCanvasSample<T>(
       if (serialized !== previous) {
         previous = serialized;
         unchangedSince = Date.now();
-      } else if (Date.now() - unchangedSince >= stableMs) {
+      } else if (Date.now() - unchangedSince >= 400) {
         return current;
       }
     }

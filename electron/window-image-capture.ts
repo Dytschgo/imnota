@@ -20,7 +20,7 @@ function pngOrNull(png: Buffer): Buffer | null {
     : null;
 }
 
-export type RunScreencapture = (args: readonly string[]) => Promise<void>;
+type RunScreencapture = (args: readonly string[]) => Promise<void>;
 
 const nativeScreencapture: RunScreencapture = (args) =>
   new Promise((resolve, reject) =>
@@ -53,7 +53,7 @@ export async function captureMacWindowPng(
   }
 }
 
-export interface WindowSourceImage {
+interface WindowSourceImage {
   isEmpty(): boolean;
   toPNG(): Buffer;
 }

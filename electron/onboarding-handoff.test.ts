@@ -20,6 +20,22 @@ afterEach(async () => {
 const imageDataUrl =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
+const samplePair = {
+  imageDataUrl,
+  markdownFilename: 'component-search.md',
+  pngFilename: 'component-search.png',
+};
+
+function idleWorkflow(root: string) {
+  return new OnboardingHandoffWorkflow({
+    root,
+    copyContext: vi.fn(),
+    copyText: vi.fn(),
+    copyImage: vi.fn(),
+    openPath: vi.fn(),
+  });
+}
+
 async function fixture() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'imnota-onboarding-test-'));
   roots.push(root);
@@ -35,9 +51,7 @@ async function fixture() {
   const workflow = new OnboardingHandoffWorkflow({ root, copyContext, copyText, copyImage, openPath });
   const grant = await workflow.prepare({
     markdown: '# Handoff\n\n![Sample](./component-search.png)\n',
-    imageDataUrl,
-    markdownFilename: 'component-search.md',
-    pngFilename: 'component-search.png',
+    ...samplePair,
   });
   return { root, workflow, grant, copyContext, copyText, copyImage, openPath };
 }
@@ -79,9 +93,7 @@ describe('onboarding handoff grants', () => {
     });
     const grant = await workflow.prepare({
       markdown: '# Alias\n',
-      imageDataUrl,
-      markdownFilename: 'component-search.md',
-      pngFilename: 'component-search.png',
+      ...samplePair,
     });
     await workflow.copy(grant.sessionId, 'files-rich');
     const canonicalParent = await fs.realpath(realParent);
@@ -103,28 +115,18 @@ describe('onboarding handoff grants', () => {
     await Promise.all([fs.mkdir(parent), fs.mkdir(target)]);
     const root = path.join(parent, 'handoffs');
     await fs.symlink(target, root, process.platform === 'win32' ? 'junction' : 'dir');
-    const workflow = new OnboardingHandoffWorkflow({
-      root,
-      copyContext: vi.fn(),
-      copyText: vi.fn(),
-      copyImage: vi.fn(),
-      openPath: vi.fn(),
-    });
+    const workflow = idleWorkflow(root);
     await expect(
       workflow.prepare({
         markdown: '# Linked root\n',
-        imageDataUrl,
-        markdownFilename: 'component-search.md',
-        pngFilename: 'component-search.png',
+        ...samplePair,
       }),
     ).rejects.toThrow(/regular directory/);
     await expect(
       workflowOutcome(() =>
         workflow.prepare({
           markdown: '# Linked root',
-          imageDataUrl,
-          markdownFilename: 'component-search.md',
-          pngFilename: 'component-search.png',
+          ...samplePair,
         }),
       ),
     ).resolves.toMatchObject({ ok: false, error: { code: 'linked-path', retryable: false } });
@@ -197,9 +199,7 @@ describe('onboarding handoff grants', () => {
     for (let index = 0; index < 4; index += 1) {
       newest = await workflow.prepare({
         markdown: `# Handoff ${index}\n`,
-        imageDataUrl,
-        markdownFilename: 'component-search.md',
-        pngFilename: 'component-search.png',
+        ...samplePair,
       });
     }
     await expect(workflow.copy(oldest.sessionId, 'markdown')).rejects.toThrow(/no longer available/);
@@ -212,9 +212,7 @@ describe('onboarding handoff grants', () => {
     const { root, workflow, grant } = await fixture();
     const replay = await workflow.prepare({
       markdown: '# Handoff\n\n![Sample](./component-search.png)\n',
-      imageDataUrl,
-      markdownFilename: 'component-search.md',
-      pngFilename: 'component-search.png',
+      ...samplePair,
     });
     expect(replay).toEqual(grant);
     expect(await fs.readdir(root)).toHaveLength(1);
@@ -229,18 +227,10 @@ describe('onboarding handoff grants', () => {
     await Promise.all([fs.mkdir(oldDirectory), fs.mkdir(recentDirectory), fs.mkdir(unrelatedDirectory)]);
     const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1_000);
     await Promise.all([fs.utimes(oldDirectory, old, old), fs.utimes(unrelatedDirectory, old, old)]);
-    const workflow = new OnboardingHandoffWorkflow({
-      root,
-      copyContext: vi.fn(),
-      copyText: vi.fn(),
-      copyImage: vi.fn(),
-      openPath: vi.fn(),
-    });
+    const workflow = idleWorkflow(root);
     await workflow.prepare({
       markdown: '# Current\n',
-      imageDataUrl,
-      markdownFilename: 'component-search.md',
-      pngFilename: 'component-search.png',
+      ...samplePair,
     });
     await expect(fs.stat(oldDirectory)).rejects.toMatchObject({ code: 'ENOENT' });
     await expect(fs.stat(recentDirectory)).resolves.toBeDefined();
@@ -269,13 +259,7 @@ it('reports linked handoff files explicitly before touching the clipboard', asyn
 it('attaches errno when temporary handoff writes fail and cleanup runs', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'imnota-handoff-failure-'));
   roots.push(root);
-  const workflow = new OnboardingHandoffWorkflow({
-    root,
-    copyContext: vi.fn(),
-    copyText: vi.fn(),
-    copyImage: vi.fn(),
-    openPath: vi.fn(),
-  });
+  const workflow = idleWorkflow(root);
   const spy = vi
     .spyOn(fs, 'open')
     .mockRejectedValueOnce(Object.assign(new Error('ENOSPC: Cancelled ideas'), { code: 'ENOSPC' }));

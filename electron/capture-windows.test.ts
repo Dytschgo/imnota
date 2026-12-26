@@ -76,8 +76,7 @@ describe('identifiable capture windows', () => {
     expect(captureWindowAtPoint(windows, { x: 50, y: 50 })?.id).toBe('front');
   });
 
-  it('reports that window capture is unavailable when Electron cannot identify windows', () => {
-    expect(identifiableCaptureWindows([], [display])).toEqual([]);
+  it('clips a rectangle outside every display to null', () => {
     expect(clipRectangleToDisplays({ x: -10, y: -10, width: 5, height: 5 }, [display])).toBeNull();
     expect(Array.isArray(tryListWindowsCaptureWindows((rect) => rect))).toBe(true);
   });

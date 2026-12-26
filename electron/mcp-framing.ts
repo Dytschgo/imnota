@@ -38,8 +38,7 @@ export async function* readMcpFrames(input: NodeJS.ReadableStream, maximum: numb
       const end = newline < 0 ? bytes.length : newline;
       const length = end - offset;
       if (!oversized) {
-        // CRLF is framing, just as with the previous readline transport. Permit
-        // one extra byte only when it is a possible terminal CR.
+        // CRLF is framing, so permit one extra byte only when it is a possible terminal CR.
         if (
           size + length > maximum + 1 ||
           (size + length === maximum + 1 && bytes[end - 1] !== 13 && length > 0)
@@ -63,19 +62,18 @@ export async function* readMcpFrames(input: NodeJS.ReadableStream, maximum: numb
 /** A session does not read its next request until the current response is consumed. */
 export async function writeMcpResponse(output: NodeJS.WritableStream, response: unknown): Promise<void> {
   await new Promise<void>((resolve, reject) => {
-    const failed = (error: Error) => reject(error);
-    output.once('error', failed);
+    output.once('error', reject);
     try {
       output.write(`${JSON.stringify(response)}\n`, (error?: Error | null) => {
         // Writable emits its error after calling the failed write callback.
         if (error) reject(error);
         else {
-          output.off('error', failed);
+          output.off('error', reject);
           resolve();
         }
       });
     } catch (error) {
-      output.off('error', failed);
+      output.off('error', reject);
       reject(error);
     }
   });

@@ -1,4 +1,4 @@
-export type CaptureDelayOutcome = 'elapsed' | 'cancelled';
+type CaptureDelayOutcome = 'elapsed' | 'cancelled';
 
 export interface CaptureDelayTimer {
   set(callback: () => void, milliseconds: number): unknown;
@@ -37,7 +37,6 @@ export class CaptureDelaySession {
       this.handles.push(
         this.timer.set(
           () => {
-            if (this.finished) return;
             if (remaining === 0) this.settle('elapsed');
             else onTick?.(remaining);
           },

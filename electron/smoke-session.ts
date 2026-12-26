@@ -15,7 +15,7 @@ export interface SmokeSessionHost extends Omit<
   'approveNextBackupRestore' | 'approveNextProjectDeletion'
 > {
   mainWindow(): BrowserWindow | null;
-  prepareFaults?(fixture: string, temporary: string): Promise<OwnedSmokeFaultController>;
+  prepareFaults(fixture: string, temporary: string): Promise<OwnedSmokeFaultController>;
   captureCapability(): Promise<unknown>;
   /** Record a one-use approval; the session has already verified the fixture path. */
   approveBackupRestore(realPath: string): void;
@@ -53,8 +53,7 @@ export async function runSmokeSession(host: SmokeSessionHost): Promise<number> {
         ? requestedMode
         : 'smoke';
     if (faults) {
-      faultController = await host.prepareFaults?.(fixture, temporaryRoot);
-      if (!faultController) throw new Error('Missing fault ownership controller.');
+      faultController = await host.prepareFaults(fixture, temporaryRoot);
     }
     if (process.env.IMNOTA_SMOKE_CAPTURE_CAPABILITY === 'real-memory-only') {
       result = {
@@ -68,17 +67,7 @@ export async function runSmokeSession(host: SmokeSessionHost): Promise<number> {
     } else {
       result = await runSmokeWorkflow(
         {
-          diagnosticsHealth: host.diagnosticsHealth,
-          setWorkspace: host.setWorkspace,
-          reopenWindow: host.reopenWindow,
-          captureFromTray: host.captureFromTray,
-          trayAvailable: host.trayAvailable,
-          globalCaptureShortcutRegistered: host.globalCaptureShortcutRegistered,
-          readProject: host.readProject,
-          listCaptureWindows: host.listCaptureWindows,
-          restoreRecovery: host.restoreRecovery,
-          readSettings: host.readSettings,
-          quickCaptures: host.quickCaptures,
+          ...host,
           async approveNextBackupRestore(projectPath) {
             host.approveBackupRestore(await fixtureProject(projectPath, 'restore'));
           },
@@ -147,17 +136,15 @@ export async function runSmokeSession(host: SmokeSessionHost): Promise<number> {
         console.error('Failure report unavailable:', artifactError);
       }
     }
-    if (failedWindow && !failedWindow.isDestroyed()) {
-      if (failureArtifactDirectory) {
-        try {
-          const captured = await boundedSmokeDiagnostic(() => failedWindow.webContents.capturePage());
-          if (captured)
-            await fs.writeFile(path.join(failureArtifactDirectory, 'failure.png'), captured.toPNG(), {
-              flag: 'wx',
-            });
-        } catch (captureError) {
-          console.error('Failure capture unavailable:', captureError);
-        }
+    if (failedWindow && !failedWindow.isDestroyed() && failureArtifactDirectory) {
+      try {
+        const captured = await boundedSmokeDiagnostic(() => failedWindow.webContents.capturePage());
+        if (captured)
+          await fs.writeFile(path.join(failureArtifactDirectory, 'failure.png'), captured.toPNG(), {
+            flag: 'wx',
+          });
+      } catch (captureError) {
+        console.error('Failure capture unavailable:', captureError);
       }
     }
     console.error(error);
@@ -187,7 +174,6 @@ export async function runSmokeSession(host: SmokeSessionHost): Promise<number> {
     if (process.env.IMNOTA_SMOKE_RESULT)
       await fs.writeFile(process.env.IMNOTA_SMOKE_RESULT, JSON.stringify(result, null, 2), { flag: 'wx' });
   } finally {
-    faultController?.cancel();
     if (!faults) await removeSmokeFixture(temporaryRoot, fixture);
     else console.error('Retained synthetic fault fixture:', fixture);
   }

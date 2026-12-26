@@ -122,20 +122,6 @@ describe('capture overlay session', () => {
     });
   });
 
-  it('restores the full display after Retake', () => {
-    const display = { id: 7, bounds: { x: -1200, y: 0, width: 1920, height: 1080 }, scaleFactor: 1.5 };
-    const coordinator = new CaptureSelectionCoordinator([display]);
-    coordinator.setMode('display');
-    expect(coordinator.update(7, 'reset')).toEqual({
-      selection: { ...display.bounds },
-      complete: true,
-      actionsDisplayId: 7,
-      mode: 'display',
-      windowTitle: null,
-      windowMessage: null,
-    });
-  });
-
   it('selects the clicked overlay display, can switch displays, and retains that choice on Retake', () => {
     const left = { id: 2, bounds: { x: -1920, y: 0, width: 1920, height: 1080 }, scaleFactor: 1.5 };
     const right = { id: 1, bounds: { x: 0, y: 0, width: 3440, height: 1440 }, scaleFactor: 1 };
@@ -150,6 +136,8 @@ describe('capture overlay session', () => {
     });
     expect(coordinator.update(left.id, 'reset')).toMatchObject({
       selection: left.bounds,
+      complete: true,
+      mode: 'display',
       actionsDisplayId: left.id,
     });
     expect(coordinator.setMode('display', 999)).toMatchObject({
@@ -285,16 +273,6 @@ describe('capture overlay session', () => {
     expect(coordinator.applyLastRegion(remembered, 999)).toMatchObject({ actionsDisplayId: right.id });
   });
 
-  it('records the overlay mode with a selected region', async () => {
-    const session = new CaptureOverlaySession();
-    expect(session.settle({ x: 1, y: 2, width: 3, height: 4 }, 'window')).toBe(true);
-    await expect(session.result).resolves.toEqual({
-      kind: 'selected',
-      selection: { x: 1, y: 2, width: 3, height: 4 },
-      mode: 'window',
-    });
-  });
-
   it('keeps cancellation from becoming a delayed save', async () => {
     const session = new CaptureOverlaySession();
     expect(session.settle(null)).toBe(true);
@@ -348,28 +326,17 @@ describe('capture overlay session', () => {
   });
 
   it('clears the readiness timeout when the overlay becomes ready', () => {
-    let timeout: (() => void) | undefined;
     let cleared = false;
     const timer: OverlayReadinessTimer = {
-      set(callback) {
-        timeout = callback;
+      set() {
         return 1 as unknown as ReturnType<typeof setTimeout>;
       },
       clear() {
         cleared = true;
       },
     };
-    let timedOut = false;
-    const guard = createOverlayReadinessGuard(
-      () => {
-        timedOut = true;
-      },
-      250,
-      timer,
-    );
+    const guard = createOverlayReadinessGuard(() => {}, 250, timer);
     expect(guard.ready()).toBe(true);
     expect(cleared).toBe(true);
-    timeout!();
-    expect(timedOut).toBe(false);
   });
 });

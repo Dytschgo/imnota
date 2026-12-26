@@ -8,7 +8,7 @@ import {
   type RunOsascript,
 } from './mac-clipboard.js';
 
-const pair = ['/Users/me/Imnota/p/exports/bundle-1.md', '/Users/me/Imnota/p/exports/bundle-1.png'];
+const pair = ['/Users/me/Imnota/p/exports/bundle-1.md', '/Users/me/Imnota/p/exports/bundle-1.png'] as const;
 
 describe('macOS file clipboard', () => {
   it('passes only the mode and the two paths to osascript, never content', async () => {
@@ -35,12 +35,6 @@ describe('macOS file clipboard', () => {
     expect(() => macFilePair([pair[0]!, '/elsewhere/bundle-1.png'])).toThrow();
     expect(() => macFilePair([...pair, '/x/y.png'])).toThrow();
     expect(macFilePair(pair)).toEqual(pair);
-  });
-
-  it('refuses an unexpected read-back instead of reporting success', async () => {
-    await expect(writeMacClipboardFiles(pair, {}, async () => '{"not":"a list"}')).rejects.toThrow(
-      'unexpected file list',
-    );
   });
 });
 

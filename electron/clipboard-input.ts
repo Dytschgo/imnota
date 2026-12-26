@@ -9,7 +9,7 @@ import { nativeClipboardFailure } from './clipboard-errors.js';
 import { clipboardFailure, NativeWorkflowError } from './workflow-errors.js';
 
 export function assertClipboardText(text: string): void {
-  if (typeof text !== 'string' || text.length > 2_000_000)
+  if (text.length > 2_000_000)
     throw clipboardFailure('too-large', 'Context is too large to copy. Export the Markdown file instead.');
 }
 
@@ -35,7 +35,6 @@ export function clipboardImage(imageDataUrl: string) {
       );
     return image;
   } catch (error) {
-    if (error instanceof NativeWorkflowError) throw error;
     throw clipboardFailure(
       'decode',
       error instanceof Error ? error.message : 'The annotated image could not be decoded.',

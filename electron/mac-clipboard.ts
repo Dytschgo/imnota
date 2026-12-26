@@ -65,11 +65,10 @@ export function macFilePair(filePaths: readonly string[]): readonly [string, str
  * file paths the pasteboard actually kept.
  */
 export async function writeMacClipboardFiles(
-  filePaths: readonly string[],
+  pair: readonly [string, string],
   options: { withText?: boolean } = {},
   run: RunOsascript = nativeOsascript,
 ): Promise<string[]> {
-  const pair = macFilePair(filePaths);
   let kept: unknown;
   try {
     const output = await run([

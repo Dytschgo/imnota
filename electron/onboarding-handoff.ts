@@ -9,6 +9,7 @@ import type {
   WindowsCopyVariantId,
 } from '../src/shared/workflow-bridge.js';
 import { atomicWrite } from './files.js';
+import { PNG_DATA_URL_PREFIX } from './png-data-url.js';
 import { filesystemFailure, NativeWorkflowError } from './workflow-errors.js';
 
 const MAX_ACTIVE_HANDOFF_GRANTS = 4;
@@ -32,7 +33,7 @@ export function promptHandoffRoot(
     : path.join(paths.temporaryDirectory, 'imnota-prompt-handoffs');
 }
 
-export interface OnboardingHandoffDependencies {
+interface OnboardingHandoffDependencies {
   root: string;
   copyContext(
     markdown: string,
@@ -45,7 +46,7 @@ export interface OnboardingHandoffDependencies {
   openPath(targetPath: string): Promise<void>;
 }
 
-export interface TemporaryFileHandoffGrant extends OnboardingHandoffGrant {
+interface TemporaryFileHandoffGrant extends OnboardingHandoffGrant {
   directory: string;
   markdownPath: string;
   pngPath: string;
@@ -95,7 +96,7 @@ export class TemporaryFileHandoffStore {
     const markdownPath = path.join(directory, input.markdownFilename);
     const pngPath = path.join(directory, input.pngFilename);
     try {
-      const png = Buffer.from(input.imageDataUrl.slice('data:image/png;base64,'.length), 'base64');
+      const png = Buffer.from(input.imageDataUrl.slice(PNG_DATA_URL_PREFIX.length), 'base64');
       await atomicWrite(markdownPath, input.markdown);
       await atomicWrite(pngPath, png);
       const sessionId = randomUUID();
@@ -112,8 +113,7 @@ export class TemporaryFileHandoffStore {
       // Keep generated pairs in the OS temp directory rather than invalidating a copy.
       this.grants.set(sessionId, grant);
       while (this.grants.size > MAX_ACTIVE_HANDOFF_GRANTS) {
-        const oldest = this.grants.keys().next().value as string | undefined;
-        if (!oldest) break;
+        const oldest = this.grants.keys().next().value!;
         this.grants.delete(oldest);
       }
       return grant;
@@ -176,19 +176,19 @@ export class TemporaryFileHandoffStore {
           filesystemFailure(error).details,
         );
       });
-      if (stat?.isSymbolicLink())
+      if (stat.isSymbolicLink())
         throw new NativeWorkflowError(
           'linked-path',
           'Generated handoff files must not be linked. Export them again.',
         );
-      if (!stat?.isFile())
+      if (!stat.isFile())
         throw new NativeWorkflowError('io-failure', 'A generated temporary handoff file is unavailable.');
     }
     const [markdown, png] = await Promise.all([
       fs.readFile(grant.markdownPath, 'utf8'),
       fs.readFile(grant.pngPath),
     ]);
-    const expectedPng = Buffer.from(grant.imageDataUrl.slice('data:image/png;base64,'.length), 'base64');
+    const expectedPng = Buffer.from(grant.imageDataUrl.slice(PNG_DATA_URL_PREFIX.length), 'base64');
     if (markdown !== grant.markdown || !png.equals(expectedPng))
       throw new NativeWorkflowError('io-failure', 'A generated temporary handoff file changed unexpectedly.');
     return grant;
@@ -202,12 +202,7 @@ export class OnboardingHandoffWorkflow {
     this.store = new TemporaryFileHandoffStore(dependencies.root);
   }
 
-  async prepare(input: {
-    markdown: string;
-    imageDataUrl: string;
-    markdownFilename: string;
-    pngFilename: string;
-  }): Promise<OnboardingHandoffGrant> {
+  async prepare(input: Parameters<TemporaryFileHandoffStore['prepare']>[0]): Promise<OnboardingHandoffGrant> {
     const grant = await this.store.prepare(input);
     return { sessionId: grant.sessionId, filenames: grant.filenames };
   }

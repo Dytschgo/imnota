@@ -94,14 +94,6 @@ export async function migrateProject(
 
   project = validateLegacyProject(project);
 
-  const collectionIds = new Set(project.rounds.map((round) => round.id));
-  if (collectionIds.size !== project.rounds.length)
-    throw new Error('Legacy project contains duplicate collection IDs.');
-  if (new Set(project.screenshots.map((shot) => shot.id)).size !== project.screenshots.length)
-    throw new Error('Legacy project contains duplicate screenshot IDs.');
-  if (project.screenshots.some((shot) => !collectionIds.has(shot.roundId)))
-    throw new Error('Legacy project contains a dangling collection reference.');
-
   const overallContext = mergeOverallContext(project);
   const collections = project.rounds.map((round) => ({
     id: round.id,

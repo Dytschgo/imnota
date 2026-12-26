@@ -137,7 +137,7 @@ async function serializedBitmap(owner: Buffer, api: WindowsClipboardApi): Promis
 export async function exerciseDotNetBitmapClipboardSmoke(
   owner: Buffer,
   filePaths: readonly [string, string],
-  stage: (message: string) => void = () => undefined,
+  stage: (message: string) => void,
 ): Promise<{
   passed: true;
   globalBytes: number;
@@ -230,7 +230,7 @@ async function assertOlePrior(owner: Buffer, api: WindowsClipboardApi): Promise<
 export async function exerciseOleClipboardSmoke(
   owner: Buffer,
   filePaths: readonly [string, string],
-  stage: (message: string) => void = () => undefined,
+  stage: (message: string) => void,
 ): Promise<void> {
   if (process.platform !== 'win32') return;
   stage('starting OLE source');

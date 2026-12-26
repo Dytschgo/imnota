@@ -112,14 +112,9 @@ describe('macOS archive selection during the Apple silicon bridge', () => {
   });
   it('refuses an arm64-only target on an Intel Mac with a shown reason', () => {
     const arm64 = { ...release, assetUrls: [arm64Archive] };
-    let failure: unknown;
-    try {
-      terminalUpdateArguments(arm64, appPath, '0.2.1', intel);
-    } catch (error) {
-      failure = error;
-    }
-    expect(failure).toBeInstanceOf(UpdateFailure);
-    expect((failure as Error).message).toMatch(/Intel Macs are no longer supported/);
+    const refuse = () => terminalUpdateArguments(arm64, appPath, '0.2.1', intel);
+    expect(refuse).toThrow(UpdateFailure);
+    expect(refuse).toThrow(/Intel Macs are no longer supported/);
     // Both listed still selects arm64, so Intel is refused rather than silently downgraded.
     expect(() =>
       terminalUpdateArguments({ ...release, assetUrls: [archive, arm64Archive] }, appPath, '0.2.1', intel),

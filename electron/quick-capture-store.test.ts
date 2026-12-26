@@ -82,11 +82,12 @@ describe('pending quick capture ownership', () => {
       store.commit(id, 1, { ...destination, collectionId: 'elsewhere' }, wrongInsert),
     ).rejects.toThrow(/original destination/);
     expect(wrongInsert).not.toHaveBeenCalled();
-    const retry = vi.fn(async (item) => {
-      expect(item.id).toBe(id);
-      expect(item.originalPng.toString()).toBe('kept');
-    });
+    const retry = vi.fn(async () => {});
     await store.commit(id, 1, destination, retry);
+    expect(retry).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id, originalPng: Buffer.from('kept') }),
+      destination,
+    );
     expect(store.cards().map((item) => item.id)).toEqual([other]);
   });
 

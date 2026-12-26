@@ -1,7 +1,5 @@
 import type { CaptureRectangle } from '../src/shared/capture.js';
 
-export type CaptureOverlayPlatform = 'win32' | 'darwin' | 'linux';
-
 /**
  * Window-manager placement for the selection overlay.
  *
@@ -13,7 +11,7 @@ export type CaptureOverlayPlatform = 'win32' | 'darwin' | 'linux';
  */
 export function captureOverlayWindowOptions(
   displayBounds: CaptureRectangle,
-  platform: CaptureOverlayPlatform | NodeJS.Platform,
+  platform: NodeJS.Platform,
 ): {
   x: number;
   y: number;
@@ -57,7 +55,7 @@ export function captureOverlayFreezeAppearance(): {
   };
 }
 
-export const CAPTURE_DELAY_HUD_SIZE = { width: 288, height: 72 };
+const CAPTURE_DELAY_HUD_SIZE = { width: 288, height: 72 };
 
 /** Small countdown chip; must not cover the display so hover menus can appear. */
 export function captureDelayHudWindowOptions(displayBounds: CaptureRectangle): CaptureRectangle {

@@ -7,6 +7,9 @@
 - Saving is faster on macOS. An import interrupted by a crash can be restored or discarded when the project opens.
 - Imnota notices a project file changed by another app just after the project opens.
 - A save that fails while it is being prepared no longer leaves recovery data that can stop the project from opening later.
+- A project always opens after an interrupted save, even if it was changed since. If that save can no longer be restored, its files stay in the project and a warning names the folder.
+- Exported pixelation and redaction cover every pixel they touch in the editor.
+- Imnota no longer reports a project as changed when only its own earlier save was noticed late.
 - Images over 268 million pixels are refused with an explanation before they are opened.
 
 - Keep optional quick-capture cards on Windows and macOS to annotate, copy, drag or add a capture to a chosen collection. Cards are off by default and last only for the running session; Linux continues to use Import or Paste.

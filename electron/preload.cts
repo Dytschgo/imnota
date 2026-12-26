@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { ImnotaBridge } from '../src/shared/types.js';
+import type { ImnotaBridge, UpdateStatus } from '../src/shared/types.js';
+import type { ProjectWatchEvent } from '../src/shared/workflow-bridge.js';
 
 // Sandbox preload receives this argument only after main validates the runner proof.
 const faultArguments = process.argv.filter((value) => value.startsWith('--imnota-native-fault='));
@@ -24,6 +25,12 @@ if (faultArguments.length === 1) {
 
 const onDeviceOcrAvailable = process.platform === 'win32';
 
+function subscribe<T>(channel: string, handler: (payload: T) => void): () => void {
+  const listener = (_event: Electron.IpcRendererEvent, payload: T) => handler(payload);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+}
+
 const bridge: ImnotaBridge = {
   onDeviceOcrAvailable,
   getPreferenceSettings: () => ipcRenderer.invoke('workflow:preferences:get'),
@@ -31,10 +38,7 @@ const bridge: ImnotaBridge = {
   getNativePerformanceProfile: () => ipcRenderer.invoke('workflow:performance:get'),
   getNativeCapabilities: () => ipcRenderer.invoke('workflow:capabilities:get'),
   raiseMainWindow: () => ipcRenderer.invoke('workflow:window:raise'),
-  recognizeOnDeviceText: (input) =>
-    onDeviceOcrAvailable
-      ? ipcRenderer.invoke('workflow:ocr:recognize', input)
-      : Promise.resolve({ ok: true, value: { text: '' } }),
+  recognizeOnDeviceText: (input) => ipcRenderer.invoke('workflow:ocr:recognize', input),
   startRegionCapture: (input) => ipcRenderer.invoke('workflow:capture:region', input),
   repeatLastRegionCapture: (input) => ipcRenderer.invoke('workflow:capture:repeat-last-region', input),
   commitBufferedCapture: (input) => ipcRenderer.invoke('workflow:capture:commit-buffered', input),
@@ -42,19 +46,11 @@ const bridge: ImnotaBridge = {
   captureRendererReady: () => ipcRenderer.invoke('workflow:capture:renderer-ready'),
   repairCapturePermission: () => ipcRenderer.invoke('workflow:capture:repair-permission'),
   relaunchForCapturePermission: () => ipcRenderer.invoke('workflow:capture:relaunch'),
-  onRegionCaptureHotkey: (handler) => {
-    const listener = () => handler();
-    ipcRenderer.on('workflow:capture:region-hotkey', listener);
-    return () => ipcRenderer.removeListener('workflow:capture:region-hotkey', listener);
-  },
-  onCaptureTray: (handler) => {
-    const listener = (
-      _event: Electron.IpcRendererEvent,
-      payload: { mode: 'region' | 'window' | 'display' },
-    ) => handler(payload.mode);
-    ipcRenderer.on('workflow:capture:tray', listener);
-    return () => ipcRenderer.removeListener('workflow:capture:tray', listener);
-  },
+  onRegionCaptureHotkey: (handler) => subscribe('workflow:capture:region-hotkey', () => handler()),
+  onCaptureTray: (handler) =>
+    subscribe<{ mode: 'region' | 'window' | 'display' }>('workflow:capture:tray', (payload) =>
+      handler(payload.mode),
+    ),
   startPromptExport: (input) => ipcRenderer.invoke('workflow:prompt-export:start', input),
   writePromptExportBundle: (input) => ipcRenderer.invoke('workflow:prompt-export:write', input),
   finishPromptExport: (input) => ipcRenderer.invoke('workflow:prompt-export:finish', input),
@@ -76,14 +72,7 @@ const bridge: ImnotaBridge = {
   stopProjectWatch: (input) => ipcRenderer.invoke('workflow:project-watch:stop', input),
   reloadWatchedProject: (input) => ipcRenderer.invoke('workflow:project-watch:reload', input),
   saveProjectCompareAndSwap: (input) => ipcRenderer.invoke('workflow:project-watch:cas', input),
-  onProjectWatchEvent: (handler) => {
-    const listener = (
-      _event: Electron.IpcRendererEvent,
-      watchEvent: import('../src/shared/workflow-bridge.js').ProjectWatchEvent,
-    ) => handler(watchEvent);
-    ipcRenderer.on('workflow:project-watch-event', listener);
-    return () => ipcRenderer.removeListener('workflow:project-watch-event', listener);
-  },
+  onProjectWatchEvent: (handler) => subscribe<ProjectWatchEvent>('workflow:project-watch-event', handler),
   getBackupHistory: () => ipcRenderer.invoke('backups:list'),
   chooseBackupLocation: () => ipcRenderer.invoke('backups:choose-location'),
   createBackupSnapshot: (input) => ipcRenderer.invoke('backups:create', input),
@@ -122,21 +111,13 @@ const bridge: ImnotaBridge = {
   deleteProject: (projectPath) => ipcRenderer.invoke('projects:delete', projectPath),
   openPath: (targetPath) => ipcRenderer.invoke('system:open-path', targetPath),
   copyText: (text) => ipcRenderer.invoke('system:copy-text', text),
-  copyContext: (input) => ipcRenderer.invoke('system:copy-context', input),
   copyImage: (dataUrl) => ipcRenderer.invoke('system:copy-image', dataUrl),
   showQuickCaptures: () => ipcRenderer.invoke('workflow:capture:show-quick-access'),
   prepareOnboardingHandoff: (input) => ipcRenderer.invoke('onboarding:prepare-handoff', input),
   copyOnboardingHandoff: (input) => ipcRenderer.invoke('onboarding:copy-handoff', input),
   openOnboardingHandoff: (input) => ipcRenderer.invoke('onboarding:open-handoff', input),
   getDroppedFilePath: (file) => webUtils.getPathForFile(file),
-  onUpdateStatus: (handler) => {
-    const listener = (
-      _event: Electron.IpcRendererEvent,
-      status: import('../src/shared/types.js').UpdateStatus,
-    ) => handler(status);
-    ipcRenderer.on('update:status', listener);
-    return () => ipcRenderer.removeListener('update:status', listener);
-  },
+  onUpdateStatus: (handler) => subscribe<UpdateStatus>('update:status', handler),
   downloadUpdate: () => ipcRenderer.invoke('update:download'),
   checkForUpdates: () => ipcRenderer.invoke('update:check'),
   getUpdateStatus: () => ipcRenderer.invoke('update:status'),

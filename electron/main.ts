@@ -56,13 +56,7 @@ import type {
   ProjectWatchEvent,
   WindowsCopyVariantId,
 } from '../src/shared/workflow-bridge.js';
-import {
-  DEFAULT_EXPORT_PREFERENCES,
-  nowIso,
-  portableFilename,
-  sanitizeFilename,
-  slugify,
-} from '../src/shared/utils.js';
+import { nowIso, portableFilename, sanitizeFilename, slugify } from '../src/shared/utils.js';
 import { validateProject, parseProjectFile, annotationSchema, notesSchema } from '../src/shared/schema.js';
 import {
   assertNoLinks,
@@ -78,6 +72,7 @@ import { ensureCollection, migrateProjectWithBackup, screenshotPath } from './co
 import { recoverScreenshotTrashTransactions, type ScreenshotTrashOperations } from './screenshot-trash.js';
 import {
   discardScreenshotTransaction,
+  readOptional as readOptionalFile,
   recoverScreenshotTransactions,
   replayScreenshotTransaction,
   screenshotTransactionBaseline,
@@ -132,7 +127,7 @@ import { LocalMcpServer } from './mcp-server.js';
 import { runMcpStdio } from './mcp-stdio.js';
 import { assertProjectPath as authorizeProjectPath } from './project-path.js';
 import { preserveMixedProjectMetadata } from './content-project-metadata.js';
-import { recoverContentTrashTransactions, type ContentTrashOperations } from './content-trash.js';
+import { recoverContentTrashTransactions } from './content-trash.js';
 import { applyOpenDeleteRetention } from './recently-deleted.js';
 import { ProjectSearchService } from './project-search.js';
 import { BackupService } from './backup-service.js';
@@ -179,7 +174,7 @@ import {
   captureDisplaysHaveStableGeometry,
   captureDisplayWithStableGeometry,
 } from './capture-display-selection.js';
-import { probeCaptureDisplays } from './capture-capability.js';
+import { probeCaptureDisplays, type CaptureCapabilityEvidence } from './capture-capability.js';
 import { CaptureAdmissionGate, type CaptureAdmission } from './capture-admission.js';
 import { CaptureGlobalShortcut, resolveCaptureGlobalShortcut } from './capture-global-shortcut.js';
 import { onSuccessfulQuit, teardownTrayAfterSuccessfulQuit } from './tray-quit-lifecycle.js';
@@ -282,7 +277,6 @@ let captureOverlay: {
   selection: CaptureSelectionCoordinator;
   readiness: ReturnType<typeof createOverlayReadinessGuard>;
   displays: CaptureDisplay[];
-  overlayCommit: 'save' | 'annotate';
   disposeDisplayListeners: () => void;
 } | null = null;
 let captureDelaySession: CaptureDelaySession | null = null;
@@ -294,7 +288,6 @@ const captureGlobalShortcut = new CaptureGlobalShortcut({
   unregister: (accelerator) => globalShortcut.unregister(accelerator),
 });
 const captureRequests = new CaptureRequestQueue();
-let pendingCapturePng: Buffer | null = null;
 let appTray: Tray | null = null;
 let lastOverlayCommit: 'save' | 'annotate' = 'save';
 const CAPTURE_OVERLAY_READY_TIMEOUT_MS = 15_000;
@@ -319,18 +312,6 @@ function raiseMainWindow(): void {
   mainWindow.focus();
 }
 
-function trayIcon(): Electron.NativeImage {
-  const candidates = [
-    path.join(app.getAppPath(), 'build', 'icon.png'),
-    path.join(process.resourcesPath, 'icon.png'),
-    path.join(__dirname, '../../build/icon.png'),
-  ];
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) return nativeImage.createFromPath(candidate);
-  }
-  return nativeImage.createEmpty();
-}
-
 function sendCaptureRequest(request: CaptureRequest): void {
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return;
   if (request.source === 'hotkey') mainWindow.webContents.send('workflow:capture:region-hotkey');
@@ -351,7 +332,7 @@ function requestCapture(request: CaptureRequest): void {
 
 function createAppTray(): void {
   if (appTray) return;
-  const image = trayIcon();
+  const image = nativeImage.createFromPath(path.join(__dirname, '../../build/icon.png'));
   if (image.isEmpty()) return;
   appTray = new Tray(image);
   appTray.setToolTip('Imnota');
@@ -413,15 +394,6 @@ async function atomicWrite(
   );
 }
 
-async function copyFile(filePath: string, targetPath: string): Promise<void> {
-  await diagnostics.filesystem('copy', targetPath, async () => {
-    await fs.copyFile(filePath, targetPath);
-    projectWatchManager?.recordSelfWrite(targetPath, await fs.readFile(targetPath));
-  });
-  projectSearchService?.invalidateForPath(targetPath);
-  contentSearch.invalidatePath(targetPath);
-}
-
 async function unlinkTracked(filePath: string): Promise<void> {
   await diagnostics.filesystem('unlink', filePath, async () => {
     await fs.unlink(filePath);
@@ -449,14 +421,7 @@ const screenshotTransactionOperations: ScreenshotTransactionOperations = {
   },
 };
 
-const screenshotTrashOperations: ScreenshotTrashOperations = {
-  write: atomicWrite,
-  unlink: unlinkTracked,
-  removeDirectory: (target) =>
-    diagnostics.filesystem('remove-directory', target, () => fs.rm(target, { recursive: true, force: true })),
-};
-
-const contentTrashOperations: ContentTrashOperations = {
+const trashOperations: ScreenshotTrashOperations = {
   write: atomicWrite,
   unlink: unlinkTracked,
   removeDirectory: (target) =>
@@ -542,10 +507,7 @@ async function readProjectMetadata(projectPath: string): Promise<ProjectData> {
     if (preferenceSettingsResult.settings.backups.enabled)
       await backupService!.createSnapshot(projectPath, 'migration');
   });
-  return {
-    ...parsed,
-    exportPreferences: { ...DEFAULT_EXPORT_PREFERENCES, ...parsed.exportPreferences },
-  };
+  return parsed;
 }
 
 async function readProject(projectPath: string): Promise<ProjectData> {
@@ -563,7 +525,6 @@ async function readProject(projectPath: string): Promise<ProjectData> {
   );
   return {
     ...parsed,
-    exportPreferences: { ...DEFAULT_EXPORT_PREFERENCES, ...parsed.exportPreferences },
     screenshots,
   };
 }
@@ -583,14 +544,6 @@ async function readProjectMutationBaseline(projectPath: string): Promise<{
     if (beforeRevision === projectRevision) return { project, projectRevision, projectSource: after };
   }
   throw new Error('The project kept changing while the save was prepared. Wait for changes to settle.');
-}
-
-async function readOptionalFile(filePath: string): Promise<Buffer | null> {
-  await assertNoLinks(filePath);
-  return fs.readFile(filePath).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT') return null;
-    throw error;
-  });
 }
 
 async function assertProjectRevision(projectPath: string, expectedRevision: string): Promise<void> {
@@ -625,12 +578,8 @@ async function commitFileTransaction(
 
 async function recoverNativeProjectTransactions(projectPath: string): Promise<{
   warnings: string[];
-  recoveredDeletes: Array<{ undoToken: string; screenshotId: string }>;
-  recoveredContentDeletes: Array<{ undoToken: string; itemId: string }>;
 }> {
   const warnings: string[] = [];
-  const recoveredDeletes: Array<{ undoToken: string; screenshotId: string }> = [];
-  const recoveredContentDeletes: Array<{ undoToken: string; itemId: string }> = [];
   const damagedJournal =
     (subject: string, action: string) =>
     async (report: DamagedJournalReport): Promise<void> => {
@@ -639,10 +588,15 @@ async function recoverNativeProjectTransactions(projectPath: string): Promise<{
       );
       await diagnostics.record({ category: 'integrity', action, phase: 'observed', target: projectPath });
     };
-  const transactions = await recoverScreenshotTransactions(projectPath, {
-    ...screenshotTransactionOperations,
-    damagedJournal: damagedJournal('An interrupted save journal', 'save-journal-quarantined'),
-  });
+  const recoverSaves = async () => {
+    const recovered = await recoverScreenshotTransactions(projectPath, {
+      ...screenshotTransactionOperations,
+      damagedJournal: damagedJournal('An interrupted save journal', 'save-journal-quarantined'),
+    });
+    for (const { warning } of recovered) if (warning && !warnings.includes(warning)) warnings.push(warning);
+    return recovered;
+  };
+  let transactions = await recoverSaves();
   await diagnostics.record({
     category: 'integrity',
     action: 'save-recovery-checked',
@@ -650,9 +604,9 @@ async function recoverNativeProjectTransactions(projectPath: string): Promise<{
     target: projectPath,
     count: transactions.length,
   });
-  for (const transaction of transactions) {
-    if (transaction.warning) warnings.push(transaction.warning);
-    if (!transaction.candidateAvailable) continue;
+  while (true) {
+    const transaction = transactions.find((candidate) => candidate.candidateAvailable);
+    if (!transaction) break;
     const contentTransaction = transaction.kind.startsWith('content-');
     const choice = await dialog.showMessageBox(mainWindow!, {
       type: 'question',
@@ -676,10 +630,12 @@ async function recoverNativeProjectTransactions(projectPath: string): Promise<{
     } else {
       await discardScreenshotTransaction(projectPath, transaction.token, screenshotTransactionOperations);
     }
+    // Restoring one save changes the project, so check the remaining candidates against it again.
+    transactions = await recoverSaves();
   }
 
   const trash = await recoverScreenshotTrashTransactions(projectPath, {
-    ...screenshotTrashOperations,
+    ...trashOperations,
     damagedJournal: damagedJournal('A screenshot Undo journal', 'screenshot-undo-quarantined'),
   });
   await diagnostics.record({
@@ -691,14 +647,9 @@ async function recoverNativeProjectTransactions(projectPath: string): Promise<{
   });
   for (const transaction of trash) {
     if (transaction.warning) warnings.push(transaction.warning);
-    if (transaction.undoAvailable)
-      recoveredDeletes.push({
-        undoToken: transaction.undoToken,
-        screenshotId: transaction.screenshotId,
-      });
   }
   const contentTrash = await recoverContentTrashTransactions(projectPath, {
-    ...contentTrashOperations,
+    ...trashOperations,
     damagedJournal: damagedJournal('A content Undo journal', 'content-undo-quarantined'),
   });
   await diagnostics.record({
@@ -710,17 +661,12 @@ async function recoverNativeProjectTransactions(projectPath: string): Promise<{
   });
   for (const transaction of contentTrash) {
     if (transaction.warning) warnings.push(transaction.warning);
-    if (transaction.undoAvailable)
-      recoveredContentDeletes.push({
-        undoToken: transaction.undoToken,
-        itemId: transaction.itemId,
-      });
   }
   // Retention runs after recovery so only journals already settled as committed deletes are
   // eligible. Validation failures preserve the journal; cleanup failures retain expired remnants for inspection.
   const retention = await applyOpenDeleteRetention(projectPath, {
-    screenshots: screenshotTrashOperations,
-    content: contentTrashOperations,
+    screenshots: trashOperations,
+    content: trashOperations,
   });
   await diagnostics.record({
     category: 'integrity',
@@ -731,20 +677,12 @@ async function recoverNativeProjectTransactions(projectPath: string): Promise<{
     ...(retention.failures.length ? { error: retention.failures[0] } : {}),
   });
   warnings.push(...retention.warnings);
-  return {
-    warnings,
-    recoveredDeletes: recoveredDeletes.filter((item) => !retention.retired.has(item.undoToken)),
-    recoveredContentDeletes: recoveredContentDeletes.filter((item) => !retention.retired.has(item.undoToken)),
-  };
+  return { warnings };
 }
 
 function imageType(filename: string): string {
   const ext = path.extname(filename).toLowerCase();
   return ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : ext === '.webp' ? 'image/webp' : 'image/png';
-}
-
-function dataUrlFromBuffer(buffer: Uint8Array, mime: string): string {
-  return `data:${mime};base64,${Buffer.from(buffer).toString('base64')}`;
 }
 
 const thumbnailCache = new ThumbnailCache(async (filePath) => {
@@ -757,32 +695,27 @@ async function makeSnapshotAttempt(projectPath: string): Promise<ProjectSnapshot
   const project = await readProject(projectPath);
   const thumbnails: Record<string, string> = {};
   const warnings: string[] = [];
+  const loadPreview = async (id: string, label: string, resolvePath: () => string) => {
+    try {
+      const filePath = resolvePath();
+      await assertNoLinks(filePath);
+      const stat = await fs.stat(filePath);
+      thumbnails[id] = await thumbnailCache.get(filePath, stat);
+    } catch {
+      warnings.push(`Preview unavailable for ${label}.`);
+    }
+  };
   await Promise.all(
-    project.screenshots.map(async (shot) => {
-      try {
-        const filePath = screenshotPath(projectPath, shot);
-        await assertNoLinks(filePath);
-        const stat = await fs.stat(filePath);
-        thumbnails[shot.id] = await thumbnailCache.get(filePath, stat);
-      } catch {
-        warnings.push(`Preview unavailable for ${shot.originalFilename}.`);
-      }
-    }),
+    project.screenshots.map((shot) =>
+      loadPreview(shot.id, shot.originalFilename, () => screenshotPath(projectPath, shot)),
+    ),
   );
   await Promise.all(
     (project.contentItems ?? [])
       .filter((item) => item.kind === 'drawing')
-      .map(async (item) => {
-        try {
-          const relative = contentItemRelativePaths(item).image!;
-          const filePath = path.join(projectPath, relative);
-          await assertNoLinks(filePath);
-          const stat = await fs.stat(filePath);
-          thumbnails[item.id] = await thumbnailCache.get(filePath, stat);
-        } catch {
-          warnings.push(`Preview unavailable for ${item.title}.`);
-        }
-      }),
+      .map((item) =>
+        loadPreview(item.id, item.title, () => path.join(projectPath, contentItemRelativePaths(item).image!)),
+      ),
   );
   const recoveryPath = path.join(projectPath, '.imnota-recovery.json');
   const recoveryStat = await fs.stat(recoveryPath).catch(() => null);
@@ -810,18 +743,8 @@ async function makeSnapshot(projectPath: string): Promise<ProjectSnapshot> {
 
 async function openWithRecovery(projectPath: string, forcedChoice?: 'restore'): Promise<ProjectSnapshot> {
   const nativeRecovery = await recoverNativeProjectTransactions(projectPath);
-  const decorateSnapshot = (snapshot: ProjectSnapshot, warnings: readonly string[] = []) => {
-    const withWarnings = withSnapshotWarnings(snapshot, [...nativeRecovery.warnings, ...warnings]);
-    return {
-      ...withWarnings,
-      ...(nativeRecovery.recoveredDeletes.length
-        ? { recoveredDeletes: nativeRecovery.recoveredDeletes }
-        : {}),
-      ...(nativeRecovery.recoveredContentDeletes.length
-        ? { recoveredContentDeletes: nativeRecovery.recoveredContentDeletes }
-        : {}),
-    };
-  };
+  const decorateSnapshot = (snapshot: ProjectSnapshot, warnings: readonly string[] = []) =>
+    withSnapshotWarnings(snapshot, [...nativeRecovery.warnings, ...warnings]);
   const inspectSnapshot = async (snapshot: ProjectSnapshot) => {
     const integrityWarnings = await inspectProjectFiles(projectPath, snapshot.project, (target, error) =>
       diagnostics.record({
@@ -1050,7 +973,7 @@ async function loadImage(projectPath: string, screenshot: ScreenshotRecord): Pro
   const buffer = await fs.readFile(filePath);
   return {
     filename: screenshot.storedFilename,
-    dataUrl: dataUrlFromBuffer(buffer, imageType(screenshot.storedFilename)),
+    dataUrl: `data:${imageType(screenshot.storedFilename)};base64,${buffer.toString('base64')}`,
     width: image.getSize().width,
     height: image.getSize().height,
   };
@@ -1157,14 +1080,7 @@ function captureService(): CaptureService {
 
 async function smokeDesktopCaptureCapability(): Promise<{
   windowCandidateCount: number;
-  displays: Array<{
-    displayId: number;
-    bounds: CaptureRectangle;
-    scaleFactor: number;
-    sourcePixels: { width: number; height: number };
-    cropDip: CaptureRectangle;
-    cropPixels: { width: number; height: number };
-  }>;
+  displays: CaptureCapabilityEvidence[];
 }> {
   if (
     process.env.IMNOTA_SMOKE !== '1' ||
@@ -1199,10 +1115,6 @@ async function closeCaptureDelayHud(): Promise<void> {
   captureDelayHud = null;
   if (!hud || hud.isDestroyed()) return;
   await new Promise<void>((resolve) => {
-    if (hud.isDestroyed()) {
-      resolve();
-      return;
-    }
     hud.once('closed', () => resolve());
     hud.close();
   });
@@ -1265,6 +1177,13 @@ async function openCaptureDelayHud(displayBounds: CaptureRectangle): Promise<Bro
   }
 }
 
+function closeActiveCaptureOverlay(active: NonNullable<typeof captureOverlay>): void {
+  captureOverlay = null;
+  active.readiness.dispose();
+  active.disposeDisplayListeners();
+  closeCaptureOverlayWindows(active.overlays.map(({ window }) => window));
+}
+
 function settleCaptureOverlay(
   selection: CaptureRectangle | null,
   mode: CaptureOverlayMode = 'region',
@@ -1272,28 +1191,19 @@ function settleCaptureOverlay(
 ): void {
   const active = captureOverlay;
   if (!active || !active.session.settle(selection, mode, windowId)) return;
-  captureOverlay = null;
-  active.readiness.dispose();
-  active.disposeDisplayListeners();
-  closeCaptureOverlayWindows(active.overlays.map(({ window }) => window));
+  closeActiveCaptureOverlay(active);
 }
 
 function retakeCaptureAfterDelay(delaySeconds: CaptureDelaySeconds): void {
   const active = captureOverlay;
   if (!active || !active.session.retake(delaySeconds)) return;
-  captureOverlay = null;
-  active.readiness.dispose();
-  active.disposeDisplayListeners();
-  closeCaptureOverlayWindows(active.overlays.map(({ window }) => window));
+  closeActiveCaptureOverlay(active);
 }
 
 function failCaptureOverlay(reason: CaptureOverlayFailure = 'not-ready'): void {
   const active = captureOverlay;
   if (!active || !active.session.fail(reason)) return;
-  captureOverlay = null;
-  active.readiness.dispose();
-  active.disposeDisplayListeners();
-  closeCaptureOverlayWindows(active.overlays.map(({ window }) => window));
+  closeActiveCaptureOverlay(active);
 }
 
 function broadcastCaptureSelection(): void {
@@ -1441,7 +1351,6 @@ async function chooseCaptureRegion(
     selection,
     readiness,
     displays,
-    overlayCommit: 'save',
     disposeDisplayListeners: () => {
       screen.off('display-added', failForDisplayChange);
       screen.off('display-removed', failForDisplayChange);
@@ -1674,13 +1583,10 @@ function createIpcHost() {
     captureService,
     captureSelectedWindowPng,
     chooseCaptureRegion,
-    clipboardImage,
     closeCaptureDelayHud,
     commitFileTransaction,
     contentRevision,
     contentSearch,
-    copyBundleToClipboard,
-    copyFile,
     copyImageToClipboard,
     copyTextToClipboard,
     cropPngForOcr,
@@ -1703,8 +1609,7 @@ function createIpcHost() {
     readProjectMetadata,
     readProjectMutationBaseline,
     readScreenshotFiles,
-    resolvedWindowBackground,
-    screenshotTrashOperations,
+    screenshotTrashOperations: trashOperations,
     sendCaptureRequest,
     uniqueProjectFolder,
     uniqueStoredName,
@@ -1737,14 +1642,8 @@ function createIpcHost() {
     get onboardingHandoffWorkflow() {
       return onboardingHandoffWorkflow;
     },
-    get pendingCapturePng() {
-      return pendingCapturePng;
-    },
     get quickCaptureAccess() {
       return quickCaptureAccess;
-    },
-    set pendingCapturePng(value: typeof pendingCapturePng) {
-      pendingCapturePng = value;
     },
     get preferenceSettingsResult() {
       return preferenceSettingsResult;
@@ -1791,18 +1690,7 @@ function registerIpc(): void {
   // The selection window is not the main renderer. It receives no general
   // bridge and these handlers accept only its current webContents instance.
   ipcMain.handle('capture-overlay:ready', (event) => {
-    if (
-      !isCaptureOverlaySender(
-        captureOverlayIds(),
-        event.sender.id,
-        event.senderFrame === event.sender.mainFrame,
-      )
-    )
-      throw new Error('Untrusted capture overlay sender.');
-    const active = captureOverlay;
-    if (!active) throw new Error('Capture overlay is no longer available.');
-    const source = active.overlays.find(({ window }) => window.webContents.id === event.sender.id);
-    if (!source) throw new Error('Capture overlay is no longer available.');
+    const { active, source } = assertTrustedCaptureOverlay(event);
     if (source.ready) return;
     source.ready = true;
     if (!active.overlays.every((overlay) => overlay.ready)) return;
@@ -1830,18 +1718,7 @@ function registerIpc(): void {
     (focused ?? active.overlays[0])?.window.focus();
   });
   ipcMain.on('capture-overlay:pointer', (event, raw) => {
-    if (
-      !isCaptureOverlaySender(
-        captureOverlayIds(),
-        event.sender.id,
-        event.senderFrame === event.sender.mainFrame,
-      )
-    )
-      throw new Error('Untrusted capture overlay sender.');
-    const active = captureOverlay;
-    if (!active) throw new Error('Capture overlay is no longer available.');
-    const overlay = active.overlays.find(({ window }) => window.webContents.id === event.sender.id);
-    if (!overlay) throw new Error('Capture overlay is no longer available.');
+    const { active, source } = assertTrustedCaptureOverlay(event);
     const update = z
       .object({
         phase: z.enum(['begin', 'move', 'end', 'reset']),
@@ -1850,12 +1727,18 @@ function registerIpc(): void {
       .strict()
       .parse(raw);
     const globalPoint = update.point
-      ? capturePointerGlobalPoint(overlay.capture.display, update.point, () => screen.getCursorScreenPoint())
+      ? capturePointerGlobalPoint(source.capture.display, update.point, () => screen.getCursorScreenPoint())
       : undefined;
-    active.selection.update(overlay.capture.display.id, update.phase, update.point, globalPoint);
+    active.selection.update(source.capture.display.id, update.phase, update.point, globalPoint);
     broadcastCaptureSelection();
   });
   ipcMain.on('capture-overlay:mode', (event, raw) => {
+    const { active, source } = assertTrustedCaptureOverlay(event);
+    const mode = z.enum(CAPTURE_OVERLAY_MODES).parse(raw);
+    active.selection.setMode(mode, source.capture.display.id);
+    broadcastCaptureSelection();
+  });
+  function assertTrustedCaptureOverlay(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) {
     if (
       !isCaptureOverlaySender(
         captureOverlayIds(),
@@ -1868,65 +1751,42 @@ function registerIpc(): void {
     if (!active) throw new Error('Capture overlay is no longer available.');
     const source = active.overlays.find(({ window }) => window.webContents.id === event.sender.id);
     if (!source) throw new Error('Capture overlay is no longer available.');
-    const mode = z.enum(CAPTURE_OVERLAY_MODES).parse(raw);
-    active.selection.setMode(mode, source.capture.display.id);
-    broadcastCaptureSelection();
-  });
-  function assertTrustedCaptureOverlay(
-    event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent,
-  ): NonNullable<typeof captureOverlay> {
-    if (
-      !isCaptureOverlaySender(
-        captureOverlayIds(),
-        event.sender.id,
-        event.senderFrame === event.sender.mainFrame,
-      )
-    )
-      throw new Error('Untrusted capture overlay sender.');
-    const active = captureOverlay;
-    if (!active) throw new Error('Capture overlay is no longer available.');
-    return active;
+    return { active, source };
+  }
+  function completedCaptureSelection(active: NonNullable<typeof captureOverlay>) {
+    if (!captureOverlayGeometryIsStable(active)) {
+      failCaptureOverlay('display-changed');
+      return null;
+    }
+    for (const overlay of active.overlays) {
+      if (!overlayCoversDisplay(overlay.window.getContentBounds(), overlay.capture.display.bounds)) {
+        failCaptureOverlay('misplaced');
+        return null;
+      }
+    }
+    const state = active.selection.current();
+    if (!state.complete || !state.selection) throw new Error('Capture selection is incomplete.');
+    return { ...state, selection: state.selection };
   }
   function commitCaptureOverlay(
     active: NonNullable<typeof captureOverlay>,
     action: 'save' | 'annotate',
   ): void {
-    if (!captureOverlayGeometryIsStable(active)) {
-      failCaptureOverlay('display-changed');
-      return;
-    }
-    for (const overlay of active.overlays) {
-      if (!overlayCoversDisplay(overlay.window.getContentBounds(), overlay.capture.display.bounds)) {
-        failCaptureOverlay('misplaced');
-        return;
-      }
-    }
-    const state = active.selection.current();
-    if (!state.complete || !state.selection) throw new Error('Capture selection is incomplete.');
-    active.overlayCommit = action;
+    const state = completedCaptureSelection(active);
+    if (!state) return;
     lastOverlayCommit = action;
     settleCaptureOverlay(state.selection, state.mode, active.selection.selectedWindowId());
   }
   ipcMain.handle('capture-overlay:save', (event) => {
-    commitCaptureOverlay(assertTrustedCaptureOverlay(event), 'save');
+    commitCaptureOverlay(assertTrustedCaptureOverlay(event).active, 'save');
   });
   ipcMain.handle('capture-overlay:annotate', (event) => {
-    commitCaptureOverlay(assertTrustedCaptureOverlay(event), 'annotate');
+    commitCaptureOverlay(assertTrustedCaptureOverlay(event).active, 'annotate');
   });
   ipcMain.handle('capture-overlay:copy', async (event) => {
-    const active = assertTrustedCaptureOverlay(event);
-    if (!captureOverlayGeometryIsStable(active)) {
-      failCaptureOverlay('display-changed');
-      return { image: false };
-    }
-    for (const overlay of active.overlays) {
-      if (!overlayCoversDisplay(overlay.window.getContentBounds(), overlay.capture.display.bounds)) {
-        failCaptureOverlay('misplaced');
-        return { image: false };
-      }
-    }
-    const state = active.selection.current();
-    if (!state.complete || !state.selection) throw new Error('Capture selection is incomplete.');
+    const { active } = assertTrustedCaptureOverlay(event);
+    const state = completedCaptureSelection(active);
+    if (!state) return { image: false };
     const selection = state.selection;
     const selectedWindowId = active.selection.selectedWindowId();
     const png = await captureSelectedImagePng(selection, selectedWindowId, captureSelectedWindowPng, () =>
@@ -1955,30 +1815,12 @@ function registerIpc(): void {
     return { image: !kept.isEmpty() };
   });
   ipcMain.on('capture-overlay:repeat-last', (event) => {
-    if (
-      !isCaptureOverlaySender(
-        captureOverlayIds(),
-        event.sender.id,
-        event.senderFrame === event.sender.mainFrame,
-      )
-    )
-      throw new Error('Untrusted capture overlay sender.');
-    const active = captureOverlay;
-    if (!active) throw new Error('Capture overlay is no longer available.');
-    const source = active.overlays.find(({ window }) => window.webContents.id === event.sender.id);
-    if (!source) throw new Error('Capture overlay is no longer available.');
+    const { active, source } = assertTrustedCaptureOverlay(event);
     active.selection.applyLastRegion(lastCaptureRegionMemory.peek(), source.capture.display.id);
     broadcastCaptureSelection();
   });
   ipcMain.handle('capture-overlay:retake-delayed', (event, raw) => {
-    if (
-      !isCaptureOverlaySender(
-        captureOverlayIds(),
-        event.sender.id,
-        event.senderFrame === event.sender.mainFrame,
-      )
-    )
-      throw new Error('Untrusted capture overlay sender.');
+    assertTrustedCaptureOverlay(event);
     retakeCaptureAfterDelay(z.union([z.literal(3), z.literal(5)]).parse(raw));
   });
   ipcMain.handle('capture-overlay:cancel', (event) => {
@@ -1986,14 +1828,7 @@ function registerIpc(): void {
       cancelCaptureDelay();
       return;
     }
-    if (
-      !isCaptureOverlaySender(
-        captureOverlayIds(),
-        event.sender.id,
-        event.senderFrame === event.sender.mainFrame,
-      )
-    )
-      throw new Error('Untrusted capture overlay sender.');
+    assertTrustedCaptureOverlay(event);
     settleCaptureOverlay(null);
   });
   const router = new IpcRouter({
@@ -2084,7 +1919,7 @@ function registerIpc(): void {
           },
         }
       : {}),
-    loadSnapshot: (projectPath) => makeSnapshot(projectPath),
+    loadSnapshot: makeSnapshot,
     saveProject: async (projectPath, project) => {
       const current = await readProject(projectPath);
       if (current.id !== project.id) throw new Error('Project identity does not match its watch grant.');
@@ -2127,7 +1962,7 @@ function registerIpc(): void {
         await backupService!.createSnapshot(projectPath, 'migration');
     },
     transactionOperations: screenshotTransactionOperations,
-    trashOperations: contentTrashOperations,
+    trashOperations,
     restoreVerificationReadHooks: (projectPath) => smokeFaultController?.confirmationReadHooks(projectPath),
     ownsRestoreRevision: (projectPath, revision) =>
       projectWatchManager?.hasSelfProjectRevision(projectPath, revision) ?? false,
@@ -2149,6 +1984,15 @@ function registerIpc(): void {
     userDataDirectory: app.getPath('userData'),
   };
   const promptFileHandoffs = new TemporaryFileHandoffStore(promptHandoffRoot(handoffPaths));
+  const handoffClipboard = {
+    copyContext: copyBundleToClipboard,
+    copyText: copyTextToClipboard,
+    copyImage: copyImageToClipboard,
+    openPath: async (targetPath: string) => {
+      const error = await shell.openPath(targetPath);
+      if (error) throw new Error(error);
+    },
+  };
   promptBundleWorkflow = new PromptBundleWorkflow(
     {
       authorize: async (projectPath, collectionId) => {
@@ -2156,8 +2000,7 @@ function registerIpc(): void {
         const project = await readProjectMetadata(safePath);
         return promptCollectionGrant(safePath, collectionId, project.collections);
       },
-      copyContext: (markdown, imageDataUrl, filePaths, variant) =>
-        copyBundleToClipboard(markdown, imageDataUrl, filePaths, variant),
+      ...handoffClipboard,
       prepareFileHandoff: async (markdown, imageDataUrl, sourcePaths) => {
         if (process.platform !== 'win32') return sourcePaths;
         const grant = await promptFileHandoffs.prepare({
@@ -2168,25 +2011,12 @@ function registerIpc(): void {
         });
         return [grant.markdownPath, grant.pngPath];
       },
-      copyText: (markdown) => copyTextToClipboard(markdown),
-      copyImage: (imageDataUrl) => copyImageToClipboard(imageDataUrl),
-      openPath: async (targetPath) => {
-        const error = await shell.openPath(targetPath);
-        if (error) throw new Error(error);
-      },
     },
     new PromptBundleStore({ validateDecodedPng: validateDecodedPromptPng }),
   );
   onboardingHandoffWorkflow = new OnboardingHandoffWorkflow({
     root: onboardingHandoffRoot(handoffPaths),
-    copyContext: (markdown, imageDataUrl, filePaths, variant) =>
-      copyBundleToClipboard(markdown, imageDataUrl, filePaths, variant),
-    copyText: copyTextToClipboard,
-    copyImage: copyImageToClipboard,
-    openPath: async (targetPath) => {
-      const error = await shell.openPath(targetPath);
-      if (error) throw new Error(error);
-    },
+    ...handoffClipboard,
   });
   hostedShareClient = new HostedShareClient(
     app.getPath('userData'),
@@ -2244,7 +2074,7 @@ function configureAutoUpdates(): void {
           terminalUpdateArguments(release, macAppPath(), app.getVersion(), macHost);
           macRelease = release;
         }
-      : async (release, channel) => prepareNativeUpdate(await nativeUpdater.load(), release, channel),
+      : async (release) => prepareNativeUpdate(await nativeUpdater.load(), release),
     download: macHelper
       ? async () => {
           if (!macRelease) throw new Error('No update is available to download.');

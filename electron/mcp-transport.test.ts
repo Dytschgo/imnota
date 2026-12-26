@@ -94,7 +94,9 @@ describe('MCP HTTP reliability', () => {
   });
   it('returns 413 for declared and streamed oversized bodies without closing the listener', async () => {
     const port = await endpoint();
-    expect((await httpCall(port, '', { headers: { 'content-length': '1000001' } })).status).toBe(413);
+    const declared = await httpCall(port, '', { headers: { 'content-length': '1000001' } });
+    expect(declared.status).toBe(413);
+    expect(JSON.parse(declared.text)).toEqual({ error: 'JSON-RPC request exceeds the read limit.' });
     expect(
       (await httpCall(port, 'x'.repeat(1_000_001), { headers: { 'transfer-encoding': 'chunked' } })).status,
     ).toBe(413);

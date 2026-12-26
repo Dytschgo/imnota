@@ -16,7 +16,7 @@ export interface MacCaptureHelperLocation {
   sourcePath: string;
 }
 
-export type RunMacCaptureHelper = (command: string, args: readonly string[]) => Promise<string>;
+type RunMacCaptureHelper = (command: string, args: readonly string[]) => Promise<string>;
 
 const runHelper =
   (location: MacCaptureHelperLocation): RunMacCaptureHelper =>
@@ -67,7 +67,6 @@ export function parseMacCaptureWindows(
       typeof candidate.id !== 'string' ||
       !/^window:\d{1,10}$/.test(candidate.id) ||
       typeof candidate.title !== 'string' ||
-      !candidate.title.trim() ||
       candidate.title.length > 120 ||
       !bounds
     )

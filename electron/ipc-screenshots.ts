@@ -179,7 +179,7 @@ export function registerScreenshotIpc(router: IpcRouter, host: IpcHost): void {
     const annotationPath = path.join(safePath, input.screenshot.annotationFile);
     await assertNoLinks(annotationPath);
     const content = await readScreenshotFiles(safePath, input.screenshot);
-    const [image] = await Promise.all([loadImage(safePath, input.screenshot)]);
+    const image = await loadImage(safePath, input.screenshot);
     return {
       image,
       annotations: z.array(annotationSchema).parse(JSON.parse(content.annotationsJson)),
