@@ -29,10 +29,9 @@ const PROJECT_KEY_PATTERN = /^[0-9a-f]{32}$/;
 const OWNER_FILE = '.imnota-stage-owner.json';
 const RESTORE_OWNER_FILE = '.imnota-restore-owner.json';
 const RESTORE_JOURNAL_PATTERN = /^\.imnota-restore-journal-([0-9a-f]{32})\.json$/;
-const RESERVED_PROJECT_DIRECTORY_PATTERN = /^\.imnota-restore-(?:stage|rollback)-[0-9a-f]{32}$/;
 const MAX_TREE_ENTRIES = 40_100;
 const MAX_PUBLICATION_ENTRIES = 20_000;
-export const MAX_BACKUP_ARCHIVE_BYTES = 256 * 1024 * 1024;
+const MAX_BACKUP_ARCHIVE_BYTES = 256 * 1024 * 1024;
 
 const publicationEntrySchema = z
   .object({
@@ -87,6 +86,7 @@ const restoreJournalSchema = z
     projectDirectory: filenameSchema,
     snapshotId: backupSnapshotIdSchema,
     sourceProjectId: z.string().min(1).max(500),
+    // Development builds briefly recorded `rolled-back`. It is still read, never written.
     phase: z.enum(['staged', 'original-moved', 'restored', 'rolled-back']),
   })
   .strict();
@@ -103,13 +103,12 @@ interface BackupServiceOptions {
   maxExportBytes?: number;
 }
 
-export interface RestoreNewResult {
+interface RestoreNewResult {
   projectPath: string;
-  safetySnapshotId?: string;
   warnings?: string[];
 }
 
-export interface RestoreInPlaceResult {
+interface RestoreInPlaceResult {
   projectPath: string;
   safetySnapshotId: string;
   rollbackPath: string;
@@ -118,10 +117,6 @@ export interface RestoreInPlaceResult {
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-export function backupReservedProjectDirectory(name: string): boolean {
-  return RESERVED_PROJECT_DIRECTORY_PATTERN.test(name);
 }
 
 function sha256(value: string | Uint8Array): string {
@@ -191,10 +186,7 @@ function authoritativeProjectFiles(project: ProjectData | LegacyProjectData): st
       shot.annotationFile,
       shot.descriptionFile,
     );
-  for (const item of current.contentItems ?? [])
-    files.push(
-      ...Object.values(contentItemRelativePaths(item)).filter((value): value is string => Boolean(value)),
-    );
+  for (const item of current.contentItems ?? []) files.push(...Object.values(contentItemRelativePaths(item)));
   return uniquePortablePaths(files);
 }
 
@@ -459,10 +451,7 @@ export class BackupService {
     await durableAtomicWrite(path.join(root, PUBLICATION_LEDGER), JSON.stringify(validated, null, 2));
   }
 
-  private async registerPublication(
-    root: string,
-    entry: z.infer<typeof publicationEntrySchema>,
-  ): Promise<void> {
+  private async registerPublication(root: string, entry: PublicationEntry): Promise<void> {
     const ledger = await this.readPublicationLedger(root);
     const key = `${entry.projectKey}/${entry.snapshotId}`;
     const entries = ledger.entries.filter(
@@ -613,6 +602,21 @@ export class BackupService {
     return { directory, token };
   }
 
+  private async removeOwnedDirectory(
+    directory: string,
+    ownerFile: string,
+    token: string,
+    kind: string,
+  ): Promise<void> {
+    const ownerPath = path.join(directory, ownerFile);
+    await regularFile(ownerPath);
+    const owner = JSON.parse(await fs.readFile(ownerPath, 'utf8')) as Record<string, unknown>;
+    if (owner.version !== 1 || owner.token !== token)
+      throw new Error(`Refusing to clean a ${kind} without its ownership marker.`);
+    await exactTreeFiles(directory);
+    await this.removeDirectory(directory);
+  }
+
   private async removeStage(root: string, directory: string, token: string): Promise<void> {
     const expected = path.join(root, STAGING_DIRECTORY, `stage-${token}`);
     if (
@@ -621,13 +625,7 @@ export class BackupService {
     )
       throw new Error('Refusing to clean an unowned backup staging directory.');
     await assertNoLinks(directory);
-    const ownerPath = path.join(directory, OWNER_FILE);
-    await regularFile(ownerPath);
-    const owner = JSON.parse(await fs.readFile(ownerPath, 'utf8')) as Record<string, unknown>;
-    if (owner.version !== 1 || owner.token !== token)
-      throw new Error('Refusing to clean a backup stage without its ownership marker.');
-    await exactTreeFiles(directory);
-    await this.removeDirectory(directory);
+    await this.removeOwnedDirectory(directory, OWNER_FILE, token, 'backup stage');
   }
 
   async createSnapshot(
@@ -960,13 +958,7 @@ export class BackupService {
     const expected = this.restorePaths(workspace, token, 'placeholder').stage;
     if (path.resolve(directory) !== path.resolve(expected))
       throw new Error('Refusing to clean an unowned restore staging directory.');
-    const ownerPath = path.join(directory, RESTORE_OWNER_FILE);
-    await regularFile(ownerPath);
-    const owner = JSON.parse(await fs.readFile(ownerPath, 'utf8')) as Record<string, unknown>;
-    if (owner.version !== 1 || owner.token !== token)
-      throw new Error('Refusing to clean a restore stage without its ownership marker.');
-    await exactTreeFiles(directory);
-    await this.removeDirectory(directory);
+    await this.removeOwnedDirectory(directory, RESTORE_OWNER_FILE, token, 'restore stage');
   }
 
   private async removeOwnedNewRestoreTarget(
@@ -976,13 +968,7 @@ export class BackupService {
   ): Promise<void> {
     if (path.dirname(directory) !== workspace || !isWithin(workspace, directory))
       throw new Error('Refusing to clean a restore target outside the selected workspace.');
-    const ownerPath = path.join(directory, RESTORE_OWNER_FILE);
-    await regularFile(ownerPath);
-    const owner = JSON.parse(await fs.readFile(ownerPath, 'utf8')) as Record<string, unknown>;
-    if (owner.version !== 1 || owner.token !== token)
-      throw new Error('Refusing to clean a restore target without its ownership marker.');
-    await exactTreeFiles(directory);
-    await this.removeDirectory(directory);
+    await this.removeOwnedDirectory(directory, RESTORE_OWNER_FILE, token, 'restore target');
   }
 
   private async projectIdAt(directory: string): Promise<string> {
@@ -1040,23 +1026,30 @@ export class BackupService {
       if (stat && !stat.isDirectory()) throw new Error(`Restore ${label} path is not a directory.`);
 
     if (targetStat && rollbackStat) {
+      if (journal.phase === 'rolled-back')
+        throw new Error('Interrupted restore has ambiguous project contents; no cleanup was attempted.');
       if ((await this.projectIdAt(locations.rollback)) !== journal.sourceProjectId)
         throw new Error('Interrupted restore has ambiguous project contents; no cleanup was attempted.');
       if ((await this.projectIdAt(locations.target)) !== journal.sourceProjectId)
         throw new Error('Interrupted restore target identity changed; no cleanup was attempted.');
       const owner = path.join(locations.target, RESTORE_OWNER_FILE);
-      if (await lstatOptional(owner)) {
+      const owned = Boolean(await lstatOptional(owner));
+      if (owned) {
         await regularFile(owner);
         const marker = JSON.parse(await fs.readFile(owner, 'utf8')) as Record<string, unknown>;
         if (marker.version !== 1 || marker.token !== journal.token)
           throw new Error('Restore target ownership changed; no cleanup was attempted.');
       }
       if (journal.phase !== 'restored') {
-        const located = await this.locate(journal.snapshotId);
-        await this.validateRestoredProject(locations.target, located.inspection);
+        // The stage was renamed to the target when it carries this restore's marker and the stage
+        // is gone. The user may have edited it since, so historical hashes no longer apply.
+        if (!owned || stageStat) {
+          const located = await this.locate(journal.snapshotId);
+          await this.validateRestoredProject(locations.target, located.inspection);
+        }
         await this.writeRestoreJournal(workspace, { ...journal, phase: 'restored' });
       }
-      if (await lstatOptional(owner)) await fs.unlink(owner);
+      if (owned) await fs.unlink(owner);
       if (stageStat) await this.removeRestoreOwnedDirectory(workspace, locations.stage, journal.token);
       await fs.unlink(journalPath);
       return {
@@ -1070,7 +1063,6 @@ export class BackupService {
       if ((await this.projectIdAt(locations.rollback)) !== journal.sourceProjectId)
         throw new Error('Restore rollback identity is invalid; no paths were changed.');
       await this.rename(locations.rollback, locations.target);
-      await this.writeRestoreJournal(workspace, { ...journal, phase: 'rolled-back' });
       if (stageStat) await this.removeRestoreOwnedDirectory(workspace, locations.stage, journal.token);
       await fs.unlink(journalPath);
       return {
@@ -1082,18 +1074,13 @@ export class BackupService {
     if (targetStat && !rollbackStat && stageStat) {
       if ((await this.projectIdAt(locations.target)) !== journal.sourceProjectId)
         throw new Error('Restore target identity changed; no cleanup was attempted.');
-      await this.writeRestoreJournal(workspace, { ...journal, phase: 'rolled-back' });
       await this.removeRestoreOwnedDirectory(workspace, locations.stage, journal.token);
       await fs.unlink(journalPath);
       return { status: 'rolled-back', message: `Uncommitted restore staging was safely removed.` };
     }
 
-    if (
-      targetStat &&
-      !rollbackStat &&
-      !stageStat &&
-      (journal.phase === 'rolled-back' || journal.phase === 'staged')
-    ) {
+    // v0.4.0 kept `original-moved` while it moved the original back, so that phase can be settled too.
+    if (targetStat && !rollbackStat && !stageStat && journal.phase !== 'restored') {
       if (
         (await this.projectIdAt(locations.target)) !== journal.sourceProjectId ||
         (await lstatOptional(path.join(locations.target, RESTORE_OWNER_FILE)))

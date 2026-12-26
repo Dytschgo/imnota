@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { annotationSchema, notesSchema, parseProjectFile, validateProject } from '../src/shared/schema.js';
 import { emptyProject } from '../src/shared/utils.js';
 import { projectRevisionForSource } from './project-watch.js';
-import { writeNewFiles } from './files.js';
+import { atomicWrite, writeNewFiles } from './files.js';
 import { normalizeRecoveredProject } from './recovery.js';
 import {
   nextProjectMutationTimestamp,
@@ -17,6 +17,13 @@ import type { ProjectSnapshot } from '../src/shared/types.js';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { expect, it, vi } from 'vitest';
+import {
+  discardScreenshotTransaction,
+  recoverScreenshotTransactions,
+  replayScreenshotTransaction,
+  screenshotTransactionBaseline,
+  stageScreenshotTransaction,
+} from './screenshot-transactions.js';
 import { CaptureOverlaySession } from './capture-overlay-session.js';
 import { CaptureServiceError } from './capture-service.js';
 import { resolvePreferenceSettings } from '../src/shared/preference-settings.js';
@@ -309,3 +316,61 @@ it('scales the main window when Interface scale is saved', async () => {
   publish({ ...DEFAULT_WORKSPACE_SETTINGS, interfaceScale: 1.2 }, {});
   expect(applyInterfaceScale).toHaveBeenCalledOnce();
 });
+
+it.each(['restore', 'keep'] as const)(
+  'settles every interrupted save when the user chooses %s, and asks nothing on the next open',
+  async (choice) => {
+    const directory = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'imnota-save-dialog-')));
+    try {
+      const metadata = path.join(directory, 'project.json');
+      await fs.writeFile(metadata, 'saved');
+      const stage = (name: string) =>
+        stageScreenshotTransaction(directory, {
+          kind: 'save',
+          writes: [
+            { relativePath: `${name}.md`, after: Buffer.from(name), expectedBefore: { state: 'absent' } },
+            {
+              relativePath: 'project.json',
+              after: Buffer.from(name),
+              expectedBefore: screenshotTransactionBaseline(Buffer.from('saved')),
+            },
+          ],
+        });
+      await stage('first');
+      await stage('second');
+      const showMessageBox = vi.fn(async () => ({ response: choice === 'restore' ? 0 : 1 }));
+      const open = load<(target: string) => Promise<{ warnings: string[] }>>(
+        'recoverNativeProjectTransactions',
+        {
+          recoverScreenshotTransactions,
+          replayScreenshotTransaction,
+          discardScreenshotTransaction,
+          screenshotTransactionOperations: {
+            write: atomicWrite,
+            unlink: (target: string) => fs.unlink(target),
+            removeDirectory: (target: string) => fs.rm(target, { recursive: true, force: true }),
+          },
+          trashOperations: undefined,
+          recoverScreenshotTrashTransactions: async () => [],
+          recoverContentTrashTransactions: async () => [],
+          applyOpenDeleteRetention: async () => ({ pruned: 0, failures: [], warnings: [] }),
+          diagnostics: { record: vi.fn() },
+          mainWindow: {},
+          dialog: { showMessageBox },
+        },
+      );
+      const opened = await open(directory);
+      // Restoring one save moves the project on, so the other is kept aside instead of failing the open.
+      expect(showMessageBox).toHaveBeenCalledTimes(choice === 'restore' ? 1 : 2);
+      expect(opened.warnings).toHaveLength(choice === 'restore' ? 1 : 0);
+      const live = await fs.readFile(metadata, 'utf8');
+      expect(choice === 'restore' ? ['first', 'second'] : ['saved']).toContain(live);
+      showMessageBox.mockClear();
+      expect((await open(directory)).warnings).toEqual([]);
+      expect(showMessageBox).not.toHaveBeenCalled();
+      expect(await fs.readFile(metadata, 'utf8')).toBe(live);
+    } finally {
+      await fs.rm(directory, { recursive: true, force: true });
+    }
+  },
+);

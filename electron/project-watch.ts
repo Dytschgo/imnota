@@ -33,7 +33,6 @@ export interface ProjectWatchDependencies {
   emit(event: ProjectWatchEvent): void;
   randomId(): string;
   schedule(callback: () => void, milliseconds: number): ReturnType<typeof setTimeout>;
-  cancelSchedule(timer: ReturnType<typeof setTimeout>): void;
 }
 
 interface WatchState {
@@ -42,7 +41,11 @@ interface WatchState {
   projectRevision: string;
   watcher: WatchHandle;
   changedPaths: Set<string>;
+  /** Reloads in progress. Their events wait until the loaded version is accepted. */
+  reloads: number;
   selfFileRevisions: Map<string, string | null>;
+  /** Until project.json first changes, the bytes this watch started from. */
+  startRevision?: string;
   timer?: ReturnType<typeof setTimeout>;
   startupTimer?: ReturnType<typeof setTimeout>;
 }
@@ -73,7 +76,7 @@ export function ignoredProjectWatchPath(relativePath: string): boolean {
 
 /** Production watcher factory, shared with the owned verification wrapper. */
 export const createRealProjectWatch: ProjectWatchDependencies['createWatch'] = (projectPath, listener) => {
-  const recursive = fs.watch(projectPath, { recursive: true }, listener) as FSWatcher;
+  const recursive = fs.watch(projectPath, { recursive: true }, listener);
   if (process.platform !== 'linux') return recursive;
   // Linux recursive watches can retain a file's old inode after atomic replacement.
   // Watch the stable parent too, so later project.json writes still reach revision checks.
@@ -98,19 +101,13 @@ export const createRealProjectWatch: ProjectWatchDependencies['createWatch'] = (
   };
 };
 
-function defaultDependencies(
-  dependencies: Pick<ProjectWatchDependencies, 'loadSnapshot' | 'saveProject' | 'emit'>,
-): ProjectWatchDependencies {
-  return {
-    ...dependencies,
-    createWatch: createRealProjectWatch,
-    readProjectSource: (projectPath) => fsPromises.readFile(path.join(projectPath, 'project.json'), 'utf8'),
-    readWatchedFile: (filePath) => fsPromises.readFile(filePath).catch(() => null),
-    randomId: () => randomUUID(),
-    schedule: (callback, milliseconds) => setTimeout(callback, milliseconds),
-    cancelSchedule: (timer) => clearTimeout(timer),
-  };
-}
+const defaultDependencies: Omit<ProjectWatchDependencies, 'loadSnapshot' | 'saveProject' | 'emit'> = {
+  createWatch: createRealProjectWatch,
+  readProjectSource: (projectPath) => fsPromises.readFile(path.join(projectPath, 'project.json'), 'utf8'),
+  readWatchedFile: (filePath) => fsPromises.readFile(filePath).catch(() => null),
+  randomId: () => randomUUID(),
+  schedule: (callback, milliseconds) => setTimeout(callback, milliseconds),
+};
 
 export class ProjectWatchManager {
   private readonly watches = new Map<string, WatchState>();
@@ -120,7 +117,7 @@ export class ProjectWatchManager {
     dependencies: Pick<ProjectWatchDependencies, 'loadSnapshot' | 'saveProject' | 'emit'> &
       Partial<Omit<ProjectWatchDependencies, 'loadSnapshot' | 'saveProject' | 'emit'>>,
   ) {
-    this.dependencies = { ...defaultDependencies(dependencies), ...dependencies };
+    this.dependencies = { ...defaultDependencies, ...dependencies };
   }
 
   async start(projectPath: string): Promise<ProjectWatchGrant> {
@@ -138,7 +135,9 @@ export class ProjectWatchManager {
       projectRevision,
       watcher,
       changedPaths: new Set(),
+      reloads: 0,
       selfFileRevisions: new Map(),
+      startRevision: projectRevision,
     };
     watcher.on('error', (error) => {
       this.dependencies.emit({
@@ -159,8 +158,8 @@ export class ProjectWatchManager {
 
   stop(watchId: string): void {
     const state = this.state(watchId);
-    if (state.timer) this.dependencies.cancelSchedule(state.timer);
-    if (state.startupTimer) this.dependencies.cancelSchedule(state.startupTimer);
+    if (state.timer) clearTimeout(state.timer);
+    if (state.startupTimer) clearTimeout(state.startupTimer);
     state.watcher.close();
     this.watches.delete(watchId);
   }
@@ -196,18 +195,58 @@ export class ProjectWatchManager {
       if (path.resolve(state.projectPath) === resolved) this.stop(watchId);
   }
 
+  /** Files whose accepted content is no longer the app's own last write. */
+  private async staleMarkers(state: WatchState, markers: Array<[string, string | null]>): Promise<string[]> {
+    const stale: string[] = [];
+    for (const [relativePath, expected] of markers) {
+      const source = await this.dependencies.readWatchedFile(path.join(state.projectPath, relativePath));
+      if ((source === null ? null : projectRevisionForSource(source)) !== expected) stale.push(relativePath);
+    }
+    return stale;
+  }
+
   async reload(watchId: string): Promise<ProjectRevisionSnapshot> {
     const state = this.state(watchId);
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const before = await this.dependencies.readProjectSource(state.projectPath);
-      const snapshot = await this.dependencies.loadSnapshot(state.projectPath);
-      const after = await this.dependencies.readProjectSource(state.projectPath);
-      const beforeRevision = projectRevisionForSource(before);
-      const projectRevision = projectRevisionForSource(after);
-      if (beforeRevision !== projectRevision) continue;
-      state.projectRevision = projectRevision;
-      state.changedPaths.clear();
-      return { snapshot: { ...snapshot, projectRevision }, projectRevision };
+    // Changes reported before a read starts are part of what it returns. Later ones stay queued,
+    // because the snapshot may have missed them.
+    const covered = new Set<string>();
+    const cover = (paths: string[]) => {
+      for (const relativePath of paths)
+        if (state.changedPaths.delete(relativePath)) covered.add(relativePath);
+    };
+    let accepted = false;
+    state.reloads += 1;
+    try {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        cover([...state.changedPaths]);
+        const before = await this.dependencies.readProjectSource(state.projectPath);
+        const markers = [...state.selfFileRevisions].filter(
+          ([relativePath]) => relativePath !== 'project.json',
+        );
+        const staleBefore = await this.staleMarkers(state, markers);
+        cover([...state.changedPaths]);
+        const snapshot = await this.dependencies.loadSnapshot(state.projectPath);
+        const stale = new Set([...staleBefore, ...(await this.staleMarkers(state, markers))]);
+        cover(['project.json']);
+        const after = await this.dependencies.readProjectSource(state.projectPath);
+        const projectRevision = projectRevisionForSource(after);
+        if (projectRevisionForSource(before) !== projectRevision) continue;
+        for (const [relativePath, revision] of markers)
+          // Keep a newer marker from a save that finished while this reload was reading.
+          if (stale.has(relativePath) && state.selfFileRevisions.get(relativePath) === revision)
+            state.selfFileRevisions.delete(relativePath);
+        state.projectRevision = projectRevision;
+        // Neither known version may hide a later return to it.
+        if (projectRevision !== state.startRevision) state.startRevision = undefined;
+        if (projectRevision !== state.selfFileRevisions.get('project.json'))
+          state.selfFileRevisions.delete('project.json');
+        accepted = true;
+        return { snapshot: { ...snapshot, projectRevision }, projectRevision };
+      }
+    } finally {
+      state.reloads -= 1;
+      const waiting = accepted ? [...state.changedPaths] : [...state.changedPaths, ...covered];
+      for (const relativePath of waiting) this.recordChange(watchId, relativePath);
     }
     throw new NativeWorkflowError(
       'project-changed',
@@ -286,29 +325,22 @@ export class ProjectWatchManager {
   }
 
   recordSelfWrite(filePath: string, source: string | Uint8Array): void {
+    this.recordSelfRevision(filePath, projectRevisionForSource(source));
+  }
+
+  recordSelfDelete(filePath: string): void {
+    this.recordSelfRevision(filePath, null);
+  }
+
+  private recordSelfRevision(filePath: string, revision: string | null): void {
     const resolved = path.resolve(filePath);
-    const revision = projectRevisionForSource(source);
     for (const state of this.watches.values()) {
       const relative = path.relative(state.projectPath, resolved).replaceAll('\\', '/');
       if (relative.startsWith('../') || path.isAbsolute(relative) || ignoredProjectWatchPath(relative))
         continue;
       state.selfFileRevisions.set(relative, revision);
-      if (relative.toLowerCase() === 'project.json') state.projectRevision = revision;
-    }
-  }
-
-  recordSelfProjectWrite(projectFilePath: string, source: string | Uint8Array): void {
-    if (path.basename(projectFilePath).toLowerCase() === 'project.json')
-      this.recordSelfWrite(projectFilePath, source);
-  }
-
-  recordSelfDelete(filePath: string): void {
-    const resolved = path.resolve(filePath);
-    for (const state of this.watches.values()) {
-      const relative = path.relative(state.projectPath, resolved).replaceAll('\\', '/');
-      if (relative.startsWith('../') || path.isAbsolute(relative) || ignoredProjectWatchPath(relative))
-        continue;
-      state.selfFileRevisions.set(relative, null);
+      if (relative === 'project.json') state.startRevision = undefined;
+      if (relative.toLowerCase() === 'project.json' && revision !== null) state.projectRevision = revision;
     }
   }
 
@@ -331,11 +363,11 @@ export class ProjectWatchManager {
       return;
     if (relativePath === 'project.json' && state.startupTimer) {
       // Events for this file now arrive, so its normal flush covers the startup interval.
-      this.dependencies.cancelSchedule(state.startupTimer);
+      clearTimeout(state.startupTimer);
       state.startupTimer = undefined;
     }
     state.changedPaths.add(relativePath);
-    if (state.timer) this.dependencies.cancelSchedule(state.timer);
+    if (state.timer) clearTimeout(state.timer);
     state.timer = this.dependencies.schedule(() => void this.flush(state), WATCH_DEBOUNCE_MS);
   }
 
@@ -354,7 +386,7 @@ export class ProjectWatchManager {
 
   private async flush(state: WatchState): Promise<void> {
     state.timer = undefined;
-    if (!state.changedPaths.size) return;
+    if (!state.changedPaths.size || state.reloads) return;
     const changedPaths = [...state.changedPaths].sort();
     state.changedPaths.clear();
     try {
@@ -364,25 +396,16 @@ export class ProjectWatchManager {
         const expected = state.selfFileRevisions.get(relativePath);
         if (hasExpected) {
           const source = await this.dependencies.readWatchedFile(path.join(state.projectPath, relativePath));
+          const revision = source === null ? null : projectRevisionForSource(source);
           const latestExpected = state.selfFileRevisions.get(relativePath);
           if (latestExpected !== expected && state.selfFileRevisions.has(relativePath)) {
             // A newer local write landed during the read. The bytes may be from either
             // revision; check the latest marker or inspect the path on another flush.
-            if (
-              (source === null && latestExpected === null) ||
-              (source !== null &&
-                latestExpected !== null &&
-                projectRevisionForSource(source) === latestExpected)
-            )
-              continue;
+            if (revision === latestExpected) continue;
             this.recordChange(state.watchId, relativePath);
             continue;
           }
-          if (
-            (source === null && expected === null) ||
-            (source !== null && expected !== null && projectRevisionForSource(source) === expected)
-          )
-            continue;
+          if (revision === expected) continue;
           state.selfFileRevisions.delete(relativePath);
         }
         const stat = await fsPromises.stat(path.join(state.projectPath, relativePath)).catch(() => null);
@@ -391,12 +414,19 @@ export class ProjectWatchManager {
       }
       if (!externalPaths.length) return;
       const revision = projectRevisionForSource(await this.dependencies.readProjectSource(state.projectPath));
+      // macOS can report a write from just before the watch started. Those bytes are already known.
+      const reported =
+        revision === state.startRevision
+          ? externalPaths.filter((changed) => changed !== 'project.json')
+          : externalPaths;
+      if (reported === externalPaths) state.startRevision = undefined;
+      if (!reported.length) return;
       this.dependencies.emit({
         watchId: state.watchId,
         projectPath: state.projectPath,
         kind: 'external-change',
         projectRevision: revision,
-        changedPaths: externalPaths,
+        changedPaths: reported,
       });
     } catch (error) {
       this.dependencies.emit({

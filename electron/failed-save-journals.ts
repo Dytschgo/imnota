@@ -7,8 +7,8 @@ import {
   readStableRegularFileBytes,
   writtenFileIdentity,
   type WrittenFileEvidence,
-  type WrittenFileIdentity,
 } from './files.js';
+import { sameSample as sameFile } from './created-file-cleanup.js';
 import {
   parseScreenshotTransactionManifest,
   type ScreenshotTransactionWrite,
@@ -29,15 +29,6 @@ const stages = new WeakMap<SaveStageWitness, Pick<WitnessData, 'root' | 'project
 const MAX_WITNESS_BYTES = 512 * 1024 * 1024;
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
-function sameFile(a: WrittenFileIdentity, b: WrittenFileIdentity): boolean {
-  return (
-    a.dev === b.dev &&
-    a.ino === b.ino &&
-    a.size === b.size &&
-    a.mtimeNs === b.mtimeNs &&
-    a.ctimeNs === b.ctimeNs
-  );
-}
 function directoryIdentity(stat: BigIntStats): DirectoryIdentity {
   if (!stat.isDirectory() || stat.dev <= 0n || stat.ino <= 0n)
     throw new Error('Recovery directory identity is unavailable.');

@@ -6,7 +6,8 @@ import { deflateSync } from 'node:zlib';
 import type {
   ContentItem,
   ContentItemContent,
-  ContentItemKind,
+  ContentBridge,
+  DeleteContentItemResult,
   SaveContentItemResult,
 } from '../src/shared/content-items.js';
 import type { ImagePayload, ProjectData, ProjectSnapshot } from '../src/shared/types.js';
@@ -44,6 +45,7 @@ import {
   type ContentTrashOperations,
 } from './content-trash.js';
 import { contentItemRelativePaths } from './content-paths.js';
+import { projectRevisionForSource as projectRevision } from './project-watch.js';
 
 const MAX_PROJECT_BYTES = 20_000_000;
 const MAX_MARKDOWN_BYTES = 2_000_000;
@@ -69,11 +71,10 @@ export const EMPTY_EXCALIDRAW_SOURCE = JSON.stringify(
 );
 
 function pngChunk(type: string, data: Uint8Array): Buffer {
-  const typeBytes = Buffer.from(type, 'ascii');
   const output = Buffer.alloc(12 + data.byteLength);
   output.writeUInt32BE(data.byteLength, 0);
-  typeBytes.copy(output, 4);
-  Buffer.from(data).copy(output, 8);
+  output.write(type, 4, 'ascii');
+  output.set(data, 8);
   output.writeUInt32BE(crc32(output.subarray(4, 8 + data.byteLength)), 8 + data.byteLength);
   return output;
 }
@@ -98,7 +99,7 @@ function whitePng(width: number, height: number): Buffer {
 // Empty editor canvas: deterministic opaque white, then decoded again by Electron in production.
 export const EMPTY_DRAWING_PNG = whitePng(160, 120);
 
-export interface ContentPersistenceDependencies {
+interface ContentPersistenceDependencies {
   snapshot(projectPath: string): Promise<ProjectSnapshot>;
   beforeSchemaMigration?(projectPath: string, project: ProjectData): Promise<void>;
   transactionOperations?: ScreenshotTransactionOperations;
@@ -121,10 +122,6 @@ function sha256(...values: Array<string | Uint8Array>): string {
   const hash = createHash('sha256');
   for (const value of values) hash.update(value).update('\0');
   return hash.digest('hex');
-}
-
-function projectRevision(source: Uint8Array): string {
-  return createHash('sha256').update(source).digest('hex');
 }
 
 function strictRelativePath(value: string): string {
@@ -261,8 +258,6 @@ function validateDrawingSource(source: string): void {
   ]);
   const ids = new Set<string>();
   const referencedElementIds: string[] = [];
-  const frames = new Set<string>();
-  const frameReferences: string[] = [];
   let totalPoints = 0;
   const finiteGeometry = (value: unknown, allowNegative = true) =>
     typeof value === 'number' &&
@@ -291,18 +286,17 @@ function validateDrawingSource(source: string): void {
     if (element.type === 'frame') {
       if (element.name !== null && (typeof element.name !== 'string' || element.name.length > 2_000_000))
         throw new Error('Drawing frame name is invalid.');
-      frames.add(element.id);
     }
-    if (element.frameId !== undefined && element.frameId !== null) {
-      if (
-        typeof element.frameId !== 'string' ||
+    // A reference to a frame that is no longer in the scene is harmless and exists in older files.
+    if (
+      element.frameId !== undefined &&
+      element.frameId !== null &&
+      (typeof element.frameId !== 'string' ||
         !element.frameId ||
         element.frameId.length > 200 ||
-        element.frameId === element.id
-      )
-        throw new Error('Drawing frame reference is invalid.');
-      frameReferences.push(element.frameId);
-    }
+        element.frameId === element.id)
+    )
+      throw new Error('Drawing frame reference is invalid.');
     if (element.link !== undefined && element.link !== null && element.link !== '')
       throw new Error('Drawing element links are not supported.');
     if (element.fileId !== undefined && element.fileId !== null)
@@ -364,10 +358,13 @@ function validateDrawingSource(source: string): void {
     if (element.text !== undefined && (typeof element.text !== 'string' || element.text.length > 2_000_000))
       throw new Error('Drawing text is invalid.');
   }
-  if (frameReferences.some((id) => !frames.has(id)))
-    throw new Error('Drawing contains a dangling frame reference.');
   if (referencedElementIds.some((id) => !ids.has(id)))
     throw new Error('Drawing contains a dangling element binding.');
+}
+
+/** Cuts at a length limit without leaving half of a two-unit character such as an emoji. */
+function titlePrefix(title: string, limit: number): string {
+  return title.slice(0, limit).replace(/[\uD800-\uDBFF]$/, '');
 }
 
 export function textPreview(markdown: string): string | undefined {
@@ -376,10 +373,6 @@ export function textPreview(markdown: string): string | undefined {
     .map((line) => line.trim())
     .find(Boolean);
   return firstLine?.slice(0, 500);
-}
-
-function nextTimestamp(project: ProjectData, now: Date): string {
-  return nextProjectMutationTimestamp(project.updatedAt, now);
 }
 
 function withMixedInsertion(project: ProjectData, item: ContentItem, afterItemId?: string): ProjectData {
@@ -407,6 +400,27 @@ function withMixedInsertion(project: ProjectData, item: ContentItem, afterItemId
       entry.collectionId === item.collectionId ? { ...entry, position: positions.get(entry.id)! } : entry,
     ),
   });
+}
+
+type ContentBytes = Partial<Record<'source' | 'image' | 'markdown', Uint8Array>>;
+
+function contentFileWrites(
+  item: ContentItem,
+  after: ContentBytes,
+  before?: ContentBytes,
+): ScreenshotTransactionWrite[] {
+  const paths = contentItemRelativePaths(item);
+  return (['source', 'image', 'markdown'] as const).flatMap((key) =>
+    paths[key]
+      ? [
+          {
+            relativePath: paths[key],
+            after: after[key]!,
+            expectedBefore: screenshotTransactionBaseline(before?.[key] ?? null),
+          },
+        ]
+      : [],
+  );
 }
 
 function withWarning(snapshot: ProjectSnapshot, warning?: string): ProjectSnapshot {
@@ -467,12 +481,7 @@ export class ContentPersistenceService {
     return result.warning;
   }
 
-  async create(input: {
-    projectPath: string;
-    collectionId: string;
-    kind: ContentItemKind;
-    afterItemId?: string;
-  }): Promise<ProjectSnapshot> {
+  async create(input: Parameters<ContentBridge['createContentItem']>[0]): Promise<ProjectSnapshot> {
     filenameSchema.parse(input.collectionId);
     const baseline = await this.baseline(input.projectPath);
     const collection = baseline.project.collections.find((entry) => entry.id === input.collectionId);
@@ -482,7 +491,7 @@ export class ContentPersistenceService {
     const identifier = `${input.kind}_${this.randomId()}`;
     if (!/^[a-zA-Z0-9_-]+$/.test(identifier) || identifier.length > 200)
       throw new Error('Could not create a safe content identifier.');
-    const timestamp = nextTimestamp(baseline.project, this.now());
+    const timestamp = nextProjectMutationTimestamp(baseline.project.updatedAt, this.now());
     let item: ContentItem;
     let contentWrites: ScreenshotTransactionWrite[];
     if (input.kind === 'drawing') {
@@ -505,20 +514,11 @@ export class ContentPersistenceService {
         originalWidth: 160,
         originalHeight: 120,
       };
-      const paths = contentItemRelativePaths(item);
       this.dependencies.validatePng?.(EMPTY_DRAWING_PNG, { width: 160, height: 120 });
-      contentWrites = [
-        {
-          relativePath: paths.source!,
-          after: Buffer.from(EMPTY_EXCALIDRAW_SOURCE),
-          expectedBefore: screenshotTransactionBaseline(null),
-        },
-        {
-          relativePath: paths.image!,
-          after: EMPTY_DRAWING_PNG,
-          expectedBefore: screenshotTransactionBaseline(null),
-        },
-      ];
+      contentWrites = contentFileWrites(item, {
+        source: Buffer.from(EMPTY_EXCALIDRAW_SOURCE),
+        image: EMPTY_DRAWING_PNG,
+      });
     } else {
       item = {
         id: identifier,
@@ -530,13 +530,7 @@ export class ContentPersistenceService {
         updatedAt: timestamp,
         markdownFilename: `${identifier}.md`,
       };
-      contentWrites = [
-        {
-          relativePath: contentItemRelativePaths(item).markdown!,
-          after: Buffer.alloc(0),
-          expectedBefore: screenshotTransactionBaseline(null),
-        },
-      ];
+      contentWrites = contentFileWrites(item, { markdown: Buffer.alloc(0) });
     }
     if (
       baseline.project.screenshots.some((entry) => entry.id === item.id) ||
@@ -665,14 +659,7 @@ export class ContentPersistenceService {
     return { markdown: Buffer.from(input.markdown) };
   }
 
-  async save(input: {
-    projectPath: string;
-    itemId: string;
-    contentRevision: string;
-    markdown?: string;
-    source?: string;
-    image?: ImagePayload;
-  }): Promise<SaveContentItemResult> {
+  async save(input: Parameters<ContentBridge['saveContentItem']>[0]): Promise<SaveContentItemResult> {
     if (!/^[a-f0-9]{64}$/.test(input.contentRevision)) throw new Error('Invalid content revision.');
     const baseline = await this.baseline(input.projectPath);
     const trusted = (baseline.project.contentItems ?? []).find((entry) => entry.id === input.itemId);
@@ -698,7 +685,7 @@ export class ContentPersistenceService {
     // member bytes. Its validated replacement need not manufacture a conflict copy.
     const matchesOwnedRetry = this.failedSaves.has(failedKey) && current.revision === desiredRevision;
     const conflict = current.revision !== input.contentRevision && !matchesOwnedRetry;
-    const timestamp = nextTimestamp(baseline.project, this.now());
+    const timestamp = nextProjectMutationTimestamp(baseline.project.updatedAt, this.now());
     let savedItem: ContentItem;
     let next: ProjectData;
     let writes: ScreenshotTransactionWrite[];
@@ -711,7 +698,7 @@ export class ContentPersistenceService {
           ? {
               ...trusted,
               id: identifier,
-              title: `${trusted.title.slice(0, 484)} — Copy conflict`,
+              title: `${titlePrefix(trusted.title, 484)} — Copy conflict`,
               sourceFilename: `${identifier}.json`,
               imageFilename: `${identifier}.png`,
               originalWidth: prepared.width!,
@@ -730,28 +717,7 @@ export class ContentPersistenceService {
               updatedAt: timestamp,
             };
       next = withMixedInsertion({ ...baseline.project, updatedAt: timestamp }, savedItem);
-      const paths = contentItemRelativePaths(savedItem);
-      writes =
-        savedItem.kind === 'drawing'
-          ? [
-              {
-                relativePath: paths.source!,
-                after: prepared.source!,
-                expectedBefore: screenshotTransactionBaseline(null),
-              },
-              {
-                relativePath: paths.image!,
-                after: prepared.image!,
-                expectedBefore: screenshotTransactionBaseline(null),
-              },
-            ]
-          : [
-              {
-                relativePath: paths.markdown!,
-                after: prepared.markdown!,
-                expectedBefore: screenshotTransactionBaseline(null),
-              },
-            ];
+      writes = contentFileWrites(savedItem, prepared);
     } else {
       savedItem =
         trusted.kind === 'drawing'
@@ -769,28 +735,7 @@ export class ContentPersistenceService {
           entry.id === trusted.id ? savedItem : entry,
         ),
       });
-      const paths = contentItemRelativePaths(trusted);
-      writes =
-        trusted.kind === 'drawing'
-          ? [
-              {
-                relativePath: paths.source!,
-                after: prepared.source!,
-                expectedBefore: screenshotTransactionBaseline(current.source!),
-              },
-              {
-                relativePath: paths.image!,
-                after: prepared.image!,
-                expectedBefore: screenshotTransactionBaseline(current.image!),
-              },
-            ]
-          : [
-              {
-                relativePath: paths.markdown!,
-                after: prepared.markdown!,
-                expectedBefore: screenshotTransactionBaseline(current.markdown!),
-              },
-            ];
+      writes = contentFileWrites(trusted, prepared, current);
     }
     const projectAfter = Buffer.from(JSON.stringify(next, null, 2));
     writes.push({
@@ -873,13 +818,13 @@ export class ContentPersistenceService {
     const identifier = `${source.kind}_${this.randomId()}`;
     if (!/^[a-zA-Z0-9_-]+$/.test(identifier) || identifier.length > 200)
       throw new Error('Could not create a safe duplicate identifier.');
-    const timestamp = nextTimestamp(baseline.project, this.now());
+    const timestamp = nextProjectMutationTimestamp(baseline.project.updatedAt, this.now());
     const duplicate: ContentItem =
       source.kind === 'drawing'
         ? {
             ...source,
             id: identifier,
-            title: `${source.title.slice(0, 495)} copy`,
+            title: `${titlePrefix(source.title, 495)} copy`,
             sourceFilename: `${identifier}.json`,
             imageFilename: `${identifier}.png`,
             includeInExport: true,
@@ -905,28 +850,7 @@ export class ContentPersistenceService {
       duplicate,
       source.id,
     );
-    const paths = contentItemRelativePaths(duplicate);
-    const writes: ScreenshotTransactionWrite[] =
-      duplicate.kind === 'drawing'
-        ? [
-            {
-              relativePath: paths.source!,
-              after: files.source!,
-              expectedBefore: screenshotTransactionBaseline(null),
-            },
-            {
-              relativePath: paths.image!,
-              after: files.image!,
-              expectedBefore: screenshotTransactionBaseline(null),
-            },
-          ]
-        : [
-            {
-              relativePath: paths.markdown!,
-              after: files.markdown!,
-              expectedBefore: screenshotTransactionBaseline(null),
-            },
-          ];
+    const writes = contentFileWrites(duplicate, files);
     writes.push({
       relativePath: 'project.json',
       after: Buffer.from(JSON.stringify(next, null, 2)),
@@ -939,10 +863,7 @@ export class ContentPersistenceService {
     return withWarning(await this.dependencies.snapshot(input.projectPath), warning);
   }
 
-  async delete(input: {
-    projectPath: string;
-    itemId: string;
-  }): Promise<{ snapshot: ProjectSnapshot; undoToken: string }> {
+  async delete(input: Parameters<ContentBridge['deleteContentItem']>[0]): Promise<DeleteContentItemResult> {
     const baseline = await this.baseline(input.projectPath);
     const result = await deleteContentItemToTrash(
       input.projectPath,
