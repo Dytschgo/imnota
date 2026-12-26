@@ -138,6 +138,55 @@ function service(
 }
 
 describe('ProjectSearchService', () => {
+  it('keeps project and sibling results when one sidecar cannot be read, counting it once', async () => {
+    const { workspace } = await fixture();
+    const search = service(workspace, {
+      beforeFileOpen: async (target) => {
+        if (target.endsWith('notes.md'))
+          throw Object.assign(new Error('unreadable sidecar'), { code: 'EACCES' });
+      },
+    });
+    const result = await search.search({ query: 'checkout' });
+    expect(result.results.some((row) => row.kind === 'project')).toBe(true);
+    expect(result.results.some((row) => row.kind === 'drawing')).toBe(true);
+    expect(result.warnings).toEqual([
+      '1 local file was skipped because they were unavailable or exceeded the search limits.',
+    ]);
+  });
+
+  it('positions excerpts in original Korean text after normalization expands it', async () => {
+    const { workspace, projectPath, collectionId } = await fixture();
+    await fs.writeFile(
+      path.join(projectPath, 'collections', collectionId, 'text/notes.md'),
+      '한글'.repeat(120) + ' 바나나',
+    );
+    const result = await service(workspace).search({ query: '바나나' });
+    expect(result.results[0]?.excerpt).toContain('바나나');
+    expect(result.results[0]?.excerpt.length).toBeGreaterThan(10);
+  });
+
+  it.each([1, 2])('finds legacy v%s metadata without modifying its files', async (schemaVersion) => {
+    const { workspace, projectPath } = await fixture();
+    const target = path.join(projectPath, 'project.json');
+    const source = JSON.stringify({
+      schemaVersion,
+      id: 'legacy',
+      name: 'Legacy searchable',
+      description: 'Legacy description',
+      createdAt: '2020-01-01',
+      updatedAt: '2020-01-02',
+      status: 'active',
+      favourite: false,
+      tags: [],
+      screenshots: [],
+    });
+    await fs.writeFile(target, source);
+    const response = await service(workspace).search({ query: 'Legacy searchable' });
+    expect(response.results).toMatchObject([{ kind: 'project', title: 'Legacy searchable' }]);
+    expect(response.warnings).toBeUndefined();
+    expect(await fs.readFile(target, 'utf8')).toBe(source);
+  });
+
   it('searches full Markdown, descriptions, annotations, drawing text, and navigation targets', async () => {
     const { workspace } = await fixture();
     const search = service(workspace);

@@ -156,6 +156,32 @@ it.each(['rename manifest.json', 'flush txn', 'flush .imnota-transactions', 'flu
   },
 );
 
+it.skipIf(process.platform === 'win32')(
+  'flushes an existing transaction root before retrying after a failed first stage',
+  async () => {
+    const root = path.join(await fixture(), 'project');
+    await fs.mkdir(root);
+    for (const [name, source] of Object.entries(before)) await fs.writeFile(path.join(root, name), source);
+    let failed = false;
+    interceptWrites((label) => {
+      if (!failed && label === 'create after-0000.bin') {
+        failed = true;
+        throw new Error('controlled first-stage failure');
+      }
+    });
+    await expect(save(root)).rejects.toThrow('controlled first-stage failure');
+    vi.restoreAllMocks();
+    expect(failed).toBe(true);
+    const steps: string[] = [];
+    interceptWrites((label) => steps.push(label));
+    await save(root);
+    vi.restoreAllMocks();
+    const flushed = steps.indexOf('flush project');
+    expect(flushed).toBeGreaterThan(-1);
+    expect(flushed).toBeLessThan(steps.indexOf('rename a.json'));
+  },
+);
+
 it('does not claim a completed write when a save was rolled back', async () => {
   if (process.platform === 'win32') return; // Node cannot flush a directory on Windows.
   const root = await fixture();

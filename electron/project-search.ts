@@ -11,7 +11,7 @@ import type {
 import { isReservedProjectDirectory } from './content-search.js';
 import { contentItemRelativePaths } from './content-paths.js';
 import { FileReadLimitError, isWithin, readStableRegularFile } from './files.js';
-import { validateProject } from '../src/shared/schema.js';
+import { parseProjectFile } from '../src/shared/schema.js';
 
 export const SEARCH_LIMITS = {
   projects: 200,
@@ -70,7 +70,15 @@ function excerptFor(text: string, tokens: readonly string[]): string {
   if (!clean) return '';
   const folded = normalized(clean);
   const positions = tokens.map((token) => folded.indexOf(token)).filter((position) => position >= 0);
-  const match = positions.length ? Math.min(...positions) : 0;
+  const foldedMatch = positions.length ? Math.min(...positions) : 0;
+  let match = 0;
+  let foldedOffset = 0;
+  for (const character of clean) {
+    const length = normalized(character).length;
+    if (foldedOffset + length > foldedMatch) break;
+    foldedOffset += length;
+    match += character.length;
+  }
   const start = Math.max(0, match - 54);
   const end = Math.min(clean.length, start + 176);
   return `${start > 0 ? '…' : ''}${clean.slice(start, end).trim()}${end < clean.length ? '…' : ''}`;
@@ -121,11 +129,12 @@ async function fileSignature(
     return 'search-budget-exhausted';
   }
   budget.remainingFileOperations -= 1;
-  await assertNoLinks(filePath);
-  const stat = await fs.stat(filePath).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT') return null;
-    throw error;
-  });
+  try {
+    await assertNoLinks(filePath);
+  } catch {
+    return 'unavailable';
+  }
+  const stat = await fs.stat(filePath).catch(() => null);
   return stat?.isFile() ? `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}` : 'missing';
 }
 
@@ -141,8 +150,8 @@ async function readBoundedText(
     return null;
   }
   budget.remainingFileOperations -= 1;
-  await dependencies.assertNoLinks(filePath);
   try {
+    await dependencies.assertNoLinks(filePath);
     const result = await readStableRegularFile(filePath, Math.min(maxBytes, budget.remainingBytes), {
       beforeOpen: dependencies.beforeFileOpen,
       afterOpen: dependencies.afterFileOpen,
@@ -157,7 +166,7 @@ async function readBoundedText(
       return null;
     }
     budget.unreadableFiles += 1;
-    throw error;
+    return null;
   }
 }
 
@@ -278,9 +287,22 @@ export class ProjectSearchService {
           SEARCH_LIMITS.metadataBytes,
         );
         if (!projectSource) continue;
-        const project = validateProject(JSON.parse(projectSource));
+        const project = parseProjectFile(JSON.parse(projectSource));
         if ((scope === 'archived') !== (project.status === 'archived')) continue;
-        indexes.push(await this.indexProject(projectPath, project, budget));
+        if (project.schemaVersion === 1 || project.schemaVersion === 2) {
+          indexes.push({
+            fingerprint: '',
+            truncated: false,
+            documents: [
+              document('project', project.name, project.description, project.name, undefined, {
+                projectPath,
+                projectId: project.id,
+              }),
+            ],
+          });
+        } else {
+          indexes.push(await this.indexProject(projectPath, project as ProjectData, budget));
+        }
       } catch {
         // Corrupt and linked project folders remain available through the explicit Open flow.
         budget.unreadableFiles += 1;

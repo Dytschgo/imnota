@@ -437,6 +437,19 @@ describe('BackupService', () => {
     DURABLE_FILESYSTEM_TIMEOUT,
   );
 
+  it('retains a newly created snapshot and restore safety snapshot after a backwards clock change', async () => {
+    const fixture = await writeProject();
+    const backups = service();
+    preferences = { ...preferences, retentionCount: 1 };
+    clock = new Date('2026-09-15T12:00:00.000Z');
+    const future = await backups.createSnapshot(fixture.projectPath, 'manual');
+    clock = new Date('2026-09-13T12:00:00.000Z');
+    const fresh = await backups.createSnapshot(fixture.projectPath, 'manual');
+    expect((await backups.inspectSnapshot(fresh.snapshotId)).summary.snapshotId).toBe(fresh.snapshotId);
+    const restored = await backups.restoreInPlace(future.snapshotId, fixture.projectPath);
+    expect((await backups.inspectSnapshot(restored.safetySnapshotId)).summary.reason).toBe('safety-restore');
+  });
+
   it('keeps an unregistered copied snapshot readable but never removes it through retention', async () => {
     const fixture = await writeProject();
     preferences = { ...preferences, retentionCount: 1, retentionAgeDays: 3650 };
@@ -828,6 +841,103 @@ describe('BackupService', () => {
     ).toBe('# Current');
     await expect(fs.stat(stage)).rejects.toMatchObject({ code: 'ENOENT' });
     await expect(fs.stat(journal)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it.each(['rollback', 'staged'] as const)(
+    'recovers a %s journal after its final unlink fails',
+    async (phase) => {
+      const fixture = await writeProject();
+      const backups = service();
+      const historical = await backups.createSnapshot(fixture.projectPath, 'manual');
+      const token = 'e'.repeat(32);
+      const stage = path.join(workspace, `.imnota-restore-stage-${token}`);
+      const rollback = path.join(workspace, `.imnota-restore-rollback-${token}`);
+      const journal = path.join(workspace, `.imnota-restore-journal-${token}.json`);
+      await fs.mkdir(stage);
+      await fs.writeFile(
+        path.join(stage, '.imnota-restore-owner.json'),
+        JSON.stringify({ version: 1, token }),
+      );
+      await fs.writeFile(
+        journal,
+        JSON.stringify({
+          version: 1,
+          token,
+          projectDirectory: path.basename(fixture.projectPath),
+          snapshotId: historical.snapshotId,
+          sourceProjectId: fixture.project.id,
+          phase: phase === 'rollback' ? 'original-moved' : 'staged',
+        }),
+      );
+      if (phase === 'rollback') await fs.rename(fixture.projectPath, rollback);
+      const unlink = fs.unlink.bind(fs);
+      const spy = vi.spyOn(fs, 'unlink').mockImplementation(async (target) => {
+        if (target === journal) throw new Error('journal is locked');
+        await unlink(target);
+      });
+      expect((await backups.recoverInterruptedRestores()).join(' ')).toContain('journal is locked');
+      spy.mockRestore();
+      expect((await backups.recoverInterruptedRestores()).join(' ')).not.toContain('needs attention');
+      expect(
+        (
+          await parseProjectFile(
+            JSON.parse(await fs.readFile(path.join(fixture.projectPath, 'project.json'), 'utf8')),
+          )
+        ).id,
+      ).toBe(fixture.project.id);
+      await expect(fs.stat(journal)).rejects.toMatchObject({ code: 'ENOENT' });
+    },
+  );
+
+  it('recovers a staged journal published before its confirmation failed', async () => {
+    const fixture = await writeProject();
+    const backups = service();
+    const historical = await backups.createSnapshot(fixture.projectPath, 'manual');
+    const before = await fs.readFile(path.join(fixture.projectPath, 'project.json'));
+    const open = fs.open.bind(fs);
+    const spy = vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
+      if (String(args[0]).includes('.imnota-restore-journal-') && args[1] === 'r+')
+        throw new Error('journal confirmation failed');
+      return open(...args);
+    });
+    await expect(backups.restoreInPlace(historical.snapshotId, fixture.projectPath)).rejects.toThrow(
+      'journal confirmation failed',
+    );
+    spy.mockRestore();
+    expect((await backups.recoverInterruptedRestores()).join(' ')).not.toContain('needs attention');
+    expect(await fs.readFile(path.join(fixture.projectPath, 'project.json'))).toEqual(before);
+    expect((await fs.readdir(workspace)).some((name) => name.startsWith('.imnota-restore-journal-'))).toBe(
+      false,
+    );
+  });
+
+  it('deduplicates unresolved restore recovery notices', async () => {
+    const backups = service();
+    await fs.writeFile(path.join(workspace, `.imnota-restore-journal-${'e'.repeat(32)}.json`), '{}');
+    for (let index = 0; index < 3; index++) await backups.recoverInterruptedRestores();
+    expect((await backups.listSnapshots()).recoveryMessages).toHaveLength(1);
+  });
+
+  it('cleans a recorded committed restore after later edits without comparing historical hashes', async () => {
+    const fixture = await writeProject();
+    const backups = service();
+    const historical = await backups.createSnapshot(fixture.projectPath, 'manual');
+    const unlink = fs.unlink.bind(fs);
+    const spy = vi.spyOn(fs, 'unlink').mockImplementation(async (target) => {
+      if (String(target).endsWith('.imnota-restore-owner.json')) throw new Error('marker locked');
+      await unlink(target);
+    });
+    const restored = await backups.restoreInPlace(historical.snapshotId, fixture.projectPath);
+    expect(restored.warnings?.join(' ')).toContain('Recovery files were preserved');
+    spy.mockRestore();
+    const target = path.join(fixture.projectPath, 'collections/001-collection/text/note.md');
+    await fs.writeFile(target, '# Later edit');
+    expect((await service().recoverInterruptedRestores()).join(' ')).toContain('completed');
+    expect(await fs.readFile(target, 'utf8')).toBe('# Later edit');
+    await expect(fs.stat(path.join(fixture.projectPath, '.imnota-restore-owner.json'))).rejects.toMatchObject(
+      { code: 'ENOENT' },
+    );
+    expect(await fs.stat(restored.rollbackPath)).toMatchObject({});
   });
 
   it('never replaces an existing empty restore-new directory', async () => {

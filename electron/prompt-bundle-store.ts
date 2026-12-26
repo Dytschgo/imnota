@@ -11,7 +11,7 @@ export const MAX_PROMPT_BUNDLE_PNG_EDGE = 16_384;
 export const MAX_PROMPT_BUNDLE_PNG_PIXELS = 64_000_000;
 export const MAX_PROMPT_BUNDLE_MARKDOWN_CHARACTERS = 2_000_000;
 export const MAX_PROMPT_BUNDLE_MARKDOWN_BYTES = 8_000_000;
-export const MAX_PROMPT_BUNDLE_SOURCE_BYTES = 8_000_000;
+export const MAX_PROMPT_BUNDLE_SOURCE_BYTES = 20_000_000;
 const MAX_TIMESTAMP_ATTEMPTS = 86_400;
 const MAX_OWNERSHIP_RECORD_BYTES = 4_096;
 const MAX_RECOVERY_ENTRIES = 10_000;
@@ -491,9 +491,11 @@ export class PromptBundleStore {
       await assertNoLinks(finalDirectory);
       await assertNoLinks(exportsDirectory);
       if (await fs.stat(finalDirectory).catch(() => null)) continue;
+      let reservationIdentity: Awaited<ReturnType<typeof fs.stat>> | undefined;
       try {
         const reservation = await fs.open(reservationPath, 'wx');
         try {
+          reservationIdentity = await reservation.stat();
           const ownership: PromptBundleOwnershipRecord = {
             kind: OWNERSHIP_RECORD_KIND,
             version: 1,
@@ -509,6 +511,15 @@ export class PromptBundleStore {
         reserved = true;
         break;
       } catch (error) {
+        if (reservationIdentity) {
+          const current = await fs.lstat(reservationPath).catch(() => undefined);
+          if (
+            current?.isFile() &&
+            current.dev === reservationIdentity.dev &&
+            current.ino === reservationIdentity.ino
+          )
+            await fs.unlink(reservationPath).catch(() => undefined);
+        }
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw filesystemFailure(error);
       }
     }

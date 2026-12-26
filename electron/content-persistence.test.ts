@@ -451,9 +451,9 @@ describe('native mixed content persistence', () => {
     });
     expect(await journalFiles(f.failedDirectory)).toEqual(f.failedFiles);
     expect((await fs.readdir(f.journalRoot)).some((name) => name.startsWith('superseded-'))).toBe(false);
-    await expect(recoverScreenshotTransactions(f.projectPath)).rejects.toMatchObject({
-      code: 'baseline-changed',
-    });
+    await expect(recoverScreenshotTransactions(f.projectPath)).resolves.toMatchObject([
+      { candidateAvailable: true },
+    ]);
   });
 
   it('fails closed after restart without the original failed-operation witness', async () => {
@@ -742,6 +742,100 @@ describe('native mixed content persistence', () => {
         },
       }),
     ).rejects.toThrow(/CRC validation/);
+  });
+
+  it('saves and reloads a frame with its child and validates frame references', async () => {
+    const { projectPath, service } = await fixture();
+    const created = await service.create({ projectPath, collectionId: '001-collection', kind: 'drawing' });
+    const itemId = created.project.contentItems![0].id;
+    const loaded = await service.load({ projectPath, itemId });
+    const frame = {
+      id: 'frame',
+      type: 'frame',
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 100,
+      version: 1,
+      name: 'Frame 1',
+    };
+    const child = {
+      id: 'child',
+      type: 'rectangle',
+      x: 10,
+      y: 10,
+      width: 20,
+      height: 20,
+      version: 1,
+      frameId: 'frame',
+    };
+    const scene = (elements: unknown[]) =>
+      JSON.stringify({ type: 'excalidraw', version: 2, elements, appState: {}, files: {} });
+    const source = scene([frame, child]);
+    const saved = await service.save({
+      projectPath,
+      itemId,
+      contentRevision: loaded.contentRevision,
+      source,
+      image: loaded.image!,
+    });
+    expect((await service.load({ projectPath, itemId })).source).toBe(source);
+    for (const elements of [
+      [{ ...frame, name: 42 }, child],
+      [{ ...frame, width: -1 }, child],
+      [frame, { ...child, frameId: 'missing' }],
+      [frame, { ...child, frameId: 'child' }],
+      [frame, { ...child, frameId: 42 }],
+    ]) {
+      await expect(
+        service.save({
+          projectPath,
+          itemId,
+          contentRevision: saved.contentRevision,
+          source: scene(elements),
+          image: loaded.image!,
+        }),
+      ).rejects.toThrow();
+    }
+    expect((await service.load({ projectPath, itemId })).source).toBe(source);
+  });
+
+  it('bounds generated drawing titles for conflict copies and duplicates', async () => {
+    const { projectPath, service } = await fixture();
+    const created = await service.create({ projectPath, collectionId: '001-collection', kind: 'drawing' });
+    const itemId = created.project.contentItems![0].id;
+    const loaded = await service.load({ projectPath, itemId });
+    const title = 'a'.repeat(500);
+    const metadata = created.project;
+    const record = metadata.contentItems![0];
+    if (record.kind === 'drawing') record.title = title;
+    await fs.writeFile(path.join(projectPath, 'project.json'), JSON.stringify(metadata));
+    const saved = await service.save({
+      projectPath,
+      itemId,
+      contentRevision: loaded.contentRevision,
+      source: loaded.source!,
+      image: loaded.image!,
+    });
+    const duplicate = await service.duplicate({ projectPath, itemId });
+    const copy = duplicate.project.contentItems!.find((entry) => entry.id !== itemId)!;
+    expect(copy.kind === 'drawing' && copy.title).toBe('a'.repeat(495) + ' copy');
+    const original = duplicate.project.contentItems!.find((entry) => entry.id === itemId)!;
+    await fs.writeFile(
+      path.join(projectPath, contentItemRelativePaths(original).source!),
+      changedDrawingSource,
+    );
+    const conflict = await service.save({
+      projectPath,
+      itemId,
+      contentRevision: saved.contentRevision,
+      source: loaded.source!,
+      image: { ...changedDrawingImage, filename: loaded.image!.filename },
+    });
+    const conflictItem = conflict.snapshot.project.contentItems!.find(
+      (entry) => entry.id === conflict.itemId,
+    )!;
+    expect(conflictItem.kind === 'drawing' && conflictItem.title).toBe('a'.repeat(484) + ' — Copy conflict');
   });
 
   it('duplicates byte-exact content and deletes/undoes it through a recoverable grant', async () => {

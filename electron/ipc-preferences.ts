@@ -3,6 +3,7 @@ import {
   preferenceSettingsUpdateSchema,
 } from '../src/shared/preference-settings.js';
 import type { PreferenceSettingsUpdate } from '../src/shared/workflow-bridge.js';
+import { toElectronAccelerator } from './capture-global-shortcut.js';
 import { nativePerformanceProfile } from './native-performance.js';
 import { windowsFileClipboardAvailable } from './windows-clipboard.js';
 import {
@@ -25,6 +26,11 @@ export function registerPreferenceIpc(router: IpcRouter, host: IpcHost): void {
     'workflow:preferences:set',
     async (_event, ...args) => {
       const [input] = z.tuple([preferenceSettingsUpdateSchema]).parse(args);
+      const captureBinding = input.shortcuts?.bindings?.['capture.region'];
+      if (captureBinding != null && !toElectronAccelerator(captureBinding))
+        throw new Error(
+          'Capture screen area requires a key supported by the operating system. Choose an ASCII key or a standard function or navigation key.',
+        );
       const next = mergePreferenceSettings(
         host.preferenceSettingsResult.settings,
         input as PreferenceSettingsUpdate,

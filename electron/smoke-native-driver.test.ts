@@ -28,6 +28,21 @@ afterEach(async () => {
 });
 
 describe('native smoke driver', () => {
+  it.each(['Script failed to execute', 'Execution context was destroyed', 'Render frame was disposed'])(
+    'does not report absence when a lookup rejects: %s',
+    async (message) => {
+      const executeJavaScript = vi.fn().mockRejectedValue(new Error(message));
+      const window = { webContents: { executeJavaScript } } as unknown as BrowserWindow;
+      await expect(new NativeUiDriver(window, 200).exists({ text: 'Undo' })).rejects.toThrow(message);
+      expect(executeJavaScript).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('reports absence only after a successful lookup', async () => {
+    const executeJavaScript = vi.fn().mockResolvedValue(null);
+    const window = { webContents: { executeJavaScript } } as unknown as BrowserWindow;
+    await expect(new NativeUiDriver(window, 200).exists({ text: 'Undo' })).resolves.toBe(false);
+  });
   it.each(['hidden', 'missing'])(
     'samples failed-wait target geometry and post-failure event-loop lag: %s',
     async (mode) => {

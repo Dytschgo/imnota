@@ -798,6 +798,15 @@ export async function recoverContentTrashTransactions(
     const loaded = await loadManifestOrQuarantine(project, token, operations);
     if (!loaded) continue;
     let { manifest } = loaded;
+    if (manifest.phase === 'deleted') {
+      results.push({
+        undoToken: token,
+        itemId: manifest.item.id,
+        status: 'deletion-committed',
+        undoAvailable: true,
+      });
+      continue;
+    }
     const metadataPath = path.join(project, 'project.json');
     const metadata = await readOptional(metadataPath, MAX_PROJECT_BYTES);
     if (!metadata) throw new ContentTrashError('invalid-project', 'project.json is missing.', token);
@@ -849,8 +858,7 @@ export async function recoverContentTrashTransactions(
       manifest = await setPhase(loaded.directory, manifest, 'deleted', operations);
     } else {
       await removeOwnContent(project, loaded.directory, manifest, operations);
-      if (manifest.phase !== 'deleted')
-        manifest = await setPhase(loaded.directory, manifest, 'deleted', operations);
+      manifest = await setPhase(loaded.directory, manifest, 'deleted', operations);
     }
     results.push({
       undoToken: token,

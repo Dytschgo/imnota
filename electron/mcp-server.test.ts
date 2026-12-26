@@ -1683,3 +1683,37 @@ describe('MCP wire protocol for prepared data', () => {
     expect(JSON.stringify(response).length).toBeLessThan(1000);
   });
 });
+
+it('refreshes a private search index between calls after saved text changes', async () => {
+  const root = await workspace();
+  const projectPath = await writeProject(root, projectData());
+  const search = toolsFor(root).find((tool) => tool.name === 'search_saved_text')!;
+  const first = (await search.handle({ query: 'Full notes markdown' })) as { results: unknown[] };
+  expect(first.results).toHaveLength(1);
+  await fs.writeFile(
+    path.join(projectPath, 'collections/001-collection/text/notes.md'),
+    'Updated saved text',
+  );
+  const updated = (await search.handle({ query: 'Updated saved text' })) as { results: unknown[] };
+  expect(updated.results).toHaveLength(1);
+  const removed = (await search.handle({ query: 'Full notes markdown' })) as { results: unknown[] };
+  expect(removed.results).toHaveLength(0);
+});
+
+it('closes active client connections when local agent access stops', async () => {
+  const server = new LocalMcpServer({
+    enabled: () => true,
+    workspacePath: () => null,
+    appVersion: () => 'test',
+  });
+  let closed!: () => void;
+  const close = vi.fn((done: () => void) => {
+    closed = done;
+  });
+  const closeAllConnections = vi.fn(() => closed());
+  Reflect.set(server, 'http', { close, closeAllConnections });
+  const stopped = server.stop();
+  expect(close).toHaveBeenCalledOnce();
+  expect(closeAllConnections).toHaveBeenCalledOnce();
+  await stopped;
+});

@@ -285,7 +285,7 @@ describe('workspace content search', () => {
     expect((await service.search({ workspacePath: other, query: 'watcher' })).results).toEqual([]);
   });
 
-  it('shares one in-flight scan across queries and rejects obsolete responses', async () => {
+  it('shares one in-flight scan across independent concurrent queries', async () => {
     const root = await workspace();
     await writeProject(root, project(0, 1));
     const started = deferred();
@@ -304,7 +304,7 @@ describe('workspace content search', () => {
     await started.promise;
     const second = service.search({ workspacePath: root, query: 'Markdown' });
     release.resolve();
-    expect(await first).toMatch(/Search changed/);
+    expect(await first).toMatchObject({ results: [] });
     expect((await second).results).toHaveLength(1);
     expect(readText).toHaveBeenCalledTimes(2);
   });

@@ -318,7 +318,7 @@ describe('CaptureService', () => {
   });
 
   it('rejects a huge union before allocating an oversized output bitmap', () => {
-    expect(
+    expect(() =>
       captureCompositePlan(
         [
           {
@@ -333,6 +333,44 @@ describe('CaptureService', () => {
         ],
         { x: 0, y: 0, width: 12_000, height: 6_000 },
       ),
-    ).toBeNull();
+    ).toThrow(/too large/);
   });
+});
+
+it('preserves native crop pixels at a half-pixel selection origin', () => {
+  const capture = {
+    display: { id: 1, bounds: { x: -1280, y: 0, width: 1280, height: 720 }, scaleFactor: 1.5 },
+    imageSize: { width: 1920, height: 1080 },
+    png: Buffer.from('source'),
+  };
+  const plan = captureCompositePlan([capture], { x: -1179, y: 101, width: 200, height: 100 });
+  expect(plan).toMatchObject({
+    width: 301,
+    height: 151,
+    parts: [{ source: { width: 301, height: 151 }, destination: { x: 0, y: 0, width: 301, height: 151 } }],
+  });
+});
+
+it('reports an oversized multi-display selection as unsupported, not empty', () => {
+  const captures = [
+    {
+      display: { id: 1, bounds: { x: 0, y: 0, width: 1728, height: 1117 }, scaleFactor: 2 },
+      imageSize: { width: 3456, height: 2234 },
+      png: Buffer.from('a'),
+    },
+    ...[2, 3].map((id) => ({
+      display: { id, bounds: { x: 1728 + (id - 2) * 3440, y: 0, width: 3440, height: 1440 }, scaleFactor: 1 },
+      imageSize: { width: 3440, height: 1440 },
+      png: Buffer.from('b'),
+    })),
+  ];
+  const service = new CaptureService({
+    physicalDisplaySize: () => ({ width: 1, height: 1 }),
+    getSources: async () => [],
+    createImage: vi.fn(),
+    createBitmapImage: vi.fn(),
+  });
+  expect(() => service.compose(captures, { x: 0, y: 0, width: 8608, height: 100 })).toThrow(
+    expect.objectContaining({ kind: 'sources-unavailable', message: expect.stringContaining('too large') }),
+  );
 });

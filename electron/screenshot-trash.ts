@@ -75,7 +75,7 @@ export interface UndoScreenshotResult {
 export interface ScreenshotTrashRecoveryResult {
   undoToken: string;
   screenshotId: string;
-  status: 'baseline-restored' | 'deletion-committed' | 'undo-committed';
+  status: 'baseline-restored' | 'deletion-committed' | 'undo-committed' | 'recovery-pending';
   undoAvailable: boolean;
   cleanup?: 'complete' | 'pending';
   warning?: string;
@@ -1122,11 +1122,16 @@ export async function recoverScreenshotTrashTransactions(
         continue;
       }
       if (currentProject.screenshots.some((item) => item.id === manifest.screenshot.id)) {
-        throw new ScreenshotTrashError(
-          'baseline-changed',
-          'An interrupted Undo collided with a later screenshot record; all backups were preserved.',
-          token,
-        );
+        results.push({
+          undoToken: token,
+          screenshotId: manifest.screenshot.id,
+          status: 'recovery-pending',
+          undoAvailable: false,
+          cleanup: 'pending',
+          warning:
+            'An interrupted Undo collided with a later screenshot record; all backups were preserved. Reload and compare before retrying.',
+        });
+        continue;
       }
       await restoreDeletedState(root, directory, manifest, operations);
       manifest = await setPhase(directory, manifest, 'deleted', operations);

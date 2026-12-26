@@ -236,6 +236,7 @@ export class ProjectWatchManager {
     let committedRevision: string | undefined;
     try {
       await this.dependencies.saveProject(state.projectPath, project);
+      committedRevision = state.selfFileRevisions.get('project.json') ?? undefined;
     } catch (error) {
       // Only this metadata file's commit can complete this CAS. Sidecar/journal commits
       // cannot authorize it, and a readback alone must never bless external bytes.
@@ -259,13 +260,13 @@ export class ProjectWatchManager {
         `${warning.message} Committed project details could not be confirmed: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+    if (saved.projectRevision !== committedRevision)
+      throw new NativeWorkflowError(
+        'project-changed',
+        `${warning ? warning.message + ' ' : ''}The project changed again on disk. Review and reload it before saving metadata.`,
+        true,
+      );
     if (warning) {
-      if (saved.projectRevision !== committedRevision)
-        throw new NativeWorkflowError(
-          'project-changed',
-          `${warning.message} The project changed again on disk. Review and reload it before saving metadata.`,
-          true,
-        );
       saved.snapshot = {
         ...saved.snapshot,
         warnings: [...(saved.snapshot.warnings ?? []), warning.message],

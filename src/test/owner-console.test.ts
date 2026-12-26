@@ -150,8 +150,7 @@ describe('owner console browser behavior', () => {
     const controller = mount(fetchMock);
     controller?.showLogin();
     resolveSession(response({ authenticated: true, csrfToken: 'csrf' }));
-    await Promise.resolve();
-    await Promise.resolve();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
     expect(document.querySelector('[data-dashboard]')?.hasAttribute('hidden')).toBe(true);
 
     mount(standardFetch());
@@ -217,6 +216,7 @@ describe('owner console browser behavior', () => {
 
     await screen.findByText(unsafeTitle);
     expect(screen.getByText('Service data unavailable')).toBeInTheDocument();
+    expect(document.querySelector('[data-overview-status] .status-rail')).toHaveClass('is-warning');
     expect(fetchMock.mock.calls.map(([path]) => String(path))).toContain('/api/owner/pairings');
 
     fireEvent.click(document.querySelector<HTMLButtonElement>('.table-link')!);
@@ -341,4 +341,45 @@ describe('owner console browser behavior', () => {
     await waitFor(() => expect(document.querySelector('[data-login]')?.hasAttribute('hidden')).toBe(false));
     expect(document.querySelector('[data-dashboard]')?.hasAttribute('hidden')).toBe(true);
   });
+});
+
+it('uses singular retention units for the default cleanup policy', async () => {
+  const fallback = standardFetch();
+  mount(
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === '/api/owner/overview'
+        ? response({ ...overview(), retention: { cleanupIntervalMs: 3_600_000, cleanupGraceMs: 86_400_000 } })
+        : fallback(input, init),
+    ),
+  );
+  await screen.findByText(unsafeTitle);
+  expect(document.querySelector('[data-storage-detail]')).toHaveTextContent('every 1 hour.');
+  expect(document.querySelector('[data-storage-detail]')).toHaveTextContent('a 1 day grace period.');
+});
+it('keeps a refresh current when Load more is clicked before it completes', async () => {
+  let resolveOverview!: (value: Response) => void;
+  const pending: { response?: Promise<Response> } = {};
+  const fallback = standardFetch();
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (path === '/api/owner/overview' && pending.response) return pending.response;
+    if (path.startsWith('/api/owner/shares?')) return response({ shares: [share()], nextCursor: 'next' });
+    return fallback(input, init);
+  });
+  mount(fetchMock);
+  await screen.findByText(unsafeTitle);
+  fireEvent.click(screen.getByRole('button', { name: 'Shares' }));
+  const more = await screen.findByRole('button', { name: 'Load more' });
+  const refresh = screen.getByRole('button', { name: 'Refresh' });
+  await waitFor(() => expect(refresh).not.toBeDisabled());
+  pending.response = new Promise((resolve) => {
+    resolveOverview = resolve;
+  });
+  fireEvent.click(refresh);
+  expect(refresh).toBeDisabled();
+  fireEvent.click(more);
+  resolveOverview(response(overview()));
+  await waitFor(() => expect(refresh).not.toBeDisabled());
+  expect(document.querySelector('[data-dashboard]')).toHaveAttribute('aria-busy', 'false');
+  expect(fetchMock.mock.calls.some(([url]) => String(url).includes('cursor='))).toBe(false);
 });

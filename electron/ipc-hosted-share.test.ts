@@ -128,7 +128,7 @@ function shareHarness() {
   }));
   registerHostedShareIpc(router, {
     promptBundleWorkflow: { read },
-    hostedShareClient: { create, revoke },
+    hostedShareClient: { create, revoke, cancel: vi.fn() },
   } as unknown as IpcHost);
   const event = {} as IpcMainInvokeEvent;
   return {
@@ -216,4 +216,22 @@ it('runs a repeated upload only after the earlier attempt settles, and drains ac
   expect(await revocation).toMatchObject({ ok: true });
   await drain;
   expect(drained).toBe(true);
+});
+
+it('cancels a create waiting behind a revocation before it can upload', async () => {
+  const { call, create, revoke, finishRevoke, request } = shareHarness();
+  const revoking = call('workflow:hosted-share:revoke', { id: 'share' });
+  await vi.waitFor(() => expect(revoke).toHaveBeenCalledOnce());
+  const input = request('123e4567-e89b-42d3-a456-426614174013');
+  const creating = call('workflow:hosted-share:create', input);
+  await nextTurn();
+  expect(await call('workflow:hosted-share:cancel', { requestId: input.requestId })).toMatchObject({
+    ok: true,
+  });
+  finishRevoke();
+  await revoking;
+  // Drain a mistakenly started upload so a broken guard cannot hang the test.
+  await nextTurn();
+  expect(create).not.toHaveBeenCalled();
+  expect(await creating).toMatchObject({ ok: false, error: { code: 'session-cancelled', retryable: true } });
 });

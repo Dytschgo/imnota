@@ -857,3 +857,74 @@ describe('prompt PNG structural messages', () => {
       ).not.toThrow();
   });
 });
+
+it('exports drawing sources between the old 8 MB cap and the saved 20 MB cap', async () => {
+  const input = await fixture();
+  const store = promptStore();
+  const session = await store.startSession({
+    ...startInput(input, 'Large drawing'),
+    bundles: [{ bundleNumber: 1, hasImage: false, width: 0, height: 0 }],
+  });
+  await expect(
+    store.commitBundle({
+      sessionId: session.sessionId,
+      bundleNumber: 1,
+      markdown: '# Too large',
+      sourceAssets: [{ filename: 'drawing.json', source: 'é'.repeat(10_000_001) }],
+    }),
+  ).rejects.toThrow(/too large/);
+  const source = JSON.stringify({ type: 'excalidraw', padding: 'é'.repeat(4_500_000) });
+  await store.commitBundle({
+    sessionId: session.sessionId,
+    bundleNumber: 1,
+    markdown: '# Drawing',
+    sourceAssets: [{ filename: 'drawing.json', source }],
+  });
+  const result = await store.finishSession(session.sessionId);
+  expect(await fs.readFile(path.join(result.folderPath!, 'sources', 'drawing.json'), 'utf8')).toBe(source);
+});
+it('removes only its newly created reservation when writing the ownership record fails', async () => {
+  const input = await fixture();
+  const open = fs.open.bind(fs);
+  const spy = vi.spyOn(fs, 'open').mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+    const handle = await open(...args);
+    if (String(args[0]).endsWith('.reservation'))
+      vi.spyOn(handle, 'writeFile').mockRejectedValue(
+        Object.assign(new Error('disk full'), { code: 'ENOSPC' }),
+      );
+    return handle;
+  });
+  try {
+    await expect(promptStore().startSession(startInput(input, 'Reservation'))).rejects.toThrow();
+    const entries = await fs.readdir(
+      path.join(input.projectPath, 'collections', input.collectionId, 'exports'),
+    );
+    expect(entries.filter((name) => name.endsWith('.reservation'))).toEqual([]);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it('preserves a reservation replaced by another file after its own write fails', async () => {
+  const input = await fixture();
+  const open = fs.open.bind(fs);
+  let reservationPath = '';
+  const spy = vi.spyOn(fs, 'open').mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+    const handle = await open(...args);
+    if (String(args[0]).endsWith('.reservation')) {
+      reservationPath = String(args[0]);
+      vi.spyOn(handle, 'writeFile').mockImplementation(async () => {
+        await fs.rename(reservationPath, reservationPath + '.original');
+        await fs.writeFile(reservationPath, 'foreign reservation');
+        throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+      });
+    }
+    return handle;
+  });
+  try {
+    await expect(promptStore().startSession(startInput(input, 'Reservation replacement'))).rejects.toThrow();
+    expect(await fs.readFile(reservationPath, 'utf8')).toBe('foreign reservation');
+  } finally {
+    spy.mockRestore();
+  }
+});

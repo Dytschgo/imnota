@@ -315,7 +315,7 @@ describe('HostedShareClient request boundary', () => {
     const { root } = await fixture();
     const transport = vi.fn();
     const guarded = new HostedShareClient(root, async () => undefined, transport);
-    vi.spyOn(fs, 'writeFile').mockRejectedValueOnce(new Error('disk /private/path token=secret'));
+    vi.spyOn(fs, 'open').mockRejectedValueOnce(new Error('disk /private/path token=secret'));
 
     await expect(guarded.create(upload(), artifacts())).rejects.toMatchObject({
       code: 'io-failure',
@@ -885,4 +885,88 @@ it('marks invalid input and failed automatic pairing as uncommitted so a correct
     details: { requestMayHaveCommitted: false },
   });
   await expect(client.create(upload(), artifacts())).resolves.toMatchObject({ id: firstShare });
+});
+
+it('keeps history accessible when expired capability cleanup cannot be saved', async () => {
+  const { root, client } = await fixture();
+  await seedHistory(root);
+  await fs.writeFile(
+    path.join(root, 'hosted-share-pending.json'),
+    JSON.stringify({
+      [firstRequest]: {
+        requestId: firstRequest,
+        pairingToken: 'a'.repeat(43),
+        createdAt: '2020-01-01T00:00:00.000Z',
+        deadlineAt: '2020-01-02T00:00:00.000Z',
+      },
+    }),
+  );
+  const rename = fs.rename.bind(fs);
+  vi.spyOn(fs, 'rename').mockImplementation(async (source, target) => {
+    if (String(target).endsWith('hosted-share-pending.json'))
+      throw Object.assign(new Error('locked'), { code: 'EBUSY' });
+    return rename(source, target);
+  });
+  const result = await client.list();
+  expect(result.records.map((record) => record.id)).toEqual([firstShare]);
+  expect(result.recoveryWarnings).toHaveLength(1);
+  expect(result.recoveryWarnings[0].message).toMatch(/save local hosted-share data/);
+});
+it('preserves revocation when the same pending receipt is recovered again', async () => {
+  const { root, client } = await fixture();
+  const revokedAt = '2026-01-02T00:00:00.000Z';
+  await fs.writeFile(path.join(root, 'hosted-shares.json'), JSON.stringify([{ ...receipt(), revokedAt }]));
+  await fs.writeFile(
+    path.join(root, 'hosted-share-pending.json'),
+    JSON.stringify({ [firstRequest]: { requestId: firstRequest, pairingToken: 'a'.repeat(43) } }),
+  );
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => json(receipt())),
+  );
+  expect((await client.list()).records[0].revokedAt).toBe(revokedAt);
+});
+it('flushes private token candidates and their parent before reporting success', async () => {
+  const { root, client } = await fixture();
+  const open = fs.open.bind(fs);
+  const syncs: string[] = [];
+  vi.spyOn(fs, 'open').mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+    const handle = await open(...args);
+    const sync = handle.sync.bind(handle);
+    vi.spyOn(handle, 'sync').mockImplementation(async () => {
+      syncs.push(String(args[0]));
+      await sync();
+    });
+    return handle;
+  });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => json(receipt(), 201)),
+  );
+  await client.create(upload(), artifacts());
+  expect(syncs.some((target) => target.includes('hosted-shares.json'))).toBe(true);
+  if (process.platform !== 'win32') expect(syncs).toContain(await fs.realpath(root));
+  if (process.platform !== 'win32')
+    expect((await fs.stat(path.join(root, 'hosted-shares.json'))).mode & 0o777).toBe(0o600);
+});
+
+it('retries transient Windows replacement locks without losing private tokens', async () => {
+  const { root, client } = await fixture();
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+  const rename = fs.rename.bind(fs);
+  let attempts = 0;
+  vi.spyOn(fs, 'rename').mockImplementation(async (source, target) => {
+    if (String(target).endsWith('hosted-shares.json') && ++attempts === 1)
+      throw Object.assign(new Error('temporarily locked'), { code: 'EPERM' });
+    return rename(source, target);
+  });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => json(receipt(), 201)),
+  );
+  await expect(client.create(upload(), artifacts())).resolves.toMatchObject({ id: firstShare });
+  expect(attempts).toBe(2);
+  expect(
+    JSON.parse(await fs.readFile(path.join(root, 'hosted-shares.json'), 'utf8'))[0].managementToken,
+  ).toBe(receipt().managementToken);
 });

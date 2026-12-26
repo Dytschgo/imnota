@@ -69,7 +69,7 @@ export async function readStableRegularFileBytes(
   const maximum = BigInt(maximumBytes);
   await assertNoLinks(target);
   await hooks.beforeOpen?.(target);
-  const noFollow = process.platform === 'win32' ? 0 : fsConstants.O_NOFOLLOW;
+  const noFollow = process.platform === 'win32' ? 0 : fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK;
   const handle = await fs
     .open(target, fsConstants.O_RDONLY | noFollow)
     .catch((error: NodeJS.ErrnoException) => {
@@ -204,11 +204,12 @@ export async function atomicWrite(
   // Synchronous notification after rename, before any cleanup or durability await.
   // A notification failure is a committed-write warning; it cannot undo the rename.
   committed?: () => void,
+  mode?: number,
 ): Promise<void> {
   const key = path.resolve(filePath);
   const operation = (writes.get(key) ?? Promise.resolve())
     .catch(() => undefined)
-    .then(() => writeFileAtomically(key, content, !!captureIdentity, verification, committed));
+    .then(() => writeFileAtomically(key, content, !!captureIdentity, verification, committed, mode));
   writes.set(key, operation);
   try {
     const identity = await operation;
@@ -224,6 +225,7 @@ async function writeFileAtomically(
   captureIdentity: boolean,
   verification?: AtomicWriteVerification,
   committed?: () => void,
+  mode?: number,
 ): Promise<WrittenFileEvidence | undefined> {
   await assertNoLinks(filePath);
   await verification?.beforeWrite?.(filePath, content);
@@ -233,7 +235,7 @@ async function writeFileAtomically(
   try {
     // Flush the candidate before it replaces the destination. Without this a power loss
     // shortly after the rename can leave an empty or truncated file under the final name.
-    const handle = await fs.open(temporary, 'wx');
+    const handle = await fs.open(temporary, 'wx', mode);
     try {
       let sha256: string | undefined;
       if (captureIdentity) {

@@ -154,7 +154,9 @@ export class TemporaryFileHandoffStore {
           }),
       );
       return root;
-    })();
+    })().finally(() => {
+      this.preparedRoot = undefined;
+    });
     return this.preparedRoot;
   }
 
