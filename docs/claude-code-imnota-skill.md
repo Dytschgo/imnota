@@ -15,7 +15,7 @@ Call the Imnota MCP tools instead of guessing from chat images or asking the use
 4. Use `list_new_since` to find newer feedback; read each with `get_bundle`. When `more` is true, repeat the same query with `nextCursor` as `cursor` until all pages are read, then advance `since` to the newest handled `preparedAt`. If a cursor becomes unavailable, restart and deduplicate ids. Filename timestamps are not a durable event stream: overlap polling times and deduplicate ids across concurrent writes or clock changes.
 5. Use `search_saved_text` for saved titles, descriptions, and Markdown. It does not read pixels.
 
-If `get_latest_bundle` returns `bundle not prepared`, tell the user to use **Copy Bundle** in Imnota first. Do not invent export contents.
+If `get_latest_bundle` returns `bundle not prepared`, tell the user to open **Bundles** in Imnota and copy a bundle first. Do not invent export contents.
 
 When choosing among discovered exports or checking payload size, call `inspect_bundle` with its id first. Use `get_bundle` when the contents are needed; inspection reports sizes, not verified content or freshness.
 

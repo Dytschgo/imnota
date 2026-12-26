@@ -70,7 +70,7 @@ For manual installation, download a release artifact for your platform, or build
 
 ```bash
 corepack enable
-corepack pnpm install
+corepack pnpm install --frozen-lockfile
 corepack pnpm package:win   # Windows
 corepack pnpm package:mac   # macOS
 corepack pnpm package:linux # Linux
@@ -82,7 +82,7 @@ Requirements: Node.js 22.13+, Corepack and a platform-supported Electron environ
 
 ```bash
 corepack enable
-corepack pnpm install
+corepack pnpm install --frozen-lockfile
 corepack pnpm dev
 ```
 
@@ -90,7 +90,9 @@ The development launcher removes an inherited `ELECTRON_RUN_AS_NODE` value from 
 
 Stable [v0.4.0](https://github.com/Dytschgo/imnota/releases/tag/v0.4.0) is the default download. Nightly builds are opt-in previews of reviewed main commits; see [nightly build instructions](docs/nightly-builds.md) for the current channel and publication process. See the [dependency migration record](docs/history/dependency-migration-plan-20260916.md) for the completed migration evidence and the [current implementation status](docs/implementation-plan.md) for remaining manual QA.
 
-Quality checks:
+For [local edits](docs/development.md#testing-local-changes), start with `corepack pnpm test:quick`, then `corepack pnpm test:changed`.
+
+Full checks
 
 ```bash
 corepack pnpm typecheck

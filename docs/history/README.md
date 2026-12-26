@@ -2,6 +2,8 @@
 
 These execution records are retained for provenance and review context. They are not current requirements. For current status, use the [documentation map](../README.md) and [implementation status](../implementation-plan.md).
 
+The [original test inventory](pr-test-inventory.md) records the platform-routing baseline.
+
 | File                                                                           | Former root-level name                   | Purpose                                                      | Delivery evidence                                             |
 | ------------------------------------------------------------------------------ | ---------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------- |
 | [dependency-migration-plan-20260916.md](dependency-migration-plan-20260916.md) | `Dependency-Migration-Plan.md`           | Dependency migration sequence and release evidence.          | PRs #59–#66 and the 0.2.7 nightly are recorded in the file.   |

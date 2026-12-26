@@ -35,7 +35,7 @@ Acceptance: a project containing text -> drawing -> screenshot -> text survives 
 
 ### Decision: on-device OCR stays export-scoped
 
-Copy Bundle includes recognised text when enabled and the operating system provides a local OCR engine. Recognition runs only while creating that Markdown, reads only the pixels being exported, and does not persist recognised text in the project. Unsupported platforms, redacted screenshots, failures and the export-wide time budget simply omit the section while the export still succeeds. This is not a commitment to an OCR suite, background indexing, cloud recognition or a new product surface.
+Bundle Markdown includes recognised text when enabled and the operating system provides a local OCR engine. Recognition runs only while creating that Markdown, reads only the pixels being exported, and does not persist recognised text in the project. Unsupported platforms, redacted screenshots, failures and the export-wide time budget simply omit the section while the export still succeeds. This is not a commitment to an OCR suite, background indexing, cloud recognition or a new product surface.
 
 ### 2. Validate the existing import-to-copy workflow
 

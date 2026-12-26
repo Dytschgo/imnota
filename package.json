@@ -28,6 +28,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run && node --test \"scripts/*.test.mjs\"",
+    "test:changed": "node scripts/test-changed.mjs",
+    "test:quick": "node scripts/test-changed.mjs --quick",
     "test:visual": "node scripts/visual-regression.mjs",
     "test:share-contract": "vitest run --config vitest.share.config.ts",
     "test:watch": "vitest",

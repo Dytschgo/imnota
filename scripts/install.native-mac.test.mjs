@@ -54,6 +54,7 @@ const macosTools = [
   '/usr/bin/sw_vers',
   '/usr/bin/tr',
   '/usr/bin/uname',
+  '/usr/bin/xcrun',
   '/usr/bin/zipinfo',
   '/usr/libexec/PlistBuddy',
 ];
@@ -61,7 +62,7 @@ const macosTools = [
 // Transport and GUI launch are substituted without production fixture hooks.
 // All extraction, plist/signature/architecture checks and filesystem operations
 // are native. After the final signature check, fake open replaces the fixture's
-// executable with /bin/sleep named Imnota and starts it from the installed path.
+// executable with a local test process named Imnota and starts it from the installed path.
 // pgrep/ps are real; Electron/GUI health is simulated. Deadlines run on real
 // time except for the expected-timeout faults below.
 //
@@ -115,7 +116,9 @@ const common =
 start_fixture_process() {
   local bundle=$1 duration=$2
   # Substitute only after the production installed-signature check has passed.
-  command /bin/cp /bin/sleep "$bundle/Contents/MacOS/Imnota" || return 1
+  local target="$bundle/Contents/MacOS/Imnota"
+  command /bin/cp "$FIXTURE_EXECUTABLE" "$target.fixture" || return 1
+  command /bin/mv -f "$target.fixture" "$target" || return 1
   "$bundle/Contents/MacOS/Imnota" "$duration" >/dev/null 2>&1 &
   fixture_pid=$!
   printf '%s\n' "$fixture_pid" >> "$FIXTURE_ROOT/processes"
@@ -258,6 +261,32 @@ function command(executable, args) {
   const result = spawnSync(executable, args, { encoding: 'utf8', timeout: 120000 });
   assert.equal(result.status, 0, `${executable}: ${result.error ?? ''}\n${result.stdout}\n${result.stderr}`);
   return result.stdout;
+}
+
+// A copied system /bin/sleep can be killed at launch on macOS 27. Build a
+// disposable process once and keep real PID, executable-path and quit checks.
+let fixtureExecutable;
+function buildFixtureExecutable(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'imnota-native-process-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const source = path.join(root, 'fixture.c');
+  const executable = path.join(root, 'fixture');
+  fs.writeFileSync(
+    source,
+    `#include <string.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+  if (argc != 2) return 2;
+  if (!strcmp(argv[1], "0")) return 0;
+  if (strcmp(argv[1], "120")) return 2;
+  sleep(120);
+  return 0;
+}
+`,
+  );
+  command('/usr/bin/xcrun', ['--sdk', 'macosx', 'clang', source, '-o', executable]);
+  command(executable, ['0']);
+  return executable;
 }
 
 let archiveDigest;
@@ -414,6 +443,7 @@ function environment(f, fault, kind) {
     TMPDIR: path.join(f.root, 'tmp'),
     IMNOTA_RELEASE_TAG: release.tag,
     FIXTURE_ROOT: f.root,
+    FIXTURE_EXECUTABLE: fixtureExecutable,
     FIXTURE_ARCHIVE: path.resolve(archive),
     FIXTURE_RELEASE: release.url,
     FIXTURE_ARCHIVE_NAME: archiveName,
@@ -517,6 +547,7 @@ test(
       1,
       'Close Imnota before native transaction tests; fixtures must never quit a personal app',
     );
+    fixtureExecutable = buildFixtureExecutable(t);
     for (const kind of ['install', 'update']) {
       await t.test(
         `${kind}: scratch/repeat installs retire identified backups and preserve look-alikes`,

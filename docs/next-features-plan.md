@@ -2,7 +2,11 @@
 
 Status: proposal, drafted 2026-09-26 against v0.3.0. This plan does not authorize implementation. Each feature needs its own scope decision, and items marked **roadmap decision** also need an entry in the [product roadmap](product-roadmap.md) before work starts, because they add a new product surface or an outward-facing action (see [AGENTS.md](../AGENTS.md#scope-and-safety)).
 
-The eight features extend the existing workflow rather than replace it:
+## Current scope
+
+The [0.5.0 candidate](../CHANGELOG.md#050) includes optional quick-capture cards on Windows and macOS, plus handoff of a saved bundle. The original proposals below include broader variants. Check the [user guide](user-guide.md) for available actions. Scrolling capture, browser integration, issue creation, clips and automatic redaction remain proposals.
+
+## Original sequence
 
 ```text
 Capture (region, window, display, scrolling, clip) -> redact -> explain -> hand off (copy, agent, issue, link)

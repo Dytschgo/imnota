@@ -14,6 +14,9 @@ Start here when you need to understand the repository. `AGENTS.md` is the bindin
 - [Nightly verification audit](nightly-verification-audit.md), [visual regression](visual-regression.md) and [verification timing](verification-timing.md) — evidence, visuals and test-loop history.
 - [Clipboard receiver matrix](clipboard-receiver-matrix.md) and [clipboard compatibility plan](clipboard-images-plan.md) — receiver acceptance and fallback results.
 - [Export failures](export-failures.md) — how bundle export can fail, what users see, and how failures are reduced and tested.
+- [Agent access](agent-access.md) — local MCP setup and examples for [Claude Code](claude-code-imnota-skill.md) and [Cursor](cursor-imnota-rule.md).
+- [Feedback delivery contract](feedback-delivery-contract.md) — verify a reported outcome against the reviewed build.
+- [Artwork sources](whats-new-artwork.md) and [backdrop prompts](generic-backdrop-prompts.md) — bundled asset provenance.
 - [User-feedback protocol](user-feedback-protocol.md) — consented manual sessions and evidence boundaries.
 - [Test coverage map](pr-test-coverage.md), [CI routing](ci-routing.md) and [CI artifacts](ci-artifacts.md) — automated check ownership and classification.
 - [Property tests](property-testing.md) — reproducible generated cases, known findings and diagnostic application coverage.
@@ -33,6 +36,8 @@ Start here when you need to understand the repository. `AGENTS.md` is the bindin
 - [Windows copy comparison](windows-copy-comparison.md) — manual verification worksheet for the current clipboard/capture changes.
 
 ## Historical evidence
+
+- [Original test inventory](history/pr-test-inventory.md) — per-file timings when platform selection was introduced.
 
 - [History index](history/README.md) — finished execution plans, dated reviews and superseded proposals moved out of the documentation root.
 - [Early feature verification](history/next-features-verification.md), [cache experiment](history/build-cache-experiment.md) and [superseded recovery plan](history/recovery-unification-plan.md) — dated evidence and design context, not current behavior or new work orders.

@@ -2,6 +2,13 @@
 
 ## 0.5.0
 
+- Retry a failed screenshot save after a refresh. Restoring a project now ignores late results from the previous save.
+- Copy Markdown checks for changes again before writing to the clipboard.
+- Saving is faster on macOS. An import interrupted by a crash can be restored or discarded when the project opens.
+- Imnota notices a project file changed by another app just after the project opens.
+- A save that fails while it is being prepared no longer leaves recovery data that can stop the project from opening later.
+- Images over 268 million pixels are refused with an explanation before they are opened.
+
 - Keep optional quick-capture cards on Windows and macOS to annotate, copy, drag or add a capture to a chosen collection. Cards are off by default and last only for the running session; Linux continues to use Import or Paste.
 - Pair screenshots as Current / Expected or Before / After, with annotated previews and comparison roles in exported Markdown and PNG bundles.
 - Pin projects in the sidebar, duplicate a project from its Library row, and find archived collections in the Archived view.
@@ -10,7 +17,9 @@
 - Hand off an exact saved bundle to a local agent, with optional Terminal or Cursor routes. Agents can discover and read saved bundles through the optional MCP connection; access remains off by default, and Imnota does not run a hosted model or confirm that a receiving agent accepted the handoff.
 - Optionally record and edit screenshot source info for exports. Recording is off by default; existing source records remain local unless explicitly shared.
 - Open **Settings → What’s new** to see illustrated highlights for quick capture, screenshot comparison and agent handoff, or replay the release dialog.
-- Bundle creation uses compact rows with progress and cancellation feedback. Export failures identify a recovery step and clear busy cards; Markdown-only copies can reuse a finalized bundle.
+- Bundles can prepare images in the background. When you copy a bundle, Imnota checks the saved content and reuses matching files.
+- The Bundles dialog shows item counts and exclusions at a glance. Expand a row for file details. Exported overviews omit excluded titles and descriptions.
+- Export failures show a recovery step. Copy Markdown can reuse a completed bundle.
 - Larger hosted shares can be split into separate links. Review and confirm each link before uploading it.
 - On macOS, choose **Download update** and **Restart to install** from inside Imnota. An app you own in the standard administrator-owned `/Applications` folder can update when the folder passes the native permissions check. The updater retires its temporary rollback copy after verifying that the replacement launched. Older builds use their bundled updater for the first hop.
 - macOS bundle previews clear the window chrome and open at the available width.
