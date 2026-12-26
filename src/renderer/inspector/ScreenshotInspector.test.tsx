@@ -195,7 +195,26 @@ it.each([
   },
 );
 
-it('preserves unfinished source fields through autosave rerenders and commits on blur', () => {
+it('saves source fields while typing, before the field loses focus', () => {
+  const source = { via: 'import' as const, capturedAt: '2026-10-10T10:15:00.000Z' };
+  const onUpdateShot = vi.fn();
+  const props = { ...baseProps(), onUpdateShot };
+  const { rerender } = render(<ScreenshotInspector {...props} shot={{ ...shot, source }} />);
+  const app = screen.getByLabelText('App');
+  fireEvent.change(app, { target: { value: 'Visual ' } });
+  expect(onUpdateShot).toHaveBeenLastCalledWith({ source: { ...source, app: 'Visual' } });
+  rerender(<ScreenshotInspector {...props} shot={{ ...shot, source: { ...source, app: 'Visual' } }} />);
+  expect(app).toHaveValue('Visual ');
+  fireEvent.change(screen.getByLabelText('URL'), { target: { value: 'https://example.com/source' } });
+  expect(onUpdateShot).toHaveBeenLastCalledWith({
+    source: { ...source, app: 'Visual', url: 'https://example.com/source' },
+  });
+  // A value changed elsewhere, such as by undo, replaces the draft.
+  rerender(<ScreenshotInspector {...props} shot={{ ...shot, source: { ...source, app: 'Slack' } }} />);
+  expect(app).toHaveValue('Slack');
+});
+
+it('preserves unfinished source fields through autosave rerenders and tidies them on blur', () => {
   const source = { via: 'capture' as const, capturedAt: '2026-10-10T10:15:00.000Z', app: 'Visual' };
   const onUpdateShot = vi.fn();
   const props = { ...baseProps(), onUpdateShot };

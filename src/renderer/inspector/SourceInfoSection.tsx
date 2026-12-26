@@ -35,19 +35,23 @@ function SourceField({
 }) {
   const [draft, setDraft] = useState(value);
   const [invalid, setInvalid] = useState(false);
+  const clean = url ? cleanSourceUrl : cleanSourceText;
   useEffect(() => {
-    setDraft(value);
+    // Keep what is being typed, such as a trailing space, while it still stands for the saved value.
+    setDraft((current) => ((clean(current) ?? '') === value ? current : value));
     setInvalid(false);
-  }, [value]);
-  const commit = () => {
-    const cleaned = url ? cleanSourceUrl(draft) : cleanSourceText(draft);
-    if (url && draft.trim() && !cleaned) {
-      setInvalid(true);
-      return;
-    }
-    setDraft(cleaned ?? '');
+  }, [clean, value]);
+  // Save while typing, so quitting or switching screenshots cannot drop the last edit.
+  const change = (next: string) => {
+    setDraft(next);
     setInvalid(false);
-    if ((cleaned ?? '') !== value) onCommit(cleaned);
+    const cleaned = clean(next);
+    if ((cleaned || !next.trim()) && (cleaned ?? '') !== value) onCommit(cleaned);
+  };
+  const finish = () => {
+    const cleaned = clean(draft);
+    if (url && draft.trim() && !cleaned) setInvalid(true);
+    else setDraft(cleaned ?? '');
   };
   return (
     <>
@@ -58,15 +62,12 @@ function SourceField({
         placeholder={url ? 'https://' : undefined}
         value={draft}
         aria-invalid={invalid || undefined}
-        onChange={(event) => {
-          setDraft(event.target.value);
-          setInvalid(false);
-        }}
-        onBlur={commit}
+        onChange={(event) => change(event.target.value)}
+        onBlur={finish}
         onKeyDown={(event) => {
           if (event.key === 'Enter') {
             event.preventDefault();
-            commit();
+            finish();
           }
         }}
       />
