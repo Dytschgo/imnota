@@ -81,7 +81,7 @@ export function validateReleaseEvidence(evidence, candidate) {
   return errors;
 }
 
-export function readReleaseEvidence(evidencePath) {
+function readReleaseEvidence(evidencePath) {
   let source;
   try {
     source = readFileSync(evidencePath, 'utf8');

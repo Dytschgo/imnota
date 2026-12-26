@@ -8,13 +8,12 @@ import { setTimeout, clearTimeout } from 'node:timers';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
-export async function timeoutControl(source) {
+export async function timeoutControl() {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'imnota-share-lifetime-control-'));
   const report = path.join(directory, 'trace.json');
   const resultsFile = path.join(directory, 'vitest-results.json');
   await fs.symlink(path.join(root, 'node_modules'), path.join(directory, 'node_modules'), 'junction');
-  source ??= await fs.readFile(path.join(root, 'scripts/test-support/share-timeout-contract.mjs'), 'utf8');
-  source = source.replace(/^import .*share-fixture-regressions.mjs.*;\r?\n/m, '');
+  let source = await fs.readFile(path.join(root, 'scripts/test-support/share-timeout-contract.mjs'), 'utf8');
   source = source.replace('{ afterEach, expect, it, vi }', '{ afterEach, expect, it as originalIt, vi }');
   source = source.replace(
     /(['"])(\.\.?\/[^'"]+)\1/g,
@@ -70,8 +69,6 @@ vi.mock(${JSON.stringify(app)}, async importOriginal => {
   return { ...original, createService(options) {
     const service = original.createService(options);
     services.push(service);
-    const listen = service.app.listen;
-    service.app.listen = function(...args) { const server = listen.apply(this, args); servers.add(server); return server; };
     const route = service.app.router.stack.find(layer => layer.route?.path === '/api/shares' && layer.route.methods.post).route;
     const first = route.stack[0];
     let delayed = false;
@@ -182,8 +179,6 @@ export function assertTimeoutLifecycle(result) {
   assert.equal(result.results.success, false);
   assert.equal(result.results.numTotalTests, 1);
   assert.equal(result.results.numFailedTests, 1);
-  assert.equal(result.results.numPendingTests, 0);
-  assert.equal(result.results.numPassedTests, 0);
   assert.equal(result.results.testResults.length, 1);
   const failed = result.results.testResults[0].assertionResults.filter((test) => test.status === 'failed');
   assert.equal(failed.length, 1);

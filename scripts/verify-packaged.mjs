@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { runWalkthroughChild } from './walkthrough-child.mjs';
-import { access, lstat, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { lstat, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
@@ -74,8 +74,8 @@ async function smokeLinuxAppImage(target, faults) {
       );
     else {
       if (process.env.IMNOTA_SMOKE_MODE !== 'clipboard')
-        await run(process.execPath, ['scripts/verify-mcp.mjs', executable, target], { env: process.env });
-      await run(process.execPath, ['scripts/smoke.mjs', executable], { env: process.env });
+        await run(process.execPath, ['scripts/verify-mcp.mjs', executable, target]);
+      await run(process.execPath, ['scripts/smoke.mjs', executable]);
     }
   } finally {
     if (!faults) await rm(root, { recursive: true, force: true });
@@ -165,7 +165,6 @@ async function main() {
     process.exitCode = 2;
     return;
   }
-  await access(target);
   if (!(await lstat(target)).isFile()) throw new Error(`Expected a regular packaged file: ${target}`);
   if (platform === 'linux') return smokeLinuxAppImage(target, faults);
   if (platform === 'windows' && faults)
@@ -180,16 +179,13 @@ async function main() {
       ],
       { env: { ...process.env, IMNOTA_SMOKE_MODE: 'faults' } },
     );
-  if (platform === 'windows') {
-    // Preserve main's owned MCP stdio check and portable UI walkthrough.
-    if (process.env.IMNOTA_SMOKE_MODE !== 'clipboard')
-      await run(
-        process.execPath,
-        ['scripts/verify-mcp.mjs', resolve(positional[1] ?? 'release', 'win-unpacked/Imnota.exe'), target],
-        { env: process.env },
-      );
-    return run(process.execPath, ['scripts/smoke.mjs', target], { env: process.env });
-  }
+  if (process.env.IMNOTA_SMOKE_MODE !== 'clipboard')
+    await run(process.execPath, [
+      'scripts/verify-mcp.mjs',
+      resolve(positional[1] ?? 'release', 'win-unpacked/Imnota.exe'),
+      target,
+    ]);
+  return run(process.execPath, ['scripts/smoke.mjs', target]);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

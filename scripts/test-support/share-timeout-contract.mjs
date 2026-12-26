@@ -5,19 +5,11 @@ import { Buffer } from 'node:buffer';
 import { URL } from 'node:url';
 import { createService } from '../../share-service/src/app.js';
 import { HostedShareClient } from '../../electron/hosted-share-client.js';
-import { ShareFixture, ownShareDatabase } from './share-fixture.mjs';
+import { ShareFixture } from './share-fixture.mjs';
 
 vi.mock('node:sqlite', async (importOriginal) => {
-  const original = await importOriginal();
-  return {
-    ...original,
-    DatabaseSync: class extends original.DatabaseSync {
-      constructor(...args) {
-        super(...args);
-        ownShareDatabase(this);
-      }
-    },
-  };
+  const { observingShareDatabaseModule } = await import('./share-fixture.mjs');
+  return observingShareDatabaseModule(await importOriginal());
 });
 
 const fixture = new ShareFixture();

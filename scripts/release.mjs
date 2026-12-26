@@ -56,25 +56,19 @@ function parseVersion(version) {
   return match.slice(1).map(Number);
 }
 
-function formatVersion(version) {
-  return version.join('.');
-}
-
 function nextVersion(currentVersion, request) {
   const current = parseVersion(currentVersion);
   const normalizedRequest = request.toLowerCase();
 
   if (/^\d+\.\d+\.\d+$/.test(request)) {
     const explicit = parseVersion(request);
-    if (explicit.every((part, index) => part === current[index])) {
-      return request;
-    }
     for (let index = 0; index < current.length; index += 1) {
       if (explicit[index] > current[index]) return request;
       if (explicit[index] < current[index]) {
         throw new Error(`Version ${request} is older than ${currentVersion}`);
       }
     }
+    return request;
   }
 
   if (!['major', 'minor', 'patch'].includes(normalizedRequest)) {
@@ -86,7 +80,7 @@ function nextVersion(currentVersion, request) {
   next[index] += 1;
   if (index === 0) next[1] = 0;
   if (index < 2) next[2] = 0;
-  return formatVersion(next);
+  return next.join('.');
 }
 
 const packageJson = JSON.parse(readFileSync(packagePath, 'utf8'));

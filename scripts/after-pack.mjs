@@ -5,14 +5,13 @@ import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import adhocSign from './adhoc-sign.mjs';
 
-async function filesBelow(directory, prefix = '') {
-  const files = [];
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    const relative = path.posix.join(prefix, entry.name);
-    if (entry.isDirectory()) files.push(...(await filesBelow(path.join(directory, entry.name), relative)));
-    else if (entry.isFile()) files.push(relative);
-  }
-  return files.sort();
+async function filesBelow(directory) {
+  return (await readdir(directory, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile())
+    .map((entry) =>
+      path.relative(directory, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'),
+    )
+    .sort();
 }
 
 export async function verifyPackageContents(archive, distDirectory, platform, architecture) {

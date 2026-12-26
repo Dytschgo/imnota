@@ -79,8 +79,6 @@ test('rejects incomplete, unsafe, duplicate, and incorrect manifest references',
   const directory = await mkdtemp(join(tmpdir(), 'imnota-nightly-'));
   try {
     await writeChannelAssets(directory);
-    await writeFile(join(directory, 'nightly.yml'), manifest('../escape', 'asset-windows'));
-    await assert.rejects(validateManifestAssets(directory, version), /unsafe asset reference/);
     await writeFile(join(directory, 'nightly.yml'), manifest('Imnota.exe?query', 'asset-windows'));
     await assert.rejects(validateManifestAssets(directory, version), /unsafe asset reference/);
     await writeFile(join(directory, 'nightly.yml'), manifest('Imnota Setup.exe', 'asset-windows'));

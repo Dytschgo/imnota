@@ -5,6 +5,13 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, URL } from 'node:url';
+import { bash, slashes as bashPath } from './test-support/install-harness.mjs';
+
+const tempRoot = `
+root=$(mktemp -d)
+root="$(cd "$root" && pwd -P)"
+trap 'command /bin/rm -rf "$root"' EXIT
+`;
 
 const scriptPath = fileURLToPath(new URL('./update-macos.sh', import.meta.url));
 const repositoryRoot = fileURLToPath(new URL('../', import.meta.url));
@@ -14,22 +21,12 @@ const packagedMacZip = path.join(
   'release',
   `Imnota-${packageJson.version}-universal-mac.zip`,
 );
-const bashCandidates = [
-  process.env.BASH,
-  process.platform === 'win32' ? 'C:\\Program Files\\Git\\bin\\bash.exe' : '/bin/bash',
-  process.platform === 'win32' ? 'C:\\Program Files\\Git\\usr\\bin\\bash.exe' : '/usr/bin/bash',
-].filter(Boolean);
-const bash = bashCandidates.find((candidate) => fs.existsSync(candidate));
 if (process.env.IMNOTA_REQUIRE_MAC_UPDATE_TEST === '1') {
   assert.equal(process.platform, 'darwin', 'Native updater verification requires macOS');
   assert.ok(
     bash && fs.existsSync(packagedMacZip),
     'The packaged Mac zip is required for updater verification',
   );
-}
-
-function bashPath(value) {
-  return value.replaceAll('\\', '/');
 }
 
 function runBash(
@@ -376,16 +373,8 @@ for (const [name, gid, gids, accepted] of [
   test(`admin membership uses numeric tokens: ${name}`, { skip: !bash }, () => {
     const result = runBash(
       `
-fixture_gids=$3
-/usr/bin/id() {
-  case "$1" in
-    -G) printf '%s' "$fixture_gids" ;;
-    -Gn) printf 'staff Mac admin users' ;;
-    *) return 1 ;;
-  esac
-}
 # Ambiguous display names cannot establish membership in the owning GID.
-app_parent_policy /Applications 1 0 1 1 0 admin 775 "$2" "$(/usr/bin/id -G)" ''
+app_parent_policy /Applications 1 0 1 1 0 admin 775 "$2" "$3" ''
 `,
       [gid, gids],
     );
@@ -432,9 +421,7 @@ for (const failure of ['none', 'strip', 'remaining-acl', 'acl-observation', 'mod
   test(`private directory strips and verifies ACLs: ${failure}`, { skip: !bash }, () => {
     const result = runBash(
       `
-root=$(mktemp -d)
-root="$(cd "$root" && pwd -P)"
-trap 'rm -rf "$root"' EXIT
+${tempRoot}
 failure=$2
 /bin/chmod() {
   printf '%s\\n' "$1" >> "$root/calls"
@@ -460,9 +447,7 @@ cat "$root/calls"
 
 test('foreign-owned apps keep user-parent validation, swap and rollback behaviour', { skip: !bash }, () => {
   const result = runBash(`
-root=$(mktemp -d)
-root="$(cd "$root" && pwd -P)"
-trap 'rm -rf "$root"' EXIT
+${tempRoot}
 mkdir "$root/Imnota.app"
 bundle_is_user_owned() { [[ "$1" != "$app_path" && "$1" != */.rollback-*.app ]] || [[ -f "$1/marker" && "$(cat "$1/marker")" == new ]]; }
 plist_value() { if [[ "$2" == CFBundleIdentifier ]]; then printf com.dytschgo.imnota; else printf 1.2.2; fi; }
@@ -496,9 +481,7 @@ for (const shared of [false, true]) {
       { skip: !bash },
       () => {
         const result = runBash(`
-root=$(mktemp -d)
-root="$(cd "$root" && pwd -P)"
-trap 'command /bin/rm -rf "$root"' EXIT
+${tempRoot}
 parent=${shared ? '/Applications' : '"$root"'}
 backup_root="$parent/.imnota-backups.noindex"
 fixture_backup="${managed ? '$backup_root/Imnota.app' : '$parent/Imnota-backup-20260101-010101.app'}"
@@ -526,9 +509,8 @@ ${managed ? 'cleanup_rollback_backups' : 'cleanup_legacy_backups "$parent"'}
 }
 
 const syntheticMainFixture = `
-root=$(mktemp -d)
-root="$(cd "$root" && pwd -P)"
-trap 'rm -rf "$root"' EXIT
+eval "$(declare -f secure_private_directory | sed '1s/secure_private_directory/original_secure_private_directory/')"
+${tempRoot}
 mkdir "$root/Imnota.app"
 require_macos() { :; }
 plist_value() { if [[ "$2" == CFBundleIdentifier ]]; then printf com.dytschgo.imnota; else printf 1.2.3; fi; }
@@ -569,7 +551,6 @@ for (const [directory, entry] of [
 printf old > "$root/Imnota.app/marker"
 directory=$2
 entry=$3
-eval "$(declare -f secure_private_directory | sed '1s/secure_private_directory/original_secure_private_directory/')"
 secure_private_directory() {
   case "$directory:$1" in
     lock:*/.imnota-update.lock|staging:*/.imnota-update.*|backup-root:*/.imnota-backups.noindex)
@@ -599,7 +580,6 @@ planted_path=$(cat "$root/planted-path")
 
 test('main preserves staging contents when the emptiness inspection fails', { skip: !bash }, () => {
   const result = runBash(`${syntheticMainFixture}
-eval "$(declare -f secure_private_directory | sed '1s/secure_private_directory/original_secure_private_directory/')"
 secure_private_directory() {
   if [[ "$1" == */.imnota-update.* && "$1" != */.imnota-update.lock ]]; then
     printf '%s' "$1" > "$root/planted-path"
@@ -625,7 +605,6 @@ planted_path=$(cat "$root/planted-path")
 test('main preserves staging when privacy confirmation fails', { skip: !bash }, () => {
   const result = runBash(`${syntheticMainFixture}
 printf old > "$root/Imnota.app/marker"
-eval "$(declare -f secure_private_directory | sed '1s/secure_private_directory/original_secure_private_directory/')"
 secure_private_directory() {
   if [[ "$1" == */.imnota-update.* && "$1" != */.imnota-update.lock ]]; then
     printf '%s' "$1" > "$root/preserved-path"
@@ -655,7 +634,6 @@ for (const existing of [false, true]) {
       const result = runBash(`${syntheticMainFixture}
 printf old > "$root/Imnota.app/marker"
 ${existing ? 'mkdir "$root/.imnota-backups.noindex"; printf retained > "$root/.imnota-backups.noindex/.unknown"' : ''}
-eval "$(declare -f secure_private_directory | sed '1s/secure_private_directory/original_secure_private_directory/')"
 secure_private_directory() {
   if [[ "$1" == */.imnota-backups.noindex ]]; then
     printf untouched > "$1/.unexpected"
@@ -680,7 +658,6 @@ test('main secures a pre-existing backup root without refusing its contents', { 
   const result = runBash(`${syntheticMainFixture}
 mkdir "$root/.imnota-backups.noindex"
 printf retained > "$root/.imnota-backups.noindex/.unknown"
-eval "$(declare -f secure_private_directory | sed '1s/secure_private_directory/original_secure_private_directory/')"
 secure_private_directory() {
   original_secure_private_directory "$1" || return $?
   if [[ "$1" == */.imnota-backups.noindex ]]; then printf secured > "$root/backup-secured"; fi
@@ -792,9 +769,7 @@ for (const succeeds of [true, false]) {
     { skip: !bash },
     () => {
       const result = runBash(`
-root=$(mktemp -d)
-root="$(cd "$root" && pwd -P)"
-trap 'rm -rf "$root"' EXIT
+${tempRoot}
 app_path="$root/Imnota.app"
 stage_dir="$root/.imnota-update.test"
 mkdir -p "$app_path" "$stage_dir/new.app" "$root/Imnota-backup-20260101-010101.app"
@@ -827,19 +802,13 @@ test('accepts exact stable and nightly release contracts', { skip: !bash }, () =
   for (const tag of ['v1.2.3', 'v1.2.3-nightly.20260906.14', 'v1.2.3-nightly.20260906.14.2']) {
     const version = tag.slice(1);
     const root = `https://github.com/Dytschgo/imnota/releases/download/${tag}`;
-    const result = runBash(
-      'validate_release_contract "$2" "$3" "$4"\nprintf "%s|%s" "$RELEASE_VERSION" "$ARCHIVE_NAME"',
-      [tag, `${root}/Imnota-${version}-universal-mac.zip`, `${root}/SHA256SUMS.txt`],
-    );
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout, `${version}|Imnota-${version}-universal-mac.zip`);
     for (const architecture of ['arm64', 'universal']) {
       const selected = runBash(
-        'validate_release_contract "$2" "$3" "$4"; printf "%s|%s" "$ARCHIVE_NAME" "$ARCHIVE_ARCHITECTURE"',
+        'validate_release_contract "$2" "$3" "$4"; printf "%s|%s|%s" "$RELEASE_VERSION" "$ARCHIVE_NAME" "$ARCHIVE_ARCHITECTURE"',
         [tag, `${root}/Imnota-${version}-${architecture}-mac.zip`, `${root}/SHA256SUMS.txt`],
       );
       assert.equal(selected.status, 0, selected.stderr);
-      assert.equal(selected.stdout, `Imnota-${version}-${architecture}-mac.zip|${architecture}`);
+      assert.equal(selected.stdout, `${version}|Imnota-${version}-${architecture}-mac.zip|${architecture}`);
     }
   }
 });
@@ -1120,8 +1089,7 @@ test('rejects archive traversal and paths outside Imnota.app', { skip: !bash }, 
 
 test('rolls the old bundle back when the verified replacement cannot launch', { skip: !bash }, () => {
   const result = runBash(`
-root=$(mktemp -d)
-root="$(cd "$root" && pwd -P)"
+${tempRoot}
 app_path="$root/Imnota.app"
 stage_dir="$root/.imnota-update.test"
 mkdir -p "$app_path" "$stage_dir/new/Imnota.app"
@@ -1141,15 +1109,13 @@ set -e
 backup_count=$(find "$root" -maxdepth 1 -name 'Imnota Backup *.app' | wc -l)
 [[ "$backup_count" -eq 0 ]]
 [[ ! -e "$root/.imnota-backups.noindex" && ! -e "$stage_dir" ]]
-rm -rf "$root"
 `);
   assert.equal(result.status, 0, result.stderr);
 });
 
 test('rolls back on final signature failure without deleting earlier backups', { skip: !bash }, () => {
   const result = runBash(`
-root=$(mktemp -d)
-root="$(cd "$root" && pwd -P)"
+${tempRoot}
 app_path="$root/Imnota.app"
 stage_dir="$root/.imnota-update.test"
 managed="$root/.imnota-backups.noindex/Imnota.app"
@@ -1168,15 +1134,13 @@ set -e
 [[ "$(cat "$managed/version")" == older ]]
 [[ "$(find "$root/.imnota-backups.noindex" -maxdepth 1 -name '.rollback-*.app' | wc -l)" -eq 0 ]]
 [[ ! -e "$stage_dir" ]]
-rm -rf "$root"
 `);
   assert.equal(result.status, 0, result.stderr);
 });
 
 test('successful update removes the empty rollback directory', { skip: !bash }, () => {
   const result = runBash(`
-root=$(mktemp -d)
-root="$(cd "$root" && pwd -P)"
+${tempRoot}
 app_path="$root/Imnota.app"
 stage_dir="$root/.imnota-update.test"
 mkdir -p "$app_path" "$stage_dir/new/Imnota.app"
@@ -1189,14 +1153,13 @@ wait_for_replacement() { return 0; }
 ( trap cleanup EXIT; swap_and_launch "$stage_dir/new/Imnota.app" )
 [[ "$(cat "$app_path/version")" == new ]]
 [[ ! -e "$root/.imnota-backups.noindex" && ! -e "$stage_dir" ]]
-rm -rf "$root"
 `);
   assert.equal(result.status, 0, result.stderr);
 });
 
 test('in-app mode waits for an install request and lets Imnota quit itself', { skip: !bash }, () => {
   const result = runBash(`
-root=$(mktemp -d)
+${tempRoot}
 in_app=1
 trap 'install_requested=1' USR1
 touch "$root/running"
@@ -1208,7 +1171,6 @@ wait_for_install_request
 wait_for_app_to_quit
 [[ ! -e "$root/asked" ]]
 [[ "$app_quit_observed" -eq 1 ]]
-rm -rf "$root"
 `);
   assert.equal(result.status, 0, result.stderr);
 });
@@ -1235,8 +1197,7 @@ for (const shutdownConfirmed of [true, false]) {
     { skip: !bash },
     () => {
       const result = runBash(`
-root=$(mktemp -d)
-root="$(cd "$root" && pwd -P)"
+${tempRoot}
 app_path="$root/Imnota.app"
 stage_dir="$root/.imnota-update.test"
 mkdir -p "$app_path" "$stage_dir/new/Imnota.app"
@@ -1263,7 +1224,6 @@ set -e
 grep -q 'Imnota update failed' "$stage_dir/update-result.txt"
 grep -Fq "$stage_dir/update-result.txt" "$root/notice"
 ${shutdownConfirmed ? '' : 'grep -q "Quit that process before reopening" "$root/notice"'}
-rm -rf "$root"
 `);
       assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
     },
@@ -1272,8 +1232,7 @@ rm -rf "$root"
 
 test('an in-app failure never reopens an independently replaced bundle', { skip: !bash }, () => {
   const result = runBash(`
-root=$(mktemp -d)
-root="$(cd "$root" && pwd -P)"
+${tempRoot}
 app_path="$root/Imnota.app"
 stage_dir="$root/stage"
 mkdir "$app_path" "$stage_dir"
@@ -1292,7 +1251,6 @@ status=$?
 set -e
 [[ "$status" -ne 0 && ! -e "$root/launched" ]]
 [[ -f "$root/notice" && -f "$stage_dir/update-result.txt" ]]
-rm -rf "$root"
 `);
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
 });
@@ -1302,8 +1260,7 @@ test(
   { skip: !bash },
   () => {
     const result = runBash(`
-root=$(mktemp -d)
-root="$(cd "$root" && pwd -P)"
+${tempRoot}
 stage_dir="$root/stage"
 mkdir "$stage_dir"
 printf personal > "$stage_dir/update-result.txt"
@@ -1312,7 +1269,6 @@ report_update_failure 0
 [[ "$(cat "$stage_dir/update-result.txt")" == personal ]]
 grep -Fq "Recovery files: $stage_dir" "$root/notice"
 if grep -q 'Recovery report:' "$root/notice"; then rm -rf "$root"; exit 1; fi
-rm -rf "$root"
 `);
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   },
@@ -1339,8 +1295,7 @@ test(
   { skip: !bash },
   () => {
     const result = runBash(`
-root=$(mktemp -d)
-root="$(cd "$root" && pwd -P)"
+${tempRoot}
 app_path="$root/Imnota.app"
 stage_dir="$root/.imnota-update.test"
 legacy="$root/Imnota Backup 1.2.1 20260101-010101 42.app"
@@ -1385,7 +1340,6 @@ for iteration in 1 2; do
 done
 backup_count=$(find "$root" -maxdepth 1 -name 'Imnota Backup *.app' | wc -l)
 [[ "$backup_count" -eq 1 ]]
-rm -rf "$root"
 `);
     assert.equal(result.status, 0, result.stderr);
   },
@@ -1396,8 +1350,7 @@ test(
   { skip: !bash },
   () => {
     const result = runBash(`
-root=$(mktemp -d)
-root="$(cd "$root" && pwd -P)"
+${tempRoot}
 backup_root="$root/backups"
 backup_path="$backup_root/.rollback-123.app"
 stage_dir="$root/stage"
@@ -1408,7 +1361,6 @@ cleanup_rollback_backups
 [[ ! -e "$backup_path" ]]
 [[ ! -e "$backup_root/.rollback-456.app" ]]
 [[ "$(cat "$backup_root/Imnota.app")" == unrelated ]]
-rm -rf "$root"
 `);
     assert.equal(result.status, 0, result.stderr);
   },
@@ -1416,8 +1368,7 @@ rm -rf "$root"
 
 test("a failed lock acquisition never removes another updater's lock", { skip: !bash }, () => {
   const result = runBash(`
-root=$(mktemp -d)
-root="$(cd "$root" && pwd -P)"
+${tempRoot}
 mkdir "$root/.imnota-update.lock"
 printf '%s\\n' "$$" > "$root/.imnota-update.lock/pid"
 set +e
@@ -1426,14 +1377,13 @@ status=$?
 set -e
 [[ "$status" -ne 0 ]]
 [[ "$(cat "$root/.imnota-update.lock/pid")" == "$$" ]]
-rm -rf "$root"
 `);
   assert.equal(result.status, 0, result.stderr);
 });
 
 test('preserves an interrupted helper lock until its recovery files are inspected', { skip: !bash }, () => {
   const result = runBash(`
-root=$(mktemp -d)
+${tempRoot}
 mkdir "$root/.imnota-update.lock"
 /bin/sleep 0 &
 stale=$!
@@ -1445,15 +1395,13 @@ status=$?
 set -e
 [[ "$status" -ne 0 ]]
 [[ "$(cat "$root/.imnota-update.lock/pid")" == "$stale" ]]
-rm -rf "$root"
 `);
   assert.equal(result.status, 0, result.stderr);
 });
 
 test('rejects replacement of the current app during download', { skip: !bash }, () => {
   const result = runBash(`
-root=$(mktemp -d)
-root="$(cd "$root" && pwd -P)"
+${tempRoot}
 app_path="$root/Imnota.app"
 mkdir "$app_path"
 ORIGINAL_APP_IDENTITY=10:20
@@ -1467,9 +1415,7 @@ assert_original_app_unchanged
 
 test('rejects a saved command after the installed version changes', { skip: !bash }, () => {
   const result = runBash(`
-root=$(mktemp -d)
-root="$(cd "$root" && pwd -P)"
-root="$(cd "$root" && pwd -P)"
+${tempRoot}
 mkdir "$root/Imnota.app"
 plist_value() {
   if [[ "$2" == CFBundleIdentifier ]]; then
@@ -1588,8 +1534,7 @@ test(
   { skip: !bash },
   () => {
     const result = runBash(`
-root=$(mktemp -d)
-root="$(cd "$root" && pwd -P)"
+${tempRoot}
 app_path="$root/Imnota.app"
 stage_dir="$root/staging"
 mkdir -p "$app_path" "$stage_dir/extracted/Imnota.app/Contents"
@@ -1742,9 +1687,7 @@ for (const kind of ['directory', 'symlink']) {
     () => {
       const result = runBash(
         `
-root=$(mktemp -d)
-root="$(cd "$root" && pwd -P)"
-trap 'rm -rf "$root"' EXIT
+${tempRoot}
 app_path="$root/Imnota.app"
 stage_dir="$root/stage"
 backup_root="$root/.imnota-backups.noindex"
@@ -1808,9 +1751,7 @@ for (const mode of ['terminal', 'in-app']) {
     test(`updater failed ${boundary} preserves and reports its rollback (${mode})`, { skip: !bash }, () => {
       const result = runBash(
         `
-root=$(mktemp -d)
-root="$(cd "$root" && pwd -P)"
-trap 'rm -rf "$root"' EXIT
+${tempRoot}
 app_path="$root/Imnota.app"
 stage_dir="$root/stage"
 mkdir -p "$app_path" "$stage_dir/new.app"
@@ -1902,9 +1843,7 @@ for (const readiness of ['missing', 'exits', 'wrong-path', 'zombie', 'observed']
     () => {
       const result = runBash(
         `
-root=$(mktemp -d)
-root="$(cd "$root" && pwd -P)"
-trap 'rm -rf "$root"' EXIT
+${tempRoot}
 app_path="$root/Imnota.app"
 stage_dir="$root/.imnota-update.test"
 mkdir -p "$app_path/Contents/MacOS" "$stage_dir/new/Imnota.app/Contents/MacOS"

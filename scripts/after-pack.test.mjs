@@ -40,13 +40,11 @@ async function fixture(t, change = () => {}) {
   const archive = path.join(root, 'app.asar');
   // ASAR 3 resolves with its output stream before the final writes have completed.
   await finished(await createPackage(path.join(root, 'app'), archive));
-  return (platform = 'win32', architecture = 1) =>
-    verifyPackageContents(archive, path.join(root, 'expected'), platform, architecture);
+  return verifyPackageContents(archive, path.join(root, 'expected'), 'win32', 1);
 }
 
 test('verifies a real archive with lazy assets, local fonts and native runtime files', async (t) => {
-  const verify = await fixture(t);
-  const report = await verify();
+  const report = await fixture(t);
   assert.equal(report.rendererFilesVerified, 5);
   assert.ok(report.asarBytes > 0);
   assert.match(report.asarSha256, /^[a-f0-9]{64}$/);
@@ -95,7 +93,6 @@ for (const [label, mutate, message] of [
   ],
 ]) {
   test(`rejects ${label}`, async (t) => {
-    const verify = await fixture(t, mutate);
-    await assert.rejects(verify(), message);
+    await assert.rejects(fixture(t, mutate), message);
   });
 }

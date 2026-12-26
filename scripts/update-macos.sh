@@ -854,11 +854,7 @@ normalize_relative_path() {
   done
 
   for ((index = 0; index < depth; index++)); do
-    if [[ -n "$result" ]]; then
-      result="$result/${stack[$index]}"
-    else
-      result="${stack[$index]}"
-    fi
+    result="${result:+$result/}${stack[$index]}"
   done
   printf '%s\n' "$result"
 }
@@ -1050,7 +1046,6 @@ main() {
   read_expected_checksum "$sums" "$ARCHIVE_NAME"
   local actual_checksum
   actual_checksum="$(sha256_file "$archive")" || die "The downloaded zip checksum could not be calculated."
-  actual_checksum="$(printf '%s' "$actual_checksum" | /usr/bin/tr '[:upper:]' '[:lower:]')"
   [[ "$actual_checksum" == "$EXPECTED_CHECKSUM" ]] || die "The downloaded zip does not match SHA256SUMS.txt."
 
   validate_archive_entries "$archive" "$stage_dir/archive-entries.txt"
