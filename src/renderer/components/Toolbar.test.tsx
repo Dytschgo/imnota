@@ -272,3 +272,24 @@ describe('annotation toolbar', () => {
     expect(onColorSelect).toHaveBeenCalledWith('#3b82f6');
   });
 });
+
+test('callback identity changes keep the toolbar resize observer attached', () => {
+  const disconnect = vi.fn();
+  const create = vi.fn();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor() {
+        create();
+      }
+      observe() {}
+      disconnect = disconnect;
+    },
+  );
+  const base = props();
+  const { rerender } = render(<Toolbar {...base} onColorSelect={vi.fn()} />);
+  const count = create.mock.calls.length;
+  rerender(<Toolbar {...base} onColorSelect={vi.fn()} />);
+  expect(create).toHaveBeenCalledTimes(count);
+  expect(disconnect).not.toHaveBeenCalled();
+});

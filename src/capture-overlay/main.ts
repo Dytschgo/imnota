@@ -204,10 +204,14 @@ function setupRegionSelection() {
   root.querySelector<HTMLButtonElement>('[data-action="copy"]')!.addEventListener('click', () => {
     if (!completedSelection || saving || copying) return;
     copying = true;
+    dimensions.textContent = 'Copying image…';
     void window.imnotaCapture
       .copy()
       .then((report) => {
         dimensions.textContent = report.image ? 'Image copied' : 'Image was not kept on the clipboard';
+      })
+      .catch(() => {
+        dimensions.textContent = 'Could not copy image. Try again.';
       })
       .finally(() => {
         copying = false;

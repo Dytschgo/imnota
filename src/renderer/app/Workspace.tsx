@@ -195,9 +195,8 @@ export function Workspace(props: WorkspaceProps) {
     document.addEventListener('keydown', onKeyDown);
     return () => {
       document.removeEventListener('keydown', onKeyDown);
-      restoreInspectorFocus();
     };
-  }, [dismissInspector, narrowViewport, restoreInspectorFocus, store.rightPanelOpen]);
+  }, [dismissInspector, narrowViewport, store.rightPanelOpen]);
   const previousInspectorOpen = useRef(store.rightPanelOpen);
   useLayoutEffect(() => {
     if (previousInspectorOpen.current && !store.rightPanelOpen) restoreInspectorFocus();

@@ -1,6 +1,7 @@
+import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import type { ScreenshotRecord } from '../../shared/types';
-import type { ScreenshotSource } from '../../shared/source-context';
+import { cleanSourceText, cleanSourceUrl, type ScreenshotSource } from '../../shared/source-context';
 import { Button, TextInput } from '../components/ui';
 
 export interface SourceInfoSectionProps {
@@ -12,9 +13,65 @@ export interface SourceInfoSectionProps {
 
 type EditableField = 'app' | 'windowTitle' | 'url';
 
+function SourceField({
+  label,
+  value,
+  onCommit,
+  url = false,
+  ...props
+}: {
+  label: string;
+  value: string;
+  onCommit(value: string | undefined): void;
+  url?: boolean;
+  maxLength: number;
+  'data-testid': string;
+}) {
+  const [draft, setDraft] = useState(value);
+  const [invalid, setInvalid] = useState(false);
+  useEffect(() => {
+    setDraft(value);
+    setInvalid(false);
+  }, [value]);
+  const commit = () => {
+    const cleaned = url ? cleanSourceUrl(draft) : cleanSourceText(draft);
+    if (url && draft.trim() && !cleaned) {
+      setInvalid(true);
+      return;
+    }
+    setDraft(cleaned ?? '');
+    setInvalid(false);
+    if ((cleaned ?? '') !== value) onCommit(cleaned);
+  };
+  return (
+    <>
+      <TextInput
+        {...props}
+        label={label}
+        type={url ? 'url' : 'text'}
+        placeholder={url ? 'https://' : undefined}
+        value={draft}
+        aria-invalid={invalid || undefined}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          setInvalid(false);
+        }}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            commit();
+          }
+        }}
+      />
+      {invalid && <p role="alert">Enter a complete http:// or https:// URL to save it.</p>}
+    </>
+  );
+}
+
 /** Recorded source of a screenshot: editable, removable, never sent anywhere by Imnota. */
 export function SourceInfoSection({ source, enabled, onUpdateShot }: SourceInfoSectionProps) {
-  const update = (field: EditableField, value: string) => {
+  const update = (field: EditableField, value: string | undefined) => {
     if (!source) return;
     const next: ScreenshotSource = { ...source };
     if (value) next[field] = value;
@@ -39,28 +96,27 @@ export function SourceInfoSection({ source, enabled, onUpdateShot }: SourceInfoS
             {source.display ? ` · ${source.display}` : ''}.{' '}
             {enabled ? 'Written into exported Markdown.' : 'Not exported while source info is off.'}
           </p>
-          <TextInput
+          <SourceField
             label="App"
             data-testid="source-app"
             value={source.app ?? ''}
             maxLength={300}
-            onChange={(event) => update('app', event.target.value)}
+            onCommit={(value) => update('app', value)}
           />
-          <TextInput
+          <SourceField
             label="Window title"
             data-testid="source-window-title"
             value={source.windowTitle ?? ''}
             maxLength={300}
-            onChange={(event) => update('windowTitle', event.target.value)}
+            onCommit={(value) => update('windowTitle', value)}
           />
-          <TextInput
+          <SourceField
             label="URL"
             data-testid="source-url"
-            type="url"
-            placeholder="https://"
+            url
             value={source.url ?? ''}
             maxLength={2000}
-            onChange={(event) => update('url', event.target.value)}
+            onCommit={(value) => update('url', value)}
           />
           <Button variant="ghost" onClick={() => onUpdateShot({ source: undefined })}>
             <X size={15} aria-hidden="true" />

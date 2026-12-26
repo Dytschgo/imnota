@@ -29,6 +29,23 @@ describe('content search', () => {
     expect(searchExcerpt('x'.repeat(300), ['x'], 80)).toHaveLength(81);
   });
 
+  it('centres excerpts on the earliest matching term and ignores absent terms', () => {
+    const description = `login ${'x'.repeat(594)}button ${'y'.repeat(200)}`;
+    expect(
+      searchContent([{ ...document, fields: { description } }], 'button login', 1).results[0].excerpt,
+    ).toBe(`${description.slice(0, 180)}…`);
+    const markdown = `${'x'.repeat(100)} login ${'y'.repeat(200)}`;
+    expect(
+      searchContent(
+        [{ ...document, fields: { description: markdown, markdown: 'button' } }],
+        'button login',
+        1,
+      ).results[0].excerpt,
+    ).toBe(`…${markdown.slice(41, 221)}…`);
+    expect(searchExcerpt(markdown, ['missing', 'login'])).toBe(`…${markdown.slice(41, 221)}…`);
+    expect(searchExcerpt(markdown, ['missing'])).toBe(`${markdown.slice(0, 180)}…`);
+  });
+
   it('counts every match but materializes only the first page in input order', () => {
     const documents = Array.from({ length: 201 }, (_, index) => ({ ...document, itemId: String(index) }));
     Object.defineProperty(documents[200], 'label', {

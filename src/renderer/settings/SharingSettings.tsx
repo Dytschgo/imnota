@@ -216,7 +216,7 @@ export function SharingSettings() {
           </div>
         )}
 
-        {historyError && (
+        {historyError && !revokeTarget && (
           <div className="sharing-history-error" role="alert">
             <AlertTriangle size={15} aria-hidden="true" />
             <span>{historyError}</span>
@@ -272,7 +272,14 @@ export function SharingSettings() {
                       <a className="btn btn-ghost" href={record.url} target="_blank" rel="noreferrer">
                         <ExternalLink size={14} aria-hidden="true" /> Open
                       </a>
-                      <Button variant="ghost" disabled={mutationBusy} onClick={() => setRevokeTarget(record)}>
+                      <Button
+                        variant="ghost"
+                        disabled={mutationBusy}
+                        onClick={() => {
+                          setHistoryError('');
+                          setRevokeTarget(record);
+                        }}
+                      >
                         <Trash2 size={14} aria-hidden="true" /> Revoke
                       </Button>
                     </div>
@@ -292,6 +299,11 @@ export function SharingSettings() {
         >
           <div className="modal-form">
             <p>{revokeTarget.title}</p>
+            {historyError && (
+              <p className="imnota-preference-error" role="alert">
+                {historyError}
+              </p>
+            )}
             <div className="modal-actions">
               <Button disabled={revoking} onClick={() => setRevokeTarget(undefined)}>
                 Keep link

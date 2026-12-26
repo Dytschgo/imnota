@@ -140,7 +140,7 @@ export function createDefaultAnnotation(
   y: number,
   x2: number,
   y2: number,
-  count: number,
+  annotations: readonly Annotation[],
   theme: CanvasTheme,
   color?: string,
 ): Annotation {
@@ -157,7 +157,7 @@ export function createDefaultAnnotation(
     fill: 'transparent',
     strokeWidth: 4,
     opacity: 1,
-    zIndex: count,
+    zIndex: annotations.reduce((maximum, annotation) => Math.max(maximum, annotation.zIndex), -1) + 1,
   };
   if (kind === 'highlight')
     return { ...base, fill: semanticColor, opacity: 0.26, stroke: semanticColor, strokeWidth: 2 };
@@ -169,7 +169,12 @@ export function createDefaultAnnotation(
       fill: semanticColor,
       stroke: '#ffffff',
       strokeWidth: 2,
-      stepNumber: annotationsStepNumber(count),
+      stepNumber:
+        annotations.reduce(
+          (maximum, annotation) =>
+            Math.max(maximum, annotation.kind === 'step' ? (annotation.stepNumber ?? 1) : 0),
+          0,
+        ) + 1,
     };
   if (kind === 'text')
     return {
@@ -194,10 +199,6 @@ export function createDefaultAnnotation(
   if (kind === 'blur')
     return { ...base, fill: '#0b0d12', stroke: '#ffffff', opacity: 1, strokeWidth: 1, blurIntensity: 14 };
   return base;
-}
-
-function annotationsStepNumber(count: number): number {
-  return count + 1;
 }
 
 /** Copies a pen draft's mutable point buffer so rendered and committed strokes never alias it. */
@@ -369,7 +370,9 @@ export function AnnotationCanvas({
     const key = (event: KeyboardEvent) => {
       if (
         event.target instanceof HTMLElement &&
-        event.target.closest('input, textarea, select, [contenteditable="true"]')
+        (event.target.isContentEditable ||
+          event.target.closest('input, textarea, select, [role="dialog"]') ||
+          (event.key === 'Enter' && event.target.closest('button, a[href], [role="button"]')))
       )
         return;
       if (event.key === 'Enter' || event.key === 'Escape') {
@@ -460,9 +463,9 @@ export function AnnotationCanvas({
     const down = (event: KeyboardEvent) => {
       if (
         event.target instanceof HTMLElement &&
-        (event.target.matches('input, textarea, select') ||
-          event.target.isContentEditable ||
-          event.target.closest('[role="dialog"]'))
+        (event.target.isContentEditable ||
+          event.target.closest('input, textarea, select, [role="dialog"]') ||
+          (event.code === 'Space' && event.target.closest('button, a[href], [role="button"]')))
       )
         return;
       if (event.code === 'Space') {
@@ -625,7 +628,7 @@ export function AnnotationCanvas({
       : undefined;
     transformer.nodes(selected ? [selected] : []);
     transformer.getLayer()?.batchDraw();
-  }, [annotations, selectedId]);
+  }, [annotations, selectedId, imageObj]);
 
   function localPointer(event: PointerEvent | MouseEvent | DragEvent): { x: number; y: number } | null {
     const bounds = wrapRef.current?.getBoundingClientRect();
@@ -698,7 +701,7 @@ export function AnnotationCanvas({
       point.y,
       point.x + 2,
       point.y + 2,
-      annotations.length,
+      annotations,
       theme,
       annotationColor,
     );
@@ -826,7 +829,7 @@ export function AnnotationCanvas({
         point.y,
         point.x + 2,
         point.y + 2,
-        annotations.length,
+        annotations,
         theme,
         annotationColor,
       ),
@@ -1358,10 +1361,13 @@ export function AnnotationCanvas({
                     hitStrokeWidth={12 / viewport.scale}
                     draggable={!draft}
                     onDragEnd={(event) => {
+                      const x = Math.max(0, Math.min(image.width - cropBounds.width, event.target.x()));
+                      const y = Math.max(0, Math.min(image.height - cropBounds.height, event.target.y()));
+                      event.target.position({ x, y });
                       setCropBox({
                         ...(cropBox ?? draft!),
-                        x: Math.max(0, Math.min(image.width - cropBounds.width, event.target.x())),
-                        y: Math.max(0, Math.min(image.height - cropBounds.height, event.target.y())),
+                        x,
+                        y,
                         width: cropBounds.width,
                         height: cropBounds.height,
                       });

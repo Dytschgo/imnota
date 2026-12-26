@@ -115,7 +115,7 @@ The overlay defaults to Area. Drag a rectangle, choose Window and click a window
 
 ### Source info
 
-Record source info is **off by default**; turn it on under Settings → Features. While **Settings → Features → Record source info** is on, each new capture or import stores where it came from with the screenshot, and Imnota writes it under the picture's heading as a `Source:` list. The record is stored in `project.json` and nowhere else. Imnota does not send it anywhere; it leaves the device only inside an export or hosted link that you share yourself. Edit any field or choose **Remove source info** in the inspector's **Source** section. Turning the setting off stops recording for new screenshots and leaves source info out of exports; existing records stay in the project until you remove them.
+Record source info is **off by default**; turn it on under Settings → Features. While **Settings → Features → Record source info** is on, each new capture or import stores where it came from with the screenshot, and Imnota writes it under the picture's heading as a `Source:` list. The record is stored in `project.json` and nowhere else. Imnota does not send it anywhere; it leaves the device only inside an export or hosted link that you share yourself. Edit any field or choose **Remove source info** in the inspector's **Source** section. Source fields save when you leave the field or press Enter. An incomplete URL stays visible with a message until you enter a complete http(s) URL; it does not replace the saved URL. Turning the setting off stops recording for new screenshots and leaves source info out of exports; existing records stay in the project until you remove them.
 
 What is recorded depends on the platform and capture mode:
 
@@ -141,7 +141,7 @@ Text blocks contain Markdown and can be edited or previewed. Drawings use the em
 
 Imnota periodically saves active screenshot edits and Markdown text blocks during continuous editing. After an interruption, reopening loads the last completed save. If a screenshot save fails, you can retry even after the project refreshes.
 
-The mixed collection order is authoritative for Markdown and visual export. Text blocks do not create image assets; included screenshots and drawings do. The current drawing editor intentionally supports a focused toolset. Full `.excalidraw` import/export compatibility is planned separately.
+The mixed collection order is authoritative for Markdown and visual export. Text blocks do not create image assets; included screenshots and drawings do. The current drawing editor intentionally supports a focused toolset. Element hyperlinks are not retained in saved drawings. Full `.excalidraw` import/export compatibility is planned separately.
 
 ## Annotate
 
@@ -150,6 +150,8 @@ Select / Move is the default tool. Drag empty screenshot space to pan; drag an a
 Hold Shift while drawing a new geometric annotation to make boxes square, ellipses circular, or arrows snap to horizontal, vertical or 45-degree directions. Crop and Freehand remain unconstrained. Tab into the annotation canvas, then use Tab or Shift+Tab to select annotations in stacking order. Moving past either end releases focus; Escape clears selection. A newly drawn mark stays selected for immediate keyboard editing, including when it is drawn over another mark. A cancelled drawing gesture saves no new mark. With the canvas focused, arrow keys move the selected annotation by one image pixel, or ten with Shift. A continuous burst of nudges forms one Undo step; another edit, selection change or a pause of more than one second starts a new step. Text fields and crop controls retain their keyboard behavior. A new text note becomes one Undo step when committed; cancelling it leaves no empty note. After panning or zooming, resizing the window or panels preserves the zoom and centred image point. Fit returns to automatic fitting on resize.
 
 Double-click the screenshot to create a text box and type immediately. Enter confirms, Shift+Enter inserts a line, and Escape cancels. After confirmation, Imnota returns to Select / Move with the note selected. Text notes are numbered within their screenshot, such as `Picture 2 / Note 1`. Visual marks such as arrows, boxes and steps also appear under `Picture N / Marks` with kind, id and position as percentages of the source image. Crop stays an image operation. Blur and pixelate marks are listed only as a count, such as `- 2 redacted regions`, with no ids, positions or sizes, so Markdown does not outline secrets.
+
+Numeric annotation properties keep your typed value until you leave the field or press Enter, then constrain it to the supported range. Clearing a numeric field restores its previous value when committed. Undo restores a committed edit.
 
 The application selects semantic annotation colors for the active theme; a compact palette allows overrides. This affects the live canvas. Prompt PNG rendering separately corrects contrast for a white export background without modifying the source screenshot or saved annotation intent.
 

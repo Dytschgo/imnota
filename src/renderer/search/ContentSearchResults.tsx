@@ -27,6 +27,7 @@ export function ContentSearchResults({
   onSelect,
 }: Props) {
   const [refresh, setRefresh] = useState(0);
+  const [focusRefresh, setFocusRefresh] = useState(0);
   // A new projects array represents the library refresh generation, including edits with
   // unchanged timestamps. Keeping that identity in the render key hides old rows immediately.
   const identity = useMemo(
@@ -39,31 +40,32 @@ export function ContentSearchResults({
     error?: string;
   }>();
   const previousIndex = useRef<
-    { workspacePath: string; projects: ProjectListItem[]; refresh: number } | undefined
+    { workspacePath: string; projects: ProjectListItem[]; refresh: number; focusRefresh: number } | undefined
   >(undefined);
 
   useEffect(() => {
     const refreshSearch = () => setRefresh((value) => value + 1);
     // Existing project watchers report external content changes, even without metadata edits.
     const unsubscribe = window.imnota.onProjectWatchEvent?.(refreshSearch);
-    window.addEventListener('focus', refreshSearch);
+    const refreshOnFocus = () => setFocusRefresh((value) => value + 1);
+    window.addEventListener('focus', refreshOnFocus);
     return () => {
       unsubscribe?.();
-      window.removeEventListener('focus', refreshSearch);
+      window.removeEventListener('focus', refreshOnFocus);
     };
   }, []);
 
   useEffect(() => {
     let current = true;
-    setState(undefined);
     const timer = window.setTimeout(() => {
       const previous = previousIndex.current;
       const rebuild =
         !previous ||
         previous.workspacePath !== workspacePath ||
         previous.projects !== projects ||
-        previous.refresh !== refresh;
-      previousIndex.current = { workspacePath, projects, refresh };
+        previous.refresh !== refresh ||
+        previous.focusRefresh !== focusRefresh;
+      previousIndex.current = { workspacePath, projects, refresh, focusRefresh };
       void Promise.resolve()
         .then(() =>
           window.imnota.searchContent({ workspacePath, query, favouritesOnly, scope, refresh: rebuild }),
@@ -83,7 +85,7 @@ export function ContentSearchResults({
       current = false;
       window.clearTimeout(timer);
     };
-  }, [identity, query, workspacePath, projects, favouritesOnly, scope, refresh]);
+  }, [identity, query, workspacePath, projects, favouritesOnly, scope, refresh, focusRefresh]);
 
   const current = state?.identity === identity ? state : undefined;
   const results = current?.response?.results ?? [];

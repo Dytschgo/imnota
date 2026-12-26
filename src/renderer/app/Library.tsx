@@ -289,7 +289,15 @@ export function Library({
                       <ProjectIcon icon={project.icon} />
                     </div>
                     <div className="project-row-copy">
-                      <strong>{collection.name}</strong>
+                      <strong>
+                        {collectionDisplayName(
+                          collection.name,
+                          project.projectPath,
+                          project.collections
+                            .filter((entry) => entry.id !== collection.id)
+                            .map((entry) => entry.name),
+                        )}
+                      </strong>
                       <span>{project.name}</span>
                       <small>
                         archived collection · edited {new Date(collection.updatedAt).toLocaleDateString()}

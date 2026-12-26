@@ -4,6 +4,7 @@ import {
   Diamond,
   Frame,
   MousePointer2,
+  Minus,
   Pencil,
   RectangleHorizontal,
   Square,
@@ -49,7 +50,7 @@ const tools: ToolButton[] = [
   { label: 'Frame', tool: 'frame', icon: Frame },
   { label: 'Text', tool: 'text', icon: Type },
   { label: 'Arrow', tool: 'arrow', icon: ArrowUpRight },
-  { label: 'Line', tool: 'line', icon: RectangleHorizontal },
+  { label: 'Line', tool: 'line', icon: Minus },
   { label: 'Freehand', tool: 'freedraw', icon: Pencil },
 ];
 
@@ -257,7 +258,7 @@ export function DrawingEditor({
             // The transparent editor reveals the shared workspace outside Excalidraw's
             // dark color filter. Never persist this display-only background.
             const nextSource = serializeAsJSON(
-              elements,
+              elements.map((element) => (element.link ? { ...element, link: null } : element)),
               { ...appState, viewBackgroundColor: loaded.sourceBackground },
               {},
               'local',

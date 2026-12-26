@@ -1,4 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
+import { savedBackgrounds, saveBackground } from './background-library';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BACKGROUND_IMAGE_MAX_BYTES, DEFAULT_APPEARANCE } from '../../shared/preferences';
 import { AppearanceSettings } from './AppearanceSettings';
@@ -76,6 +78,119 @@ afterEach(() => {
 });
 
 describe('AppearanceSettings backdrop upload ownership', () => {
+  it('keeps opacity enabled during a save and commits the adjustment made while saving', async () => {
+    const saves = [deferred<void>(), deferred<void>()];
+    const onChange = vi.fn(async () => undefined);
+    function Settings() {
+      const [value, setValue] = useState({
+        ...DEFAULT_APPEARANCE,
+        glassLevel: 'balanced' as const,
+        backgroundImage: 'preset:mist-light',
+      });
+      const [saving, setSaving] = useState(false);
+      return (
+        <AppearanceSettings
+          value={value}
+          disabled={saving}
+          onChange={async (next) => {
+            const index = onChange.mock.calls.length;
+            onChange();
+            setSaving(true);
+            await saves[index].promise;
+            setValue(next as typeof value);
+            setSaving(false);
+          }}
+        />
+      );
+    }
+    render(<Settings />);
+    const slider = screen.getByRole('slider', { name: /Background opacity/ });
+    slider.focus();
+    fireEvent.change(slider, { target: { value: '0.4' } });
+    fireEvent.keyUp(slider, { key: 'ArrowLeft' });
+    await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+    expect(slider).toBeEnabled();
+    expect(slider).toHaveFocus();
+    fireEvent.change(slider, { target: { value: '0.22' } });
+    fireEvent.keyUp(slider, { key: 'ArrowLeft' });
+    await act(async () => saves[0].resolve());
+    await waitFor(() => expect(onChange).toHaveBeenCalledTimes(2));
+    await act(async () => saves[1].resolve());
+    expect(slider).toHaveValue('0.22');
+    expect(slider).toHaveFocus();
+  });
+
+  it.each(['theme', 'accent', 'glass'] as const)(
+    'preserves an upload while changing %s during library storage',
+    async (control) => {
+      const stored = deferred<void>();
+      vi.mocked(saveBackground).mockImplementationOnce(() => stored.promise);
+      const image = 'data:image/jpeg;base64,AA==';
+      const onChange = vi.fn();
+      let value = { ...DEFAULT_APPEARANCE };
+      const view = render(<AppearanceSettings value={value} onChange={onChange} />);
+      upload(new File(['image'], 'upload.png', { type: 'image/png' }));
+      await act(async () => MockFileReader.instances[0].complete('data:image/png;base64,AA=='));
+      await act(async () => imageDecodes[0].resolve());
+      expect(saveBackground).toHaveBeenCalledWith('upload.png', image);
+      fireEvent.click(
+        screen.getByRole(control === 'glass' ? 'checkbox' : 'radio', {
+          name: control === 'theme' ? 'Dark' : control === 'accent' ? 'Amber' : /Glass surfaces/,
+        }),
+      );
+      await waitFor(() => expect(onChange).toHaveBeenCalledOnce());
+      value = onChange.mock.calls[0][0];
+      view.rerender(<AppearanceSettings value={value} onChange={onChange} />);
+      vi.mocked(savedBackgrounds).mockResolvedValueOnce([
+        { id: 'uploaded', name: 'upload.png', dataUrl: image, addedAt: 1 },
+      ]);
+      await act(async () => stored.resolve());
+      expect(onChange).toHaveBeenCalledTimes(2);
+      expect(onChange.mock.calls[1][0]).toMatchObject({
+        ...value,
+        backgroundImage: image,
+        glassLevel: 'balanced',
+      });
+      expect(
+        within(screen.getByRole('group', { name: 'Uploaded backdrops' })).getByRole('button', {
+          name: 'upload.png',
+        }),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it('applies a completed upload after an unrelated appearance save finishes', async () => {
+    const saving = deferred<void>();
+    const image = 'data:image/jpeg;base64,AA==';
+    const changes: Array<typeof DEFAULT_APPEARANCE> = [];
+    function Settings() {
+      const [value, setValue] = useState({ ...DEFAULT_APPEARANCE });
+      const [disabled, setDisabled] = useState(false);
+      return (
+        <AppearanceSettings
+          value={value}
+          disabled={disabled}
+          onChange={async (next) => {
+            changes.push(next);
+            setDisabled(true);
+            if (changes.length === 1) await saving.promise;
+            setValue(next);
+            setDisabled(false);
+          }}
+        />
+      );
+    }
+    render(<Settings />);
+    upload(new File(['image'], 'upload.png', { type: 'image/png' }));
+    await act(async () => MockFileReader.instances[0].complete('data:image/png;base64,AA=='));
+    fireEvent.click(screen.getByRole('radio', { name: 'Dark' }));
+    await act(async () => imageDecodes[0].resolve());
+    expect(changes).toHaveLength(1);
+    await act(async () => saving.resolve());
+    expect(changes).toHaveLength(2);
+    expect(changes[1]).toMatchObject({ mode: 'dark', backgroundImage: image });
+  });
+
   it('shows the opacity slider only while glass shows a backdrop, and ignores stored desktop glass', () => {
     const value = {
       ...DEFAULT_APPEARANCE,

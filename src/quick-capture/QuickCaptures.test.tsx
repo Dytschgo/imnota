@@ -1,10 +1,21 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { Annotation } from '../shared/types';
 import type { QuickCaptureState } from '../shared/quick-capture';
 import { QuickCaptures } from './QuickCaptures';
 
 vi.mock('../renderer/components/AnnotationCanvas', () => ({
-  AnnotationCanvas: () => <div data-testid="compact-canvas" />,
+  AnnotationCanvas: ({ onChange }: { onChange(annotations: Annotation[]): void }) => (
+    <div data-testid="compact-canvas">
+      <button
+        onClick={() =>
+          onChange([{ id: 'unapplied', kind: 'rectangle', x: 1, y: 2, width: 20, height: 30, zIndex: 0 }])
+        }
+      >
+        Draw annotation
+      </button>
+    </div>
+  ),
 }));
 vi.mock('../renderer/export-image', () => ({
   renderAnnotatedImage: vi.fn(async () => 'data:image/png;base64,edited'),
@@ -192,4 +203,21 @@ it('supports card keyboard copy/hide and discards only the explicitly selected c
   await waitFor(() => expect(screen.queryByTestId('quick-capture-second')).not.toBeInTheDocument());
   expect(screen.getByTestId('quick-capture-first')).toBeVisible();
   expect(window.imnotaQuickCapture.discard).toHaveBeenCalledExactlyOnceWith({ id: 'second', revision: 1 });
+});
+
+it('keeps the current editor when another overlay requests Annotate and leaves the new capture as a card', async () => {
+  state.editorCaptureId = 'first';
+  render(<QuickCaptures />);
+  await screen.findByTestId('compact-canvas');
+  fireEvent.click(screen.getByRole('button', { name: 'Draw annotation' }));
+  state.editorCaptureId = 'second';
+  await act(async () => changed());
+  expect(window.imnotaQuickCapture.edit).toHaveBeenCalledExactlyOnceWith({ id: 'first', revision: 1 });
+  expect(screen.getByRole('main')).toHaveAttribute('data-quick-capture-editor', 'first');
+  fireEvent.click(screen.getByRole('button', { name: 'Apply edits' }));
+  await screen.findByTestId('quick-capture-second');
+  expect(window.imnotaQuickCapture.apply).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'first', annotations: [expect.objectContaining({ id: 'unapplied' })] }),
+  );
+  expect(window.imnotaQuickCapture.edit).toHaveBeenCalledTimes(1);
 });

@@ -358,7 +358,7 @@ export default function App() {
           restored.set({ view: validCheckpoint.view, search: validCheckpoint.search });
         } else if (
           validCheckpoint &&
-          ['projects', 'recent', 'favourites', 'settings'].includes(validCheckpoint.view)
+          ['projects', 'recent', 'favourites', 'archived', 'settings'].includes(validCheckpoint.view)
         ) {
           useAppStore.getState().set({ view: validCheckpoint.view, search: validCheckpoint.search });
         } else if (projects[0]) {
@@ -420,10 +420,6 @@ export default function App() {
     updateStatus?.currentVersion,
     whatsNewRelease,
   ]);
-
-  useEffect(() => {
-    document.documentElement.style.fontSize = `${store.settings.interfaceScale * 100}%`;
-  }, [store.settings.interfaceScale]);
 
   useEffect(() => {
     const unsubscribe = window.imnota.onUpdateStatus((status) => {
@@ -1549,6 +1545,7 @@ export default function App() {
     );
   }
   async function openContentSearchResult(result: ContentSearchResult) {
+    const previousLocation = currentLocation();
     const opening = guardedSnapshot(async () => {
       const next = await window.imnota.loadProject(result.projectPath);
       const target = [
@@ -1590,6 +1587,9 @@ export default function App() {
     if (result.itemId) state.set({ activeScreenshotId: result.itemId });
     state.set({ leftPanelOpen: true });
     setSearchTarget({ result, identity, query: state.search });
+    setNavigationStack((stack) =>
+      pushNavigationLocation(replaceNavigationLocation(stack, previousLocation), currentLocation()),
+    );
   }
   async function duplicateScreenshot() {
     const current = useAppStore.getState();
@@ -2142,7 +2142,11 @@ export default function App() {
           id: crypto.randomUUID(),
           x: copiedAnnotation.current.x + 16,
           y: copiedAnnotation.current.y + 16,
-          zIndex: persistence.annotations.length,
+          zIndex:
+            persistence.annotations.reduce(
+              (maximum, annotation) => Math.max(maximum, annotation.zIndex),
+              -1,
+            ) + 1,
         };
         changeAnnotations([...persistence.annotations, copy]);
         setSelectedAnnotationId(copy.id);
@@ -2264,11 +2268,11 @@ export default function App() {
               ? () => void flushAll()
               : undefined
         }
-        searchShortcut={shortcutLabel('project.search')}
+        searchShortcut={shortcutHint('project.search')}
         navigationShortcuts={{
-          projects: shortcutLabel('navigation.projects'),
-          recent: shortcutLabel('navigation.recent'),
-          favourites: shortcutLabel('navigation.favourites'),
+          projects: shortcutHint('navigation.projects'),
+          recent: shortcutHint('navigation.recent'),
+          favourites: shortcutHint('navigation.favourites'),
           back: shortcutHint('navigation.back'),
           forward: shortcutHint('navigation.forward'),
           settings: shortcutHint('navigation.settings'),

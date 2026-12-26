@@ -135,3 +135,35 @@ test('a corrupt drawing keeps its title and inspector restore action available',
   fireEvent.click(restore);
   expect(onShowInspector).toHaveBeenCalledExactlyOnceWith(restore);
 });
+
+test('Line has a distinct line icon', () => {
+  render(
+    <DrawingEditor source={JSON.stringify({ elements: [], appState: {} })} theme="dark" onChange={vi.fn()} />,
+  );
+  expect(screen.getByRole('button', { name: 'Line' }).querySelector('.lucide-minus')).not.toBeNull();
+});
+
+test('element hyperlinks never reach saved drawing source and later edits still save', () => {
+  const onChange = vi.fn();
+  const elements = [{ type: 'rectangle', version: 1, link: null }];
+  render(
+    <DrawingEditor source={JSON.stringify({ elements, appState: {} })} theme="dark" onChange={onChange} />,
+  );
+  const appState = { activeTool: { type: 'selection' }, currentItemRoundness: 'sharp' };
+  const emit = (scene: Array<{ type: string; version: number; link: string | null }>) =>
+    act(() =>
+      engine.props?.onChange?.(
+        scene as unknown as Parameters<NonNullable<ExcalidrawProps['onChange']>>[0],
+        appState as Parameters<NonNullable<ExcalidrawProps['onChange']>>[1],
+        {},
+      ),
+    );
+  emit(elements);
+  fireEvent.keyDown(screen.getByTestId('drawing-editor-canvas'), { key: 'k', metaKey: true });
+  engine.serialize.mockImplementation((scene) => JSON.stringify(scene));
+  emit([{ ...elements[0], version: 2, link: 'https://example.com' }]);
+  expect(JSON.parse(onChange.mock.lastCall![0])[0].link).toBeNull();
+  emit([{ ...elements[0], version: 3, link: 'https://example.com' }]);
+  expect(onChange).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(onChange.mock.lastCall![0])[0].link).toBeNull();
+});

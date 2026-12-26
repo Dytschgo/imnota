@@ -68,9 +68,15 @@ export function FloatingUpdateControl({
   const close = (returnFocus = false) => {
     cancelClose();
     setOpen(false);
-    if (returnFocus && buttonRef.current && document.activeElement !== buttonRef.current) {
+    if (
+      returnFocus &&
+      buttonRef.current &&
+      !buttonRef.current.disabled &&
+      document.activeElement !== buttonRef.current
+    ) {
       suppressNextFocus.current = true;
       buttonRef.current.focus();
+      if (document.activeElement !== buttonRef.current) suppressNextFocus.current = false;
     }
   };
   const scheduleClose = () => {
@@ -104,7 +110,17 @@ export function FloatingUpdateControl({
       window.removeEventListener('resize', positionPopover);
       window.removeEventListener('scroll', positionPopover, true);
     };
-  }, [open, current.releaseNotes, current.releaseUrl]);
+  }, [
+    open,
+    current.state,
+    current.message,
+    current.version,
+    channelLabel,
+    percent,
+    placement,
+    current.releaseNotes,
+    current.releaseUrl,
+  ]);
 
   useLayoutEffect(() => () => cancelClose(), []);
 

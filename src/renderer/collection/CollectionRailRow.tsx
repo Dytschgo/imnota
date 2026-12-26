@@ -58,6 +58,7 @@ function CollectionRailRowView({
       onDragEnd={() => onDragIndex(null)}
       onDragOver={(event) => event.preventDefault()}
       onDrop={(event) => {
+        if (event.dataTransfer?.files?.length) return;
         event.preventDefault();
         event.stopPropagation();
         onReorder(index);

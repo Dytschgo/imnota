@@ -8,7 +8,7 @@ import { SideNav } from './SideNav';
 
 export interface AppShellProps {
   children: ReactNode;
-  searchShortcut: string;
+  searchShortcut?: string;
   saveState?: 'saved' | 'saving' | 'error';
   onRetrySave?(): void;
   onNavigate(view: AppView): void | Promise<void>;
@@ -221,11 +221,11 @@ export function AppShell({
               data-testid="search-trigger"
               onClick={() => void onSearch()}
               disabled={!store.settings.workspacePath}
-              aria-label={`Search (${searchShortcut})`}
+              aria-label={searchShortcut ? `Search (${searchShortcut})` : 'Search'}
             >
               <Search size={15} aria-hidden="true" />
               <span>Search</span>
-              <kbd>{searchShortcut}</kbd>
+              {searchShortcut && <kbd>{searchShortcut}</kbd>}
             </button>
             {store.snapshot ? (
               <>

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ImnotaBridge } from '../../shared/types';
 import type { HostedShareRecord } from '../../shared/workflow-bridge';
@@ -85,6 +85,52 @@ function approveAndPublish() {
 }
 
 describe('HostedShareDialog', () => {
+  it.each(['revoke', 'retry', 'dismiss'] as const)(
+    'keeps upload controls honest during history %s',
+    async (operation) => {
+      let finish!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const warning = recoveryWarning('Earlier upload needs attention.');
+      const listHostedShares = vi
+        .fn<ImnotaBridge['listHostedShares']>()
+        .mockResolvedValueOnce({ ok: true, value: { records: [active], recoveryWarnings: [warning] } })
+        .mockImplementation(async () => {
+          await gate;
+          return { ok: true, value: { records: [active], recoveryWarnings: [] } };
+        });
+      bridge({
+        listHostedShares,
+        revokeHostedShare: vi.fn(async () => {
+          await gate;
+          return { ok: true as const, value: revoked };
+        }),
+        dismissHostedShareRecoveryWarning: vi.fn(async () => {
+          await gate;
+          return { ok: true as const, value: undefined };
+        }),
+      });
+      render(<HostedShareDialog artifacts={artifacts} onClose={vi.fn()} onError={vi.fn()} />);
+      await screen.findByText(warning.message);
+      if (operation === 'revoke') {
+        fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
+        fireEvent.click(
+          within(screen.getByRole('dialog', { name: 'Revoke this hosted link?' })).getByRole('button', {
+            name: 'Revoke link',
+          }),
+        );
+      } else
+        fireEvent.click(
+          screen.getByRole('button', { name: operation === 'retry' ? 'Retry recovery' : 'Dismiss' }),
+        );
+      expect(screen.queryByText('Creating your link…')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Cancel upload' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Create link' })).toBeDisabled();
+      await act(async () => finish());
+    },
+  );
+
   it.each(['forward', 'backward'] as const)(
     'wraps %s around collapsed shared-link history instead of targeting its hidden Revoke button',
     async (direction) => {

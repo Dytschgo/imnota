@@ -153,3 +153,82 @@ describe('annotated image render limits', () => {
     ).rejects.toThrow(/Reduce that font size before rendering/);
   });
 });
+
+describe('exported privacy masks', () => {
+  test.each([
+    ['pixelate', 10.9, 12.9, 20.9, 10.9, { x: 10, y: 12, width: 22, height: 12 }],
+    ['pixelate', 31.8, 23.8, -20.9, -10.9, { x: 10, y: 12, width: 22, height: 12 }],
+    ['pixelate', -3.2, 95.2, 10.4, 20.4, { x: 0, y: 95, width: 8, height: 5 }],
+    ['blur', 10.9, 12.9, 20.9, 10.9, { x: 10, y: 12, width: 22, height: 12 }],
+    ['blur', -3.2, 95.2, 10.4, 20.4, { x: 0, y: 95, width: 8, height: 5 }],
+  ] as const)(
+    'renders %s over every editor-covered source pixel (%s, %s, %s, %s)',
+    async (kind, x, y, width, height, expected) => {
+      const bitmap = { src: '', naturalWidth: 100, naturalHeight: 100, decode: async () => undefined };
+      vi.stubGlobal(
+        'Image',
+        class {
+          constructor() {
+            return bitmap;
+          }
+        },
+      );
+      const samples: unknown[][] = [];
+      const painted: Array<{ x: number; y: number; width: number; height: number }> = [];
+      vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+        this: HTMLCanvasElement,
+      ) {
+        return new Proxy(
+          { canvas: this },
+          {
+            get(target, property) {
+              if (property === 'canvas') return target.canvas;
+              if (property === 'measureText') return () => ({ width: 10 });
+              if (property === 'getLineDash') return () => [];
+              if (property === 'getImageData') return () => ({ data: new Uint8ClampedArray(4) });
+              if (property === 'drawImage')
+                return (...args: unknown[]) => {
+                  if (args[0] === bitmap && args.length === 9) samples.push(args);
+                };
+              return () => undefined;
+            },
+          },
+        ) as unknown as CanvasRenderingContext2D;
+      });
+      const capture = (shape: Konva.Shape) => {
+        const point = shape.getAbsolutePosition();
+        painted.push({ ...point, width: shape.width(), height: shape.height() });
+      };
+      const drawImage = Konva.Image.prototype._sceneFunc;
+      vi.spyOn(Konva.Image.prototype, '_sceneFunc').mockImplementation(function (this: Konva.Image, context) {
+        if (this.image() instanceof HTMLCanvasElement) capture(this);
+        drawImage.call(this, context);
+      });
+      const drawRect = Konva.Rect.prototype._sceneFunc;
+      vi.spyOn(Konva.Rect.prototype, '_sceneFunc').mockImplementation(function (this: Konva.Rect, context) {
+        if (this.fill() === '#0b0d12') capture(this);
+        drawRect.call(this, context);
+      });
+      vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,masked');
+      try {
+        const output = await renderAnnotatedImageWithDimensions(
+          { filename: 'private.png', dataUrl: 'source', width: 100, height: 100 },
+          [{ id: 'mask', kind, x, y, width, height, strokeWidth: 0, zIndex: 0 }],
+        );
+        expect(output.dataUrl).toBe('data:image/png;base64,masked');
+        expect(painted.length).toBeGreaterThan(0);
+        for (const mask of painted) {
+          expect({ ...mask, x: mask.x + output.bounds.x, y: mask.y + output.bounds.y }).toEqual(expected);
+        }
+        if (kind === 'pixelate') {
+          expect(samples.length).toBeGreaterThan(0);
+          for (const sample of samples)
+            expect(sample.slice(1, 5)).toEqual([expected.x, expected.y, expected.width, expected.height]);
+        }
+      } finally {
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+      }
+    },
+  );
+});

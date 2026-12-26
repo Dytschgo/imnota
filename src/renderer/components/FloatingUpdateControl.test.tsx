@@ -269,3 +269,50 @@ it.each([undefined, 'https://example.com/release'])(
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   },
 );
+
+it('does not suppress a later focus after Escape cannot focus a disabled trigger', () => {
+  const callbacks = { onCheck: vi.fn(), onDownload: vi.fn(), onInstall: vi.fn(), onRetry: vi.fn() };
+  const { rerender } = render(<FloatingUpdateControl {...callbacks} status={{ state: 'downloading' }} />);
+  fireEvent.pointerEnter(screen.getByTestId('update-indicator'));
+  const panel = screen.getByRole('dialog');
+  panel.focus();
+  fireEvent.keyDown(panel, { key: 'Escape' });
+  rerender(<FloatingUpdateControl {...callbacks} status={{ state: 'downloaded' }} />);
+  fireEvent.focus(screen.getByRole('button', { name: 'Restart to update' }));
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+});
+
+it('repositions an open panel when update status text changes its height', () => {
+  const callbacks = { onCheck: vi.fn(), onDownload: vi.fn(), onInstall: vi.fn(), onRetry: vi.fn() };
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+    top: 500,
+    bottom: 530,
+    left: 20,
+    right: 50,
+    width: 30,
+    height: 30,
+    x: 20,
+    y: 500,
+    toJSON() {},
+  });
+  const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.textContent?.includes('Connection failed') ? 160 : 50;
+  });
+  const { rerender } = render(
+    <FloatingUpdateControl {...callbacks} status={{ state: 'idle' }} placement="nav" />,
+  );
+  fireEvent.pointerEnter(screen.getByTestId('update-indicator'));
+  expect(screen.getByRole('dialog')).toHaveStyle({ top: '450px' });
+  rerender(
+    <FloatingUpdateControl
+      {...callbacks}
+      status={{ state: 'error', message: 'Connection failed. Try again later.' }}
+      placement="nav"
+    />,
+  );
+  expect(screen.getByRole('dialog')).toHaveStyle({ top: '340px' });
+  rect.mockRestore();
+  height.mockRestore();
+});

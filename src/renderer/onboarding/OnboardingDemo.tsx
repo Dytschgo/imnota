@@ -29,7 +29,7 @@ import type {
 import { AnnotationCanvas } from '../components/AnnotationCanvas';
 import { describeCopyDelivery } from '../export/clipboard-delivery';
 import { copyVariantLabels } from '../export/copy-variant-labels';
-import type { PromptDeliveryOutcome } from '../export/PromptBundleCard';
+import type { BundleDeliveryOutcome } from '../export/PromptBundleCard';
 import { renderAnnotatedImage } from '../export-image';
 import { completedOnboarding, ONBOARDING_VERSION, type OnboardingPreferences } from '../settings/preferences';
 import {
@@ -78,13 +78,15 @@ const TOOLS: Array<{ tool: 'select' | AnnotationKind; label: string; icon: typeo
 
 const STEPS = ['Add screenshot', 'Annotate', 'Copy prompt'];
 
-const COPY_OUTCOME_LABELS: Record<PromptDeliveryOutcome, string> = {
+const COPY_OUTCOME_LABELS: Record<BundleDeliveryOutcome, string> = {
   combined: 'Markdown + image prepared',
   markdown: 'Markdown copied',
   image: 'Image copied',
   paths: 'File paths copied',
   terminal: 'Copied for terminal',
   files: 'Files ready',
+  'files-text': 'Files + text ready',
+  'files-rich': 'Files + rich copy ready',
   opened: 'Files opened',
 };
 
@@ -113,7 +115,7 @@ export function OnboardingDemo({
   const [tool, setTool] = useState<'select' | AnnotationKind>('select');
   const [bundle, setBundle] = useState<OnboardingBundle | null>(null);
   const [handoff, setHandoff] = useState<OnboardingHandoffGrant | null>(null);
-  const [copyOutcome, setCopyOutcome] = useState<PromptDeliveryOutcome>();
+  const [copyOutcome, setCopyOutcome] = useState<BundleDeliveryOutcome>();
   const [copyWarning, setCopyWarning] = useState('');
   const [openStatus, setOpenStatus] = useState('');
   const [copyAttempted, setCopyAttempted] = useState(false);
@@ -182,7 +184,10 @@ export function OnboardingDemo({
       const focusable = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled), [tabindex="0"]')];
       const first = focusable[0];
       const last = focusable.at(-1);
-      if (event.shiftKey && document.activeElement === first) {
+      if (!focusable.includes(document.activeElement as HTMLElement)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus();
+      } else if (event.shiftKey && document.activeElement === first) {
         event.preventDefault();
         last?.focus();
       } else if (!event.shiftKey && document.activeElement === last) {
@@ -247,7 +252,7 @@ export function OnboardingDemo({
     try {
       if (!handoff || !onCopyHandoff) throw new Error('The native handoff is unavailable.');
       const placed = await onCopyHandoff(handoff, variant);
-      const delivery = describeCopyDelivery(variant, placed || undefined, true);
+      const delivery = describeCopyDelivery(variant, placed || undefined, true, platform);
       setCopyOutcome(delivery.outcome);
       setCopyWarning(delivery.warning ?? '');
       setOpenStatus('');
@@ -446,7 +451,10 @@ export function OnboardingDemo({
               </figure>
               <div className="imnota-onboarding-instruction">
                 <h2>
-                  {copyOutcome === 'combined' || copyOutcome === 'files'
+                  {copyOutcome === 'combined' ||
+                  copyOutcome === 'files' ||
+                  copyOutcome === 'files-text' ||
+                  copyOutcome === 'files-rich'
                     ? 'The handoff is ready'
                     : 'Copy the bundle'}
                 </h2>

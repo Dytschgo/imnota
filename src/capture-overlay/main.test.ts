@@ -341,3 +341,30 @@ it('highlights an identified window on hover and does not begin a region drag', 
   });
   expect(window.imnotaCapture.pointer).not.toHaveBeenCalledWith(expect.objectContaining({ phase: 'begin' }));
 });
+
+it('reports a failed Copy and clears a previous success while retrying', async () => {
+  const { selectionHandler } = await setup();
+  selectionHandler(
+    selectionState({
+      selection: { x: 10, y: 10, width: 200, height: 100 },
+      complete: true,
+      actionsDisplayId: 2,
+    }),
+  );
+  const button = document.querySelector<HTMLButtonElement>('[data-action="copy"]')!;
+  button.click();
+  await vi.waitFor(() => expect(document.body).toHaveTextContent('Image copied'));
+  let reject!: (reason: Error) => void;
+  vi.mocked(window.imnotaCapture.copy).mockImplementationOnce(
+    () =>
+      new Promise((_resolve, fail) => {
+        reject = fail;
+      }),
+  );
+  button.click();
+  expect(document.body).not.toHaveTextContent('Image copied');
+  reject(new Error('clipboard busy'));
+  await vi.waitFor(() => expect(document.body).toHaveTextContent('Could not copy image. Try again.'));
+  button.click();
+  await vi.waitFor(() => expect(document.body).toHaveTextContent('Image copied'));
+});

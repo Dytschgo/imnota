@@ -1,9 +1,9 @@
 import type { ClipboardFormatsReport, WindowsCopyVariantId } from '../../shared/workflow-bridge';
 import { detectShortcutPlatform } from '../../shared/shortcuts';
-import type { PromptDeliveryOutcome, BundleDeliveryOutcome } from './PromptBundleCard';
+import type { BundleDeliveryOutcome } from './PromptBundleCard';
 
 export interface CombinedDeliveryDescription {
-  outcome?: PromptDeliveryOutcome;
+  outcome?: BundleDeliveryOutcome;
   warning?: string;
 }
 
@@ -19,7 +19,8 @@ function verifiedFormats(placed: ClipboardFormatsReport): string[] {
 function sentenceList(items: readonly string[]): string {
   if (!items.length) return 'No requested format was confirmed on the clipboard.';
   if (items.length === 1 && items[0] === 'files') return 'Files were confirmed on the clipboard.';
-  if (items.length === 1) return `${items[0]} was confirmed on the clipboard.`;
+  if (items.length === 1)
+    return `${items[0][0].toUpperCase()}${items[0].slice(1)} was confirmed on the clipboard.`;
   const displayed = [...items];
   displayed[0] = `${displayed[0][0].toUpperCase()}${displayed[0].slice(1)}`;
   return `${displayed.slice(0, -1).join(', ')} and ${displayed.at(-1)} were confirmed on the clipboard.`;
@@ -39,6 +40,7 @@ export function describeCopyDelivery(
   variant: WindowsCopyVariantId,
   placed: ClipboardFormatsReport | undefined,
   hasImage: boolean,
+  platform = detectShortcutPlatform(),
 ): CombinedDeliveryDescription {
   if (!hasImage) return { outcome: 'markdown' };
   if (!placed)
@@ -56,9 +58,16 @@ export function describeCopyDelivery(
           warning: `${confirmed} Use Copy file paths or Open files instead.`,
         };
   if (variant === 'files-rich') {
-    const complete = placed.files && placed.text && placed.html && placed.image;
+    const complete = placed.files && placed.text && (platform === 'mac' || (placed.html && placed.image));
     return {
-      outcome: placed.files ? 'files' : placed.text && placed.image ? 'combined' : undefined,
+      outcome:
+        complete && platform === 'mac'
+          ? 'files-text'
+          : placed.files
+            ? 'files'
+            : placed.text && placed.image
+              ? 'combined'
+              : undefined,
       warning: complete
         ? `${confirmed} The receiving app chooses which of these formats it pastes.`
         : `${confirmed} Try another comparison option or a separate copy action.`,
@@ -95,7 +104,7 @@ export function describeBundleDelivery(
       if (placed.html && placed.image) return { outcome: 'files-rich' };
     }
   }
-  return describeCopyDelivery(variant, placed, hasImage);
+  return describeCopyDelivery(variant, placed, hasImage, platform);
 }
 
 export function describeCopyMessage(variant: WindowsCopyVariantId, placed: ClipboardFormatsReport): string {
