@@ -7,10 +7,6 @@
   -webkit-app-region: no-drag;
 }
 
-.modal-viewport[hidden] {
-  display: none;
-}
-
 .modal-viewport .modal {
   display: flex;
   flex-direction: column;
@@ -40,7 +36,6 @@
 .modal-viewport .modal-actions {
   flex-wrap: wrap;
   padding-block: 12px;
-  background: transparent;
 }
 
 /* Action-only confirmations need the same horizontal inset as forms. Without a body, the

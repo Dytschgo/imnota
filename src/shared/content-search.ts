@@ -1,5 +1,5 @@
-export type ContentSearchKind = 'project' | 'collection' | 'screenshot' | 'drawing' | 'text';
-export type ContentSearchMatchSource = 'name' | 'description' | 'context' | 'markdown' | 'title';
+type ContentSearchKind = 'project' | 'collection' | 'screenshot' | 'drawing' | 'text';
+type ContentSearchMatchSource = 'name' | 'description' | 'context' | 'markdown' | 'title';
 export type ContentSearchScope = 'active' | 'archived';
 
 export interface ContentSearchDocument {

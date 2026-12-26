@@ -1,17 +1,8 @@
+import type { Delta as EdgePanVelocity } from './constrain';
 import type { Annotation, AnnotationKind } from '../../shared/types';
 import {
   conservativeTextWidth,
   textAnnotationLayout,
-  type TextMeasureStyle,
-  type TextWidthMeasurer,
-} from '../../shared/annotation-geometry';
-export {
-  NOTE_BADGE_GAP,
-  NOTE_BADGE_HEIGHT,
-  conservativeTextWidth,
-  noteBadgeWidth,
-  textAnnotationLayout,
-  type TextLayout,
   type TextMeasureStyle,
   type TextWidthMeasurer,
 } from '../../shared/annotation-geometry';
@@ -31,7 +22,7 @@ export const ANNOTATION_COLORS = [
   '#ffffff',
 ] as const;
 
-export interface AnnotationEditorSize {
+interface AnnotationEditorSize {
   width: number;
   height: number;
 }
@@ -87,7 +78,6 @@ export function committedTextAnnotationSize(
 
 /** Real browser glyph measurement shared by live layout and export preflight. */
 export function createBrowserTextMeasurer(): TextWidthMeasurer {
-  if (typeof document === 'undefined') return conservativeTextWidth;
   const canvas = document.createElement('canvas');
   const context = canvas.getContext('2d');
   if (!context) return conservativeTextWidth;
@@ -111,7 +101,7 @@ function normalizedHex(color: string | undefined): string | null {
   return null;
 }
 
-export function themeTextColor(theme: CanvasTheme): string {
+function themeTextColor(theme: CanvasTheme): string {
   return theme === 'dark' ? '#ffffff' : '#111827';
 }
 
@@ -129,11 +119,6 @@ export function semanticAnnotationColor(kind: AnnotationKind, theme: CanvasTheme
   if (kind === 'step' || kind === 'callout') return '#6857f5';
   if (kind === 'blur') return '#0b0d12';
   return '#ef4444';
-}
-
-export interface EdgePanVelocity {
-  x: number;
-  y: number;
 }
 
 function axisVelocity(position: number, length: number, threshold: number, maximum: number): number {

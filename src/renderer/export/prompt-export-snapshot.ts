@@ -1,4 +1,4 @@
-import { orderedCollectionItems, type CollectionContentItem } from '../../shared/markdown';
+import { orderedCollectionItems, type ContentItem } from '../../shared/content-items';
 import type { PromptCollectionInput } from '../../shared/prompt-bundles';
 import {
   planPromptBundles,
@@ -10,7 +10,7 @@ import {
   type PromptTextInput,
 } from '../../shared/prompt-bundles';
 import { recognisedScreenshotText } from '../../shared/screenshot-ocr';
-import type { Annotation, ImagePayload, ProjectData, ScreenshotRecord } from '../../shared/types';
+import type { Annotation, ImagePayload, ScreenshotRecord } from '../../shared/types';
 import { cloneAndFreeze, failure, throwIfAborted } from './prompt-export-controller-helpers';
 import type { PreparedPromptMetadata } from './prompt-export-controller-helpers';
 import type { SavedPromptExportContext } from './prompt-export-controller-core';
@@ -24,7 +24,7 @@ export const PROMPT_EXPORT_SNAPSHOT_VERSION = 4;
 /** OCR is optional metadata: all screenshots in one Copy Bundle share this wait budget. */
 const OCR_EXPORT_BUDGET_MS = 10_000;
 
-export interface PromptExportSnapshotCaptureOptions {
+interface PromptExportSnapshotCaptureOptions {
   context: Readonly<SavedPromptExportContext>;
   signal: AbortSignal;
   reuseCheck: boolean;
@@ -33,7 +33,7 @@ export interface PromptExportSnapshotCaptureOptions {
   includeSourceContext?: boolean;
   assertActive(): void;
   loadContentItem(input: { projectPath: string; itemId: string }): Promise<{
-    item: CollectionContentItem;
+    item: ContentItem;
     markdown?: string;
     source?: string;
     image?: ImagePayload;
@@ -66,15 +66,12 @@ export async function capturePromptExportSnapshot(
     throw failure(
       'save-failed',
       'The current collection no longer exists. Reload the project and try again.',
-      true,
     );
 
   const measured: MeasuredPromptScreenshot[] = [];
   const promptItems: PromptCollectionItemInput[] = [];
   const imageFingerprints: Array<readonly [string, string]> = [];
-  const hasMixedContentItems = Boolean(
-    (context.snapshot.project as ProjectData & { contentItems?: unknown[] }).contentItems?.length,
-  );
+  const hasMixedContentItems = Boolean(context.snapshot.project.contentItems?.length);
   const sourceByItemId = new Map<string, { filename: string; source: string; contentRevision: string }>();
   const ocrController = new AbortController();
   const cancelOcr = () => ocrController.abort();
@@ -84,7 +81,7 @@ export async function capturePromptExportSnapshot(
     for (const entry of orderedCollectionItems(context.snapshot.project, context.collectionId)) {
       assertActive();
       if (entry.kind === 'text') {
-        const item = entry.item;
+        const item = entry;
         if (!item.includeInExport) {
           promptItems.push({
             id: item.id,
@@ -112,7 +109,7 @@ export async function capturePromptExportSnapshot(
         continue;
       }
       if (entry.kind === 'drawing') {
-        const item = entry.item;
+        const item = entry;
         if (!item.includeInExport) {
           promptItems.push({
             id: item.id,
@@ -138,7 +135,6 @@ export async function capturePromptExportSnapshot(
           throw failure(
             'content-changed',
             'A drawing image is unavailable. Save the drawing and export again.',
-            true,
           );
         imageFingerprints.push([item.id, await fingerprintPromptExportImage(loaded.image)]);
         assertActive();
@@ -173,7 +169,7 @@ export async function capturePromptExportSnapshot(
         } satisfies PromptDrawingInput);
         continue;
       }
-      const screenshot = entry.item as ScreenshotRecord;
+      const screenshot = entry;
       if (!screenshot.includeInExport) {
         promptItems.push({
           id: screenshot.id,
@@ -217,9 +213,7 @@ export async function capturePromptExportSnapshot(
         screenshotId: screenshot.id,
         nativeWidth: loaded.image.width,
         nativeHeight: loaded.image.height,
-        recognizer: options.recognizeScreenshotText
-          ? { recognize: options.recognizeScreenshotText }
-          : undefined,
+        recognizer: options.recognizeScreenshotText,
         signal: ocrController.signal,
       });
       assertActive();

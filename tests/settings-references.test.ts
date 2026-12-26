@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, it } from 'vitest';
-import { SETTINGS_CATEGORIES } from '../src/renderer/settings/SettingsView';
+import { SETTINGS_CATEGORIES } from '../src/renderer/settings/settings-categories';
 
 const ROOT = path.resolve(__dirname, '..');
 const SOURCES = ['electron', 'src', 'scripts', 'docs'];
@@ -24,23 +24,19 @@ function sourceFiles(): string[] {
 const REFERENCE =
   /(?<!System )Settings\s*(?:→|->)\s*\**\s*([^→*\n\\.,;:()'"`]+?)\s*(?=→|->|\*|[\\.,;:()'"`\n]|$)/g;
 
-it('finds Settings references to check', () => {
-  const found = sourceFiles().flatMap((file) => [
-    ...readFileSync(path.join(ROOT, file), 'utf8').matchAll(REFERENCE),
-  ]);
-  expect(found.length).toBeGreaterThan(5);
-});
-
 it('every "Settings → X" string names a real settings section', () => {
   const bad: string[] = [];
+  let count = 0;
   for (const file of sourceFiles()) {
     const text = readFileSync(path.join(ROOT, file), 'utf8');
     for (const match of text.matchAll(REFERENCE)) {
+      count += 1;
       if (!(SETTINGS_CATEGORIES as readonly string[]).includes(match[1])) {
         const line = text.slice(0, match.index).split('\n').length;
         bad.push(`${file}:${line}: "${match[0].trim()}"`);
       }
     }
   }
+  expect(count).toBeGreaterThan(5);
   expect(bad, `Use one of: ${SETTINGS_CATEGORIES.join(', ')}`).toEqual([]);
 });

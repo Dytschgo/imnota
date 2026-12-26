@@ -7,12 +7,12 @@ import { IconButton } from '../components/ui';
 import { textBlockLabel } from './text-block-label';
 
 /** One name for a rail item's visible label, tooltip and action names. */
-export function railItemLabel(item: OrderedCollectionItem): string {
+function railItemLabel(item: OrderedCollectionItem): string {
   if (item.kind === 'text') return textBlockLabel(item.preview);
   return item.title || (item.kind === 'screenshot' ? item.originalFilename : 'Drawing');
 }
 
-export interface CollectionRailRowProps {
+interface CollectionRailRowProps {
   item: OrderedCollectionItem;
   index: number;
   itemCount: number;
@@ -156,7 +156,6 @@ function CollectionRailRowView({
  */
 function sameRowProps(previous: CollectionRailRowProps, next: CollectionRailRowProps): boolean {
   const keys = Object.keys(next) as Array<keyof CollectionRailRowProps>;
-  if (Object.keys(previous).length !== keys.length) return false;
   return keys.every((key) =>
     key === 'item' ? shallow(previous.item, next.item) : Object.is(previous[key], next[key]),
   );

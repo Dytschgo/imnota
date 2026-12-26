@@ -1,3 +1,4 @@
+import type { CaptureDelaySeconds, CaptureOverlayMode } from './capture.js';
 import type { HostedSharePartSummary } from './hosted-share-limits.js';
 import type { NativeCopyFunction, PreferenceSettings, PreferenceSettingsResult } from './preferences.js';
 import type { ProjectData, ProjectSnapshot } from './types.js';
@@ -53,11 +54,9 @@ export interface NativePerformanceProfile {
   platform: 'windows' | 'macos' | 'linux' | 'unknown';
   performanceClass: 'constrained' | 'standard';
   reducedEffectsRecommended: boolean;
-  reasons: readonly ('low-memory' | 'low-cpu-count' | 'unknown-platform')[];
 }
 
 export interface NativeCapabilities {
-  /** True only when the running desktop host can write native Windows file clipboard entries. */
   /** Copy files (Markdown + PNG as clipboard files): Windows and macOS. */
   fileClipboard: boolean;
   /** False when capture is off, unsupported, OS-owned, cleared, or register() failed. */
@@ -90,7 +89,6 @@ export interface PromptExportFinalized {
   status: 'completed' | 'cancelled';
   published: boolean;
   bundles: PromptExportBundleGrant[];
-  hasMasterMarkdown: boolean;
   warnings: string[];
 }
 
@@ -234,9 +232,9 @@ export interface WorkflowBridge {
   startRegionCapture(input: {
     projectPath?: string;
     collectionId?: string;
-    overlayMode?: 'region' | 'window' | 'display';
+    overlayMode?: CaptureOverlayMode;
     /** Wait 3s or 5s after hiding Imnota so hover menus can appear. */
-    delaySeconds?: 3 | 5;
+    delaySeconds?: CaptureDelaySeconds;
   }): Promise<
     WorkflowResult<
       | { snapshot: ProjectSnapshot; screenshotId: string; overlayAction: 'save' | 'annotate' }
@@ -266,7 +264,7 @@ export interface WorkflowBridge {
   /** macOS: restart so a new Screen Recording grant applies. */
   relaunchForCapturePermission(): Promise<WorkflowResult<void>>;
   onRegionCaptureHotkey(handler: () => void): () => void;
-  onCaptureTray(handler: (mode: 'region' | 'window' | 'display') => void): () => void;
+  onCaptureTray(handler: (mode: CaptureOverlayMode) => void): () => void;
 
   startPromptExport(input: {
     projectPath: string;

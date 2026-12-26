@@ -5,7 +5,7 @@ import { version as appVersion } from '../../../package.json';
 import { Logo } from '../components/Logo';
 import { PROJECT_ICON_OPTIONS } from '../components/ProjectIcon';
 import { Button, Modal, TextArea, TextInput } from '../components/ui';
-import { ShortcutSettings } from '../settings';
+import { ShortcutSettings } from '../settings/ShortcutSettings';
 import { WORKFLOW_TEMPLATES, type WorkflowTemplateId } from '../../shared/workflow-templates';
 
 export type AppDialog = 'new-project' | 'edit-project' | 'shortcuts' | 'about' | 'delete-project' | null;
@@ -21,11 +21,10 @@ export interface ProjectEditDraft extends NewProjectDraft {
   icon: ProjectIconKey;
 }
 
-export interface AppDialogsProps {
+interface AppDialogsProps {
   dialog: AppDialog;
   newProject: NewProjectDraft;
   editProject?: ProjectEditDraft;
-  /** Name of the project awaiting deletion confirmation. */
   deleteProjectName?: string;
   shortcuts: ShortcutPreferences;
   currentVersion?: string;

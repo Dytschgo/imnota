@@ -68,7 +68,13 @@ const shortcutBindingsSchema = z.record(z.string(), shortcutValueSchema).superRe
       });
 });
 
-export const preferenceSettingsSchema = z
+const backgroundImageSchema = z
+  .string()
+  .max(BACKGROUND_IMAGE_MAX_DATA_URL_LENGTH)
+  .refine(isAllowedBackgroundImage, 'Choose a bundled backdrop or a local image file.');
+const backgroundOpacitySchema = z.number().min(0).max(1);
+
+const preferenceSettingsSchema = z
   .object({
     appearance: z
       .object({
@@ -76,35 +82,18 @@ export const preferenceSettingsSchema = z
         accent: z.enum(['graphite', 'indigo', 'emerald', 'amber']),
         glassLevel: z.enum(['off', 'subtle', 'balanced', 'strong']),
         allowPerformanceFallback: z.boolean(),
-        backgroundImage: z
-          .string()
-          .max(BACKGROUND_IMAGE_MAX_DATA_URL_LENGTH)
-          .refine(isAllowedBackgroundImage, 'Choose a bundled backdrop or a local image file.')
-          .default(''),
-        backgroundOpacity: z.number().min(0).max(1).default(0.42),
+        backgroundImage: backgroundImageSchema.default(''),
+        backgroundOpacity: backgroundOpacitySchema.default(0.42),
         useSameBackdropForBoth: z.boolean().default(true),
         themeBackdropsInitialized: z.boolean().default(false),
-        lightBackgroundImage: z
-          .string()
-          .max(BACKGROUND_IMAGE_MAX_DATA_URL_LENGTH)
-          .refine(isAllowedBackgroundImage, 'Choose a bundled backdrop or a local image file.')
-          .default(''),
-        darkBackgroundImage: z
-          .string()
-          .max(BACKGROUND_IMAGE_MAX_DATA_URL_LENGTH)
-          .refine(isAllowedBackgroundImage, 'Choose a bundled backdrop or a local image file.')
-          .default(''),
-        lightBackgroundOpacity: z.number().min(0).max(1).default(0.42),
-        darkBackgroundOpacity: z.number().min(0).max(1).default(0.42),
+        lightBackgroundImage: backgroundImageSchema.default(''),
+        darkBackgroundImage: backgroundImageSchema.default(''),
+        lightBackgroundOpacity: backgroundOpacitySchema.default(0.42),
+        darkBackgroundOpacity: backgroundOpacitySchema.default(0.42),
         desktopGlass: z.boolean().optional(),
       })
       .strict(),
-    backups: backupPreferencesSchema.default({
-      enabled: false,
-      location: '',
-      retentionCount: 20,
-      retentionAgeDays: 90,
-    }),
+    backups: backupPreferencesSchema.default(DEFAULT_PREFERENCE_SETTINGS.backups),
     shortcuts: z.object({ bindings: shortcutBindingsSchema }).strict(),
     capture: capturePreferencesSchema.default({ experimentalRegionCapture: false }),
     onboarding: z
@@ -112,10 +101,7 @@ export const preferenceSettingsSchema = z
       .strict(),
     workbench: workbenchPreferencesSchema.default({ screenshotFirstAdd: true }),
     nativeCopy: nativeCopyPreferencesSchema.default({ defaultFunction: 'files' }),
-    promptExport: promptExportPreferencesSchema.default({
-      includeRecognisedText: false,
-      includeSourceContext: false,
-    }),
+    promptExport: promptExportPreferencesSchema.default(DEFAULT_PREFERENCE_SETTINGS.promptExport),
     exportPresets: exportPresetsSchema.default([]),
     updates: updatePreferencesSchema.default({}),
     agentAccess: agentAccessPreferencesSchema.default({ enabled: false }),
@@ -127,17 +113,16 @@ export const preferenceSettingsUpdateSchema = z
     // Zod 4 applies inner defaults even inside optional fields. Patches must contain only supplied keys.
     appearance: preferenceSettingsSchema.shape.appearance
       .extend({
-        backgroundImage: preferenceSettingsSchema.shape.appearance.shape.backgroundImage.unwrap(),
-        backgroundOpacity: preferenceSettingsSchema.shape.appearance.shape.backgroundOpacity.unwrap(),
+        backgroundImage: backgroundImageSchema,
+        backgroundOpacity: backgroundOpacitySchema,
         useSameBackdropForBoth:
           preferenceSettingsSchema.shape.appearance.shape.useSameBackdropForBoth.unwrap(),
         themeBackdropsInitialized:
           preferenceSettingsSchema.shape.appearance.shape.themeBackdropsInitialized.unwrap(),
-        lightBackgroundImage: preferenceSettingsSchema.shape.appearance.shape.lightBackgroundImage.unwrap(),
-        darkBackgroundImage: preferenceSettingsSchema.shape.appearance.shape.darkBackgroundImage.unwrap(),
-        lightBackgroundOpacity:
-          preferenceSettingsSchema.shape.appearance.shape.lightBackgroundOpacity.unwrap(),
-        darkBackgroundOpacity: preferenceSettingsSchema.shape.appearance.shape.darkBackgroundOpacity.unwrap(),
+        lightBackgroundImage: backgroundImageSchema,
+        darkBackgroundImage: backgroundImageSchema,
+        lightBackgroundOpacity: backgroundOpacitySchema,
+        darkBackgroundOpacity: backgroundOpacitySchema,
       })
       .partial()
       .strict()
@@ -156,19 +141,9 @@ export const preferenceSettingsUpdateSchema = z
   .strict();
 
 function cloneDefaults(newProfile = false): PreferenceSettings {
-  return {
-    appearance: { ...DEFAULT_PREFERENCE_SETTINGS.appearance },
-    backups: { ...DEFAULT_PREFERENCE_SETTINGS.backups },
-    shortcuts: { bindings: { ...DEFAULT_PREFERENCE_SETTINGS.shortcuts.bindings } },
-    capture: { experimentalRegionCapture: newProfile && defaultExperimentalRegionCapture() },
-    onboarding: { ...DEFAULT_PREFERENCE_SETTINGS.onboarding },
-    workbench: { ...DEFAULT_PREFERENCE_SETTINGS.workbench },
-    nativeCopy: { ...DEFAULT_PREFERENCE_SETTINGS.nativeCopy },
-    promptExport: { ...DEFAULT_PREFERENCE_SETTINGS.promptExport },
-    exportPresets: [],
-    updates: { ...DEFAULT_PREFERENCE_SETTINGS.updates },
-    agentAccess: { ...DEFAULT_PREFERENCE_SETTINGS.agentAccess },
-  };
+  const defaults = structuredClone(DEFAULT_PREFERENCE_SETTINGS);
+  defaults.capture.experimentalRegionCapture = newProfile && defaultExperimentalRegionCapture();
+  return defaults;
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -182,9 +157,9 @@ function normalizePersistedPreferences(value: unknown): Record<string, unknown> 
   const preferences = record(value);
   const appearance = record(preferences.appearance);
   const nativeCopy = record(preferences.nativeCopy);
-  const persistedNativeCopyFunction = z
-    .enum(['files', 'files-rich', 'rich'])
-    .safeParse(nativeCopy.defaultFunction);
+  const persistedNativeCopyFunction = nativeCopyPreferencesSchema.shape.defaultFunction
+    .catch('files')
+    .parse(nativeCopy.defaultFunction);
   const sanitized = Object.fromEntries(
     ['backgroundImage', 'lightBackgroundImage', 'darkBackgroundImage'].map((key) => [
       key,
@@ -211,7 +186,7 @@ function normalizePersistedPreferences(value: unknown): Record<string, unknown> 
     ...preferences,
     appearance: { ...appearance, ...sanitized, ...folded },
     nativeCopy: {
-      defaultFunction: persistedNativeCopyFunction.success ? persistedNativeCopyFunction.data : 'files',
+      defaultFunction: persistedNativeCopyFunction,
     },
   };
 }

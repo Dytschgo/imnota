@@ -1,10 +1,16 @@
 import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import type { ScreenshotRecord } from '../../shared/types';
-import { cleanSourceText, cleanSourceUrl, type ScreenshotSource } from '../../shared/source-context';
+import {
+  cleanSourceText,
+  cleanSourceUrl,
+  SOURCE_TEXT_LIMIT,
+  SOURCE_URL_LIMIT,
+  type ScreenshotSource,
+} from '../../shared/source-context';
 import { Button, TextInput } from '../components/ui';
 
-export interface SourceInfoSectionProps {
+interface SourceInfoSectionProps {
   source: ScreenshotSource | undefined;
   /** Whether new captures and exports use source info (Settings → Features). */
   enabled: boolean;
@@ -69,7 +75,7 @@ function SourceField({
   );
 }
 
-/** Recorded source of a screenshot: editable, removable, never sent anywhere by Imnota. */
+/** Recorded source of a screenshot: editable, removable, and included in opt-in exports. */
 export function SourceInfoSection({ source, enabled, onUpdateShot }: SourceInfoSectionProps) {
   const update = (field: EditableField, value: string | undefined) => {
     if (!source) return;
@@ -100,14 +106,14 @@ export function SourceInfoSection({ source, enabled, onUpdateShot }: SourceInfoS
             label="App"
             data-testid="source-app"
             value={source.app ?? ''}
-            maxLength={300}
+            maxLength={SOURCE_TEXT_LIMIT}
             onCommit={(value) => update('app', value)}
           />
           <SourceField
             label="Window title"
             data-testid="source-window-title"
             value={source.windowTitle ?? ''}
-            maxLength={300}
+            maxLength={SOURCE_TEXT_LIMIT}
             onCommit={(value) => update('windowTitle', value)}
           />
           <SourceField
@@ -115,7 +121,7 @@ export function SourceInfoSection({ source, enabled, onUpdateShot }: SourceInfoS
             data-testid="source-url"
             url
             value={source.url ?? ''}
-            maxLength={2000}
+            maxLength={SOURCE_URL_LIMIT}
             onCommit={(value) => update('url', value)}
           />
           <Button variant="ghost" onClick={() => onUpdateShot({ source: undefined })}>

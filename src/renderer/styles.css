@@ -201,7 +201,6 @@
   --danger: #ef4444;
   --scrim: rgba(3, 5, 9, 0.65);
   --shadow: 0 16px 44px rgba(0, 0, 0, 0.28);
-  --imnota-glass-alpha: 1;
   --imnota-glass-blur: 0px;
   --imnota-glass-saturation: 100%;
   --imnota-background-image: none;
@@ -229,7 +228,6 @@
   --indigo-light: #4e3ee6;
   --imnota-accent-hover: #4e3ee6;
   --imnota-accent-soft: rgba(78, 62, 230, 0.2);
-  --imnota-on-accent: #ffffff;
   --warning: #9a5706;
   --danger: #b42318;
   --scrim: rgba(18, 20, 26, 0.45);
@@ -384,23 +382,11 @@ button:disabled {
 .platform-mac .sidebar-top {
   padding-left: calc(var(--window-controls-inset) - 12px);
 }
-.sidebar[hidden] {
-  display: none;
-}
 .platform-mac.navigation-hidden .topbar {
   padding-left: var(--window-controls-inset);
 }
 .sidebar-toggle {
   flex: none;
-}
-.sidebar.sidebar-collapsed {
-  width: 64px;
-  flex-basis: 64px;
-  padding-inline: 8px;
-}
-.sidebar-collapsed .sidebar-top {
-  padding: 3px 0 12px;
-  flex-direction: column;
 }
 .round-controls {
   padding: 12px 12px 10px;
@@ -541,6 +527,7 @@ button.icon-button:is(.new-collection-button, .comparison-trigger) svg {
   margin-top: 8px;
 }
 .collection-context > summary {
+  font-weight: 600;
   padding: 7px 0;
   color: var(--ink-2);
   cursor: pointer;
@@ -1009,6 +996,7 @@ button.icon-button:is(.new-collection-button, .comparison-trigger) svg {
   font-size: 12px;
 }
 .settings-actions {
+  margin-top: 9px;
   display: flex;
   gap: 7px;
 }
@@ -1137,18 +1125,6 @@ button.icon-button:is(.new-collection-button, .comparison-trigger) svg {
   gap: 6px;
   color: var(--imnota-accent-hover);
 }
-.tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 7px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--surface-2);
-  color: var(--ink-2);
-  font-size: 10px;
-  line-height: 1.2;
-}
 
 .workspace {
   position: relative;
@@ -1158,7 +1134,6 @@ button.icon-button:is(.new-collection-button, .comparison-trigger) svg {
   display: grid;
   grid-template-rows: minmax(0, 1fr);
   overflow: hidden;
-  grid-template-columns: 236px minmax(0, 1fr) 302px;
   background: var(--bg);
 }
 
@@ -1272,10 +1247,6 @@ button.icon-button:is(.new-collection-button, .comparison-trigger) svg {
   font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.rail-heading .eyebrow {
-  color: var(--text-cyan);
-  font-size: 11px;
 }
 .shot-list {
   min-height: 0;
@@ -1416,6 +1387,7 @@ button.icon-button:is(.new-collection-button, .comparison-trigger) svg {
   container-type: inline-size;
 }
 .workspace-toolbar {
+  flex-shrink: 0;
   min-height: 62px;
   display: flex;
   flex-wrap: wrap;
@@ -1568,9 +1540,6 @@ button.icon-button:is(.new-collection-button, .comparison-trigger) svg {
   text-align: center;
   pointer-events: none;
 }
-.canvas-hint[hidden] {
-  display: none;
-}
 .canvas-hint > span {
   white-space: nowrap;
 }
@@ -1588,9 +1557,6 @@ button.icon-button:is(.new-collection-button, .comparison-trigger) svg {
   .canvas-hint > span + span::before {
     content: none;
   }
-}
-.workspace-toolbar {
-  flex-shrink: 0;
 }
 .canvas-text-editor {
   position: absolute;
@@ -1627,25 +1593,6 @@ button.icon-button:is(.new-collection-button, .comparison-trigger) svg {
 .inspector-heading h2 {
   margin: 0;
   font-size: 13px;
-}
-.previous-notes > summary {
-  color: var(--ink-2);
-  cursor: pointer;
-  padding: 8px 0;
-}
-.previous-notes p {
-  color: var(--ink-2);
-  font-size: 12px;
-}
-.previous-notes dt {
-  color: var(--ink-2);
-  font-size: 12px;
-  margin-top: 12px;
-}
-.previous-notes dd {
-  margin: 4px 0 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 .inspector-scroll {
   min-height: 0;
@@ -1732,7 +1679,6 @@ button.icon-button:is(.new-collection-button, .comparison-trigger) svg {
   grid-template-columns: 1fr 1fr;
   gap: 8px;
 }
-.note-section,
 .annotation-properties {
   margin-top: 22px;
   padding-top: 17px;
@@ -1932,9 +1878,6 @@ button.icon-button:is(.new-collection-button, .comparison-trigger) svg {
   flex: none;
   color: var(--imnota-accent-hover);
 }
-.settings-actions {
-  margin-top: 9px;
-}
 .helper {
   margin: 15px 0 0;
   color: var(--ink-3);
@@ -2078,16 +2021,6 @@ button.icon-button:is(.new-collection-button, .comparison-trigger) svg {
   color: var(--ink-3);
   font-size: 11px;
   line-height: 1.35;
-}
-.combined-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.combined-copy {
-  align-items: flex-start;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--line);
 }
 .update-settings {
   display: flex;
@@ -2484,6 +2417,7 @@ kbd {
 }
 
 .floating-update {
+  flex: none;
   position: relative;
   display: flex;
   align-items: center;
@@ -2492,30 +2426,11 @@ kbd {
 .floating-update-button {
   flex: none;
 }
-/* Beside About: same footprint as a navigation item, no floating shadow. */
-.floating-update-nav {
-  flex: none;
-}
-.floating-update-nav .floating-update-button {
+.floating-update .floating-update-button {
   width: 32px;
   height: 32px;
   border-radius: 8px;
   box-shadow: none;
-}
-.floating-update-nav .floating-update-percent {
-  display: none;
-}
-.floating-update-topbar {
-  flex: none;
-}
-.floating-update-topbar .floating-update-button {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  box-shadow: none;
-}
-.floating-update-topbar .floating-update-percent {
-  display: none;
 }
 .floating-update-available .floating-update-button,
 .floating-update-downloaded .floating-update-button {
@@ -2524,7 +2439,6 @@ kbd {
 .floating-update-error .floating-update-button {
   color: var(--danger);
 }
-.floating-update-percent,
 .floating-update-progress {
   color: var(--ink-2);
   font-size: 11px;
@@ -2594,9 +2508,6 @@ kbd {
 }
 
 @media (max-width: 1200px) {
-  .workspace {
-    grid-template-columns: 210px minmax(0, 1fr) 280px;
-  }
   .topbar {
     padding: 0 14px;
   }
@@ -2637,9 +2548,6 @@ kbd {
   }
   .nav-item.active {
     box-shadow: inset 0 -2px 0 var(--imnota-accent);
-  }
-  .workspace {
-    grid-template-columns: 190px minmax(0, 1fr);
   }
   .inspector-drawer-layer {
     position: absolute;
@@ -2703,9 +2611,6 @@ kbd {
   .topbar-actions .btn-ghost {
     display: none;
   }
-  .workspace {
-    grid-template-columns: 1fr;
-  }
   .shot-rail {
     position: absolute;
     z-index: 3;
@@ -2762,21 +2667,9 @@ kbd {
   white-space: nowrap;
 }
 
-.crumb-current small {
-  color: var(--ink-3);
-  font-size: 11px;
-  font-weight: 500;
-}
-
 .topbar-actions .btn-primary {
   min-height: 34px;
   padding-inline: 13px;
-}
-
-.collection-context > summary {
-  color: var(--ink-2);
-  font-size: 11px;
-  font-weight: 600;
 }
 
 .collection-context[open] > summary {
@@ -2785,15 +2678,6 @@ kbd {
 
 .add-item-menu {
   position: relative;
-}
-
-.add-item-menu > .btn {
-  width: 100%;
-  justify-content: flex-start;
-}
-
-.add-item-menu > .btn svg:last-child {
-  margin-left: auto;
 }
 
 .add-item-primary {

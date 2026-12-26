@@ -12,7 +12,6 @@ it('keeps an accessible update check available when no release is pending', () =
       onCheck={onCheck}
       onDownload={vi.fn()}
       onInstall={vi.fn()}
-      onRetry={vi.fn()}
     />,
   );
   fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
@@ -28,7 +27,6 @@ it('treats an up-to-date result as a refresh, not a download', () => {
       onCheck={onCheck}
       onDownload={onDownload}
       onInstall={vi.fn()}
-      onRetry={vi.fn()}
     />,
   );
   fireEvent.click(screen.getByRole('button', { name: 'You’re on the latest version. Check again.' }));
@@ -56,7 +54,6 @@ it.each(['nightly', 'stable'] as const)(
         onCheck={onCheck}
         onDownload={onDownload}
         onInstall={vi.fn()}
-        onRetry={vi.fn()}
       />,
     );
     const indicator = screen.getByTestId('update-indicator');
@@ -88,7 +85,6 @@ it('still offers a genuinely newer stable fallback while Nightly stays selected'
       onCheck={vi.fn()}
       onDownload={onDownload}
       onInstall={vi.fn()}
-      onRetry={vi.fn()}
     />,
   );
   fireEvent.pointerEnter(screen.getByTestId('update-indicator'));
@@ -104,7 +100,6 @@ it('shows disabled download progress while an update is fetching', () => {
       onCheck={vi.fn()}
       onDownload={vi.fn()}
       onInstall={vi.fn()}
-      onRetry={vi.fn()}
     />,
   );
   expect(screen.getByRole('button', { name: 'Downloading update, 42% complete' })).toBeDisabled();
@@ -118,7 +113,6 @@ it('shows a disabled checking control with an accurate label', () => {
       onCheck={vi.fn()}
       onDownload={vi.fn()}
       onInstall={vi.fn()}
-      onRetry={vi.fn()}
     />,
   );
   expect(screen.getByRole('button', { name: 'Checking for updates' })).toBeDisabled();
@@ -137,7 +131,6 @@ it('keeps release notes in a reachable hover panel and closes it with Escape', (
       onCheck={vi.fn()}
       onDownload={vi.fn()}
       onInstall={vi.fn()}
-      onRetry={vi.fn()}
     />,
   );
 
@@ -170,7 +163,6 @@ it('keeps a focused panel open when the pointer leaves the update control', () =
       onCheck={vi.fn()}
       onDownload={vi.fn()}
       onInstall={vi.fn()}
-      onRetry={vi.fn()}
     />,
   );
 
@@ -186,14 +178,13 @@ it('keeps a focused panel open when the pointer leaves the update control', () =
 it('maps actionable states to the direct update action', () => {
   const onDownload = vi.fn();
   const onInstall = vi.fn();
-  const onRetry = vi.fn();
+  const onCheck = vi.fn();
   const { rerender } = render(
     <FloatingUpdateControl
       status={{ state: 'available' }}
-      onCheck={vi.fn()}
+      onCheck={onCheck}
       onDownload={onDownload}
       onInstall={onInstall}
-      onRetry={onRetry}
     />,
   );
   fireEvent.click(screen.getByRole('button', { name: 'Download update' }));
@@ -202,10 +193,9 @@ it('maps actionable states to the direct update action', () => {
   rerender(
     <FloatingUpdateControl
       status={{ state: 'downloaded' }}
-      onCheck={vi.fn()}
+      onCheck={onCheck}
       onDownload={onDownload}
       onInstall={onInstall}
-      onRetry={onRetry}
     />,
   );
   fireEvent.click(screen.getByRole('button', { name: 'Restart to update' }));
@@ -215,14 +205,13 @@ it('maps actionable states to the direct update action', () => {
   rerender(
     <FloatingUpdateControl
       status={{ state: 'error' }}
-      onCheck={vi.fn()}
+      onCheck={onCheck}
       onDownload={onDownload}
       onInstall={onInstall}
-      onRetry={onRetry}
     />,
   );
   fireEvent.click(screen.getByRole('button', { name: 'Retry update check' }));
-  expect(onRetry).toHaveBeenCalledOnce();
+  expect(onCheck).toHaveBeenCalledOnce();
 });
 
 it.each([undefined, 'https://example.com/release'])(
@@ -236,7 +225,6 @@ it.each([undefined, 'https://example.com/release'])(
           onCheck={vi.fn()}
           onDownload={vi.fn()}
           onInstall={vi.fn()}
-          onRetry={vi.fn()}
         />
         <button>After update</button>
       </>,
@@ -271,7 +259,7 @@ it.each([undefined, 'https://example.com/release'])(
 );
 
 it('does not suppress a later focus after Escape cannot focus a disabled trigger', () => {
-  const callbacks = { onCheck: vi.fn(), onDownload: vi.fn(), onInstall: vi.fn(), onRetry: vi.fn() };
+  const callbacks = { onCheck: vi.fn(), onDownload: vi.fn(), onInstall: vi.fn() };
   const { rerender } = render(<FloatingUpdateControl {...callbacks} status={{ state: 'downloading' }} />);
   fireEvent.pointerEnter(screen.getByTestId('update-indicator'));
   const panel = screen.getByRole('dialog');
@@ -283,7 +271,7 @@ it('does not suppress a later focus after Escape cannot focus a disabled trigger
 });
 
 it('repositions an open panel when update status text changes its height', () => {
-  const callbacks = { onCheck: vi.fn(), onDownload: vi.fn(), onInstall: vi.fn(), onRetry: vi.fn() };
+  const callbacks = { onCheck: vi.fn(), onDownload: vi.fn(), onInstall: vi.fn() };
   const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
     top: 500,
     bottom: 530,
@@ -300,16 +288,13 @@ it('repositions an open panel when update status text changes its height', () =>
   ) {
     return this.textContent?.includes('Connection failed') ? 160 : 50;
   });
-  const { rerender } = render(
-    <FloatingUpdateControl {...callbacks} status={{ state: 'idle' }} placement="nav" />,
-  );
+  const { rerender } = render(<FloatingUpdateControl {...callbacks} status={{ state: 'idle' }} />);
   fireEvent.pointerEnter(screen.getByTestId('update-indicator'));
   expect(screen.getByRole('dialog')).toHaveStyle({ top: '450px' });
   rerender(
     <FloatingUpdateControl
       {...callbacks}
       status={{ state: 'error', message: 'Connection failed. Try again later.' }}
-      placement="nav"
     />,
   );
   expect(screen.getByRole('dialog')).toHaveStyle({ top: '340px' });

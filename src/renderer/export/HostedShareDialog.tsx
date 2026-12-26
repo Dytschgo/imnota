@@ -11,9 +11,6 @@ import { Button, Modal, TextInput } from '../components/ui';
 import { useSharingSenderName } from '../settings/sharing-preferences';
 import './hosted-share.css';
 
-function requestId() {
-  return crypto.randomUUID();
-}
 function formatExpiry(value: string) {
   return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(value));
 }
@@ -86,16 +83,13 @@ export function HostedShareDialog({
       if (mounted.current && request === historyRequest.current && reportError) {
         setError('Could not refresh hosted share history. Try again.');
       }
-      return false;
+      return;
     }
-    if (!mounted.current || request !== historyRequest.current) return false;
+    if (!mounted.current || request !== historyRequest.current) return;
     if (result.ok) {
       setHistory(result.value.records);
       setRecoveryWarnings(result.value.recoveryWarnings);
-      return true;
-    }
-    if (reportError) setError(result.error.message);
-    return false;
+    } else if (reportError) setError(result.error.message);
   }, []);
   useEffect(() => {
     mounted.current = true;
@@ -125,7 +119,7 @@ export function HostedShareDialog({
         setError('Link creation cancelled.');
         return;
       }
-      const id = pendingInput.current?.requestId ?? requestId();
+      const id = pendingInput.current?.requestId ?? crypto.randomUUID();
       setRequest(id);
       uploadStarted.current = true;
       const input = pendingInput.current ?? {
@@ -143,7 +137,6 @@ export function HostedShareDialog({
       const result = await window.imnota.createHostedShare(input);
       if (!mounted.current) return;
       if (!result.ok) {
-        setBusy(false);
         setError(result.error.message);
         if (result.error.details?.requestMayHaveCommitted === false) {
           setRequest(undefined);
@@ -156,7 +149,6 @@ export function HostedShareDialog({
       setRecord(result.value);
       setHistory((items) => [result.value, ...items.filter((item) => item.id !== result.value.id)]);
       setError(undefined);
-      setBusy(false);
       void refreshHistory({ reportError: false });
     } catch {
       if (mounted.current) setError('Could not create the link. Try again.');

@@ -23,7 +23,6 @@ const release: WhatsNewRelease = {
   channel: 'nightly',
   title: 'What’s new in this Nightly',
   summary: 'Preview the next update controls.',
-  preview: true,
   features: [
     {
       id: 'updates',
@@ -66,7 +65,7 @@ it('labels nightly guidance as preview and keeps missing screenshots from blocki
 it('omits the preview label for stable notes', () => {
   render(
     <WhatsNewDialog
-      release={{ ...release, preview: false, title: 'What’s new' }}
+      release={{ ...release, channel: 'stable', title: 'What’s new' }}
       onClose={vi.fn()}
       onLater={vi.fn()}
       onAction={vi.fn()}

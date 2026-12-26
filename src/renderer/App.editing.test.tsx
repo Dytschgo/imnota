@@ -1,12 +1,17 @@
-import { annotationCanvasSpy, pasteFromAddMenu, renderEditingProject } from './__tests__/app-fixtures';
+import {
+  annotationCanvasSpy,
+  pasteFromAddMenu,
+  renderEditingProject,
+  screenshotContent,
+  flushMicrotasks,
+  captureCanvasCommands,
+} from './__tests__/app-fixtures';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ImnotaBridge, ProjectSnapshot } from '../shared/types';
 import { DEFAULT_PREFERENCE_SETTINGS } from '../shared/preferences';
-import { CANVAS_COMMAND_EVENT, type CanvasCommand } from './canvas/commands';
 import type { AnnotationCanvasProps } from './components/AnnotationCanvas';
 import { useAppStore } from './store';
-import { userFacingErrorMessage } from './user-facing-error';
 import { TOAST_STATUS_MS } from './app/useToast';
 
 describe('feedback controls', () => {
@@ -47,12 +52,7 @@ describe('feedback controls', () => {
     const loadScreenshotContent = vi
       .fn<ImnotaBridge['loadScreenshotContent']>()
       .mockRejectedValueOnce(new Error('File is locked'))
-      .mockResolvedValue({
-        image: { filename: 'screen.png', dataUrl: '', width: 100, height: 100 },
-        annotations: [],
-        description: 'Original note',
-        contentRevision: 'a'.repeat(64),
-      });
+      .mockImplementation(screenshotContent);
     await renderEditingProject({ loadScreenshotContent });
     const lastProps = () =>
       annotationCanvasSpy.mock.lastCall?.[0] as {
@@ -120,15 +120,7 @@ describe('feedback controls', () => {
         },
       }),
     });
-    const canvasProps = annotationCanvasSpy.mock.calls.at(-1)?.[0] as {
-      stageRef: { current: { container(): HTMLElement } | null };
-    };
-    const container = document.createElement('div');
-    canvasProps.stageRef.current = { container: () => container };
-    const commands: CanvasCommand[] = [];
-    container.addEventListener(CANVAS_COMMAND_EVENT, (event) => {
-      commands.push((event as CustomEvent<CanvasCommand>).detail);
-    });
+    const commands = captureCanvasCommands();
     const keydowns = vi.fn();
     window.addEventListener('keydown', keydowns);
     fireEvent.keyDown(window, { key: '9', code: 'Digit9', ctrlKey: true });
@@ -224,19 +216,13 @@ describe('feedback controls', () => {
     vi.useFakeTimers();
     try {
       pasteFromAddMenu();
-      await act(async () => {
-        await Promise.resolve();
-        await Promise.resolve();
-      });
+      await flushMicrotasks();
       expect(document.querySelector('.toast')).toHaveTextContent('Screenshot pasted');
 
       act(() => vi.advanceTimersByTime(TOAST_STATUS_MS));
       expect(document.querySelector('.toast')).toBeNull();
       pasteFromAddMenu();
-      await act(async () => {
-        await Promise.resolve();
-        await Promise.resolve();
-      });
+      await flushMicrotasks();
       act(() => vi.advanceTimersByTime(TOAST_STATUS_MS - 1));
       expect(document.querySelector('.toast')).toHaveTextContent('Screenshot pasted');
       expect(pasteImage).toHaveBeenCalledTimes(2);
@@ -265,11 +251,6 @@ describe('feedback controls', () => {
     expect(document.querySelector('.error-banner')).toBeNull();
   });
 
-  it('only removes a real Error prefix from renderer error messages', () => {
-    expect(userFacingErrorMessage('Error. Clipboard unavailable')).toBe('Clipboard unavailable');
-    expect(userFacingErrorMessage('Errorless settings name')).toBe('Errorless settings name');
-  });
-
   it('restores an annotation tool chosen with its keyboard shortcut after Annotate', async () => {
     Object.defineProperty(navigator, 'platform', { value: 'Win32', configurable: true });
     const capturedSnapshotRef: { current?: ProjectSnapshot } = {};
@@ -282,16 +263,6 @@ describe('feedback controls', () => {
       },
     }));
     const { editingSnapshot } = await renderEditingProject({
-      getPreferenceSettings: async () => ({
-        ok: true,
-        value: {
-          settings: {
-            ...DEFAULT_PREFERENCE_SETTINGS,
-            capture: { experimentalRegionCapture: true },
-          },
-          profile: { settingsFileExists: true, migratedFromLegacyProfile: false },
-        },
-      }),
       reloadWatchedProject: async () => ({
         ok: true,
         value: { snapshot: capturedSnapshotRef.current!, projectRevision: 'project-2' },

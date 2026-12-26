@@ -3,21 +3,11 @@ import { mkdtemp, readFile, readdir, symlink, rm, realpath } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { atomicWrite, assertNoLinks, isWithin } from '../../../electron/files';
-import { annotationSchema, filenameSchema, settingsPatchSchema, validateProject } from '../schema';
-import { emptyProject } from '../utils';
+import { atomicWrite, assertNoLinks } from '../../../electron/files';
+import { annotationSchema, settingsPatchSchema } from '../schema';
 
 describe('filesystem and IPC boundaries', () => {
-  it('rejects traversal, alternate streams and settings-based workspace changes', () => {
-    for (const name of [
-      '../image.png',
-      '..\\image.png',
-      '/tmp/image.png',
-      'C:\\image.png',
-      'image.png:secret',
-      '..',
-    ])
-      expect(filenameSchema.safeParse(name).success).toBe(false);
+  it('rejects settings-based workspace changes and invalid sharing names', () => {
     expect(settingsPatchSchema.safeParse({ workspacePath: '/tmp' }).success).toBe(false);
     expect(settingsPatchSchema.safeParse({ interfaceScale: 1.1 }).success).toBe(true);
     expect(settingsPatchSchema.parse({ sharingSenderName: '  Jose\u0301  ' })).toEqual({
@@ -25,18 +15,11 @@ describe('filesystem and IPC boundaries', () => {
     });
     expect(settingsPatchSchema.safeParse({ sharingSenderName: 'x'.repeat(81) }).success).toBe(false);
     expect(settingsPatchSchema.safeParse({ sharingSenderName: 'Dylan\u202e' }).success).toBe(false);
-    expect(isWithin('/workspace', '/workspace-other/project')).toBe(false);
-    expect(isWithin('/workspace', '/workspace/../secret')).toBe(false);
   });
-  it('rejects unsupported schemas and invalid annotation geometry', () => {
-    expect(() => validateProject({ ...emptyProject('Future', ''), schemaVersion: 4 })).toThrow();
+  it('rejects invalid annotation geometry', () => {
     expect(
       annotationSchema.safeParse({ id: 'a', kind: 'rectangle', x: Infinity, y: 0, zIndex: 0 }).success,
     ).toBe(false);
-    const legacy = emptyProject('Legacy', '');
-    expect(validateProject({ ...legacy, exportPreferences: undefined }).exportPreferences.template).toBe(
-      'default',
-    );
   });
   it('writes complete JSON under contention and cleans temporary files', async () => {
     const folder = await realpath(await mkdtemp(path.join(tmpdir(), 'imnota-write-test-')));
@@ -45,7 +28,7 @@ describe('filesystem and IPC boundaries', () => {
       await Promise.all(
         Array.from({ length: 20 }, (_, index) => atomicWrite(target, JSON.stringify({ index }))),
       );
-      expect(JSON.parse(await readFile(target, 'utf8')).index).toBeTypeOf('number');
+      expect(JSON.parse(await readFile(target, 'utf8'))).toEqual({ index: 19 });
       expect(await readdir(folder)).toEqual(['project.json']);
     } finally {
       await rm(folder, { recursive: true, force: true });

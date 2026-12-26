@@ -15,7 +15,7 @@ import {
   type ShortcutPlatform,
   type ShortcutValidationIssue,
 } from '../../shared/shortcuts';
-import type { ShortcutPreferences } from './preferences';
+import type { ShortcutPreferences } from '../../shared/preferences';
 import './settings.css';
 
 export interface ShortcutSettingsProps {
@@ -96,14 +96,7 @@ export function ShortcutSettings({
       setNotice({ actionId, kind: issue.kind, message: issue.message });
       return;
     }
-    if (await save({ bindings: { ...value.bindings, [actionId]: defaults[actionId] } })) {
-      stopRecording();
-      setNotice({
-        actionId,
-        kind: 'saved',
-        message: `Reset to ${formatShortcut(defaults[actionId], platform)}.`,
-      });
-    }
+    await commit(actionId, defaults[actionId], `Reset to ${formatShortcut(defaults[actionId], platform)}.`);
   };
 
   const record = async (actionId: ShortcutActionId, event: ReactKeyboardEvent<HTMLButtonElement>) => {

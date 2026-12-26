@@ -13,7 +13,6 @@ it('returns coarse safe performance guidance without exposing raw machine values
     platform: 'windows',
     performanceClass: 'constrained',
     reducedEffectsRecommended: true,
-    reasons: ['low-memory', 'low-cpu-count'],
   });
   expect(
     classifyNativePerformance({

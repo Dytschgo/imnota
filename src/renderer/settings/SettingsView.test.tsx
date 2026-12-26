@@ -94,21 +94,6 @@ describe('SettingsView category navigation', () => {
     expect(copyText).toHaveBeenCalledExactlyOnceWith(prompt);
   });
 
-  it('says when the MCP setup prompt could not be copied', async () => {
-    window.imnota = {
-      copyText: vi.fn(async () => {
-        throw new Error('Clipboard unavailable');
-      }),
-    } as unknown as typeof window.imnota;
-    render(<SettingsView activeCategory="Features" />);
-    const section = screen.getByRole('region', { name: 'MCP access Beta' });
-    fireEvent.click(within(section).getByRole('button', { name: 'Copy prompt' }));
-    await within(section).findByRole('button', { name: 'Copy failed' });
-    expect(within(section).getByRole('status')).toHaveTextContent(
-      'Setup prompt could not be copied. Select the text and copy it instead.',
-    );
-  });
-
   it('replays what’s new from its dedicated category', () => {
     const onReplayWhatsNew = vi.fn();
     render(

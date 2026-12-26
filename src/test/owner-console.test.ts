@@ -98,7 +98,6 @@ afterEach(() => {
 describe('owner console browser behavior', () => {
   it('renders a title as text, keeps the full UUID in the drawer, and clears private UI on session reset', async () => {
     const controller = mount(standardFetch());
-    expect(controller).toBeDefined();
     await screen.findByText(unsafeTitle);
     expect(document.querySelector('.share-title')?.textContent).toBe(unsafeTitle);
     expect(document.querySelector('.share-title img')).toBeNull();
@@ -156,7 +155,6 @@ describe('owner console browser behavior', () => {
     mount(standardFetch());
     await screen.findByText(unsafeTitle);
     const progress = document.querySelector<HTMLProgressElement>('progress.storage-meter');
-    expect(progress).not.toBeNull();
     expect(progress?.max).toBe(10);
     expect(progress?.value).toBe(10);
     expect(
@@ -200,17 +198,11 @@ describe('owner console browser behavior', () => {
   });
 
   it('loads lifecycle panels and permits revocation when storage overview is unavailable', async () => {
+    const fallback = standardFetch();
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input);
-      if (path === '/api/owner/session') return response({ authenticated: true, csrfToken: 'csrf' });
       if (path === '/api/owner/overview') return response({ error: { message: 'Storage scan failed' } }, 500);
-      if (path.startsWith('/api/owner/shares')) {
-        if (init?.method === 'POST') return { status: 204 } as Response;
-        return response({ shares: [share()], nextCursor: null });
-      }
-      if (path === '/api/owner/pairings') return response({ pairings: [] });
-      if (path === `/api/owner/shares/${shareId}/revoke`) return { status: 204 } as Response;
-      throw new Error(`Unexpected request: ${path}`);
+      return fallback(input, init);
     });
     mount(fetchMock);
 
@@ -232,21 +224,17 @@ describe('owner console browser behavior', () => {
 
   it('re-enables login and revoke controls after successful nested refreshes', async () => {
     let sessionReads = 0;
+    const fallback = standardFetch();
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input);
       if (path === '/api/owner/session' && init?.method === 'POST') return { status: 204 } as Response;
-      if (path === '/api/owner/session' && init?.method === 'DELETE') return { status: 204 } as Response;
-      if (path === '/api/owner/session') {
+      if (path === '/api/owner/session' && init?.method !== 'DELETE') {
         sessionReads += 1;
         return sessionReads === 1
           ? response({ error: { message: 'Not signed in' } }, 401)
           : response({ authenticated: true, csrfToken: 'csrf' });
       }
-      if (path === '/api/owner/overview') return response(overview());
-      if (path.startsWith('/api/owner/shares')) return response({ shares: [share()], nextCursor: null });
-      if (path === '/api/owner/pairings') return response({ pairings: [] });
-      if (path === `/api/owner/shares/${shareId}/revoke`) return { status: 204 } as Response;
-      throw new Error(`Unexpected request: ${path}`);
+      return fallback(input, init);
     });
     mount(fetchMock);
     const loginSubmit = await screen.findByRole('button', { name: 'Enter console' });
@@ -283,15 +271,13 @@ describe('owner console browser behavior', () => {
     const pendingMore = new Promise<Response>((resolve) => {
       resolveMore = resolve;
     });
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const fallback = standardFetch();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input);
-      if (path === '/api/owner/session') return response({ authenticated: true, csrfToken: 'csrf' });
-      if (path === '/api/owner/overview') return response(overview());
       if (path.startsWith('/api/owner/shares?') && path.includes('cursor=')) return pendingMore;
       if (path.startsWith('/api/owner/shares'))
         return response({ shares: [share()], nextCursor: 'next-page' });
-      if (path === '/api/owner/pairings') return response({ pairings: [] });
-      throw new Error(`Unexpected request: ${path}`);
+      return fallback(input, init);
     });
     mount(fetchMock);
     await screen.findByText(unsafeTitle);
@@ -311,16 +297,11 @@ describe('owner console browser behavior', () => {
     const pendingLogout = new Promise<Response>((resolve) => {
       resolveLogout = resolve;
     });
-    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const fallback = standardFetch();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input);
       if (path === '/api/owner/session' && init?.method === 'DELETE') return pendingLogout;
-      if (path === '/api/owner/session')
-        return Promise.resolve(response({ authenticated: true, csrfToken: 'csrf' }));
-      if (path === '/api/owner/overview') return Promise.resolve(response(overview()));
-      if (path.startsWith('/api/owner/shares'))
-        return Promise.resolve(response({ shares: [share()], nextCursor: null }));
-      if (path === '/api/owner/pairings') return Promise.resolve(response({ pairings: [] }));
-      throw new Error(`Unexpected request: ${path}`);
+      return fallback(input, init);
     });
     mount(fetchMock);
     await screen.findByText(unsafeTitle);

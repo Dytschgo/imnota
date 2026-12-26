@@ -17,7 +17,7 @@ const KIND = {
   text: { label: 'Text block', icon: FileText },
 } as const;
 
-export interface RecentlyDeletedProps {
+interface RecentlyDeletedProps {
   projectPath: string;
   collections: readonly Collection[];
   /**
@@ -139,13 +139,7 @@ function RecentlyDeletedDialog({
   const collectionNames = collections.map((collection) => collection.name);
   const collectionName = (id: string) => {
     const collection = collections.find((entry) => entry.id === id);
-    return collection
-      ? collectionDisplayName(
-          collection.name,
-          projectPath,
-          collectionNames.filter((name) => name !== collection.name),
-        )
-      : null;
+    return collection ? collectionDisplayName(collection.name, projectPath, collectionNames) : null;
   };
 
   return (

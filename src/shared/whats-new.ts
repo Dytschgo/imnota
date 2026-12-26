@@ -1,3 +1,4 @@
+import { compareReleaseVersions, releaseVersionPattern } from './release-version.js';
 import type { UpdateChannel } from './types.js';
 
 export interface WhatsNewFeature {
@@ -14,38 +15,21 @@ export interface WhatsNewRelease {
   channel: UpdateChannel;
   title: string;
   summary: string;
-  preview: boolean;
   features: readonly WhatsNewFeature[];
 }
 
-const versionPattern =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-nightly\.(\d{8})\.([1-9]\d*)(?:\.([1-9]\d*))?)?$/;
-
 /** Compare only Imnota's published stable and nightly version forms. */
 export function compareWhatsNewVersions(left: string, right: string): number | null {
-  const a = versionPattern
-    .exec(left)
-    ?.slice(1)
-    .map((part) => (part === undefined ? undefined : Number(part)));
-  const b = versionPattern
-    .exec(right)
-    ?.slice(1)
-    .map((part) => (part === undefined ? undefined : Number(part)));
-  if (!a || !b || [...a, ...b].some((part) => part !== undefined && !Number.isSafeInteger(part))) return null;
-  for (let index = 0; index < 3; index++) if (a[index] !== b[index]) return a[index]! > b[index]! ? 1 : -1;
-  if (a[3] === undefined || b[3] === undefined) return a[3] === b[3] ? 0 : a[3] === undefined ? 1 : -1;
-  for (let index = 3; index < 6; index++) {
-    if (a[index] === b[index]) continue;
-    if (a[index] === undefined) return -1;
-    if (b[index] === undefined) return 1;
-    return a[index]! > b[index]! ? 1 : -1;
+  try {
+    return compareReleaseVersions(left, right);
+  } catch {
+    return null;
   }
-  return 0;
 }
 
 export function releaseChannelForVersion(version: string | undefined): UpdateChannel | undefined {
   if (!version) return undefined;
-  const match = versionPattern.exec(version);
+  const match = releaseVersionPattern.exec(version);
   return match ? (match[4] === undefined ? 'stable' : 'nightly') : undefined;
 }
 
@@ -80,13 +64,12 @@ const captureCompareAndHandoff = {
 } satisfies Pick<WhatsNewRelease, 'title' | 'summary' | 'features'>;
 
 /** Local release content. Screenshot paths are optional while an asset is unavailable. */
-export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
+const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
   {
     afterVersion: '0.2.8-nightly.20260918.35402081016',
     channel: 'nightly',
     title: 'What’s new in this Nightly',
     summary: 'Preview the next update controls and guided handoff improvements before they reach Stable.',
-    preview: true,
     features: [
       {
         id: 'updates',
@@ -118,7 +101,6 @@ export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
     title: 'Choose your Windows copy format',
     summary:
       'Save your preferred copy format, choose a Windows display to capture, and read update notes on hover.',
-    preview: true,
     features: [
       {
         id: 'update-hover',
@@ -150,7 +132,6 @@ export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
     channel: 'stable',
     title: 'What’s new',
     summary: 'A clearer update path and a guided way to prepare local handoff context.',
-    preview: false,
     features: [
       {
         id: 'updates',
@@ -181,7 +162,6 @@ export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
     channel: 'nightly',
     title: 'Select an area across your screens',
     summary: 'Screenshot capture opens every connected screen directly, with no monitor chooser.',
-    preview: true,
     features: [
       {
         id: 'capture-all-displays',
@@ -198,7 +178,6 @@ export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
     title: 'Capture faster, hand off more',
     summary:
       'Capture from anywhere, give agents readable marks, and optionally let them load bundles locally.',
-    preview: false,
     features: [
       {
         id: 'capture-all-displays',
@@ -226,7 +205,6 @@ export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
     channel: 'stable',
     title: 'Capture, copy, carry on',
     summary: 'Better capture on macOS, more ways to copy a bundle, and a simpler workspace.',
-    preview: false,
     features: [
       {
         id: 'capture-timing',
@@ -257,13 +235,11 @@ export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
     ...captureCompareAndHandoff,
     afterVersion: '0.4.0',
     channel: 'nightly',
-    preview: true,
   },
   {
     ...captureCompareAndHandoff,
     afterVersion: '0.4.0',
     channel: 'stable',
-    preview: false,
   },
 ];
 

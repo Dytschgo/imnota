@@ -42,7 +42,7 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .agent-access-flow-route {
-    animation: agent-access-reveal 600ms var(--ease-out, ease-out) both;
+    animation: agent-access-reveal 600ms ease-out both;
   }
 }
 @keyframes agent-access-reveal {

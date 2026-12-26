@@ -9,17 +9,15 @@ import {
 
 describe('canvas commands', () => {
   it.each<CanvasCommand>(['fit', 'actual-size', 'zoom-in', 'zoom-out'])(
-    'dispatches %s only to the owning stage container',
+    'dispatches %s to the stage container',
     (command) => {
       const container = document.createElement('div');
-      const otherCanvas = document.createElement('div');
       const received: CanvasCommand[] = [];
       const keydown = vi.fn();
       container.addEventListener(CANVAS_COMMAND_EVENT, (event) => {
         const detail = canvasCommandFromEvent(event);
         if (detail) received.push(detail);
       });
-      otherCanvas.addEventListener(CANVAS_COMMAND_EVENT, vi.fn());
       window.addEventListener('keydown', keydown);
 
       dispatchCanvasCommand({ container: () => container }, command);

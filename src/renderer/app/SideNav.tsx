@@ -16,26 +16,20 @@ import { collectionDisplayName } from '../collection/collection-display-name';
 import { ProjectIcon } from '../components/ProjectIcon';
 import { IconButton } from '../components/ui';
 import type { AppView } from '../store';
-import { relativeOpenedTime, resolveRecentCollections } from '../navigation-history';
+import { relativeOpenedTime, resolveRecentCollections, type RecentCollection } from '../navigation-history';
 import './sidenav.css';
-
-type RecentCollectionHistory = {
-  projectPath: string;
-  collectionId: string;
-  openedAt: string;
-};
 
 interface DisclosureState {
   pinned: boolean;
   quickAccess: boolean;
 }
 
-export interface SideNavProps {
+interface SideNavProps {
   activeCollectionId: string;
   activeProjectPath?: string;
   navigationOpen: boolean;
   projects: ProjectListItem[];
-  recentCollections: RecentCollectionHistory[];
+  recentCollections: RecentCollection[];
   navigationShortcuts?: Partial<Record<'projects' | 'recent' | 'settings', string>>;
   view: AppView;
   onAbout(): void;
@@ -55,10 +49,8 @@ const disclosureKey = 'imnota:sidenav-disclosures';
 
 function getStoredDisclosures(): DisclosureState {
   try {
-    const stored = localStorage.getItem(disclosureKey);
-    if (!stored) return { pinned: true, quickAccess: true };
     // Older builds stored a `favourites` flag for a removed section; it is ignored.
-    const value = JSON.parse(stored) as Partial<DisclosureState>;
+    const value = JSON.parse(localStorage.getItem(disclosureKey) ?? '{}') as Partial<DisclosureState>;
     return {
       pinned: typeof value.pinned === 'boolean' ? value.pinned : true,
       quickAccess: typeof value.quickAccess === 'boolean' ? value.quickAccess : true,
@@ -281,8 +273,14 @@ export function SideNav({
           </div>
           <div id="quick-access-collections" className="side-nav-list" hidden={!disclosures.quickAccess}>
             {recentCollections.length ? (
-              <>
-                {recentCollections.map((collection) => (
+              recentCollections.map((collection) => {
+                const name = collectionDisplayName(
+                  collection.name,
+                  collection.projectPath,
+                  collection.otherCollectionNames,
+                );
+                const pinned = pinnedPaths.has(collection.projectPath);
+                return (
                   <div className="side-nav-row" key={`${collection.projectPath}:${collection.id}`}>
                     <button
                       type="button"
@@ -292,46 +290,27 @@ export function SideNav({
                       aria-current={
                         isActiveCollection(collection.projectPath, collection.id) ? 'location' : undefined
                       }
-                      title={collectionDisplayName(
-                        collection.name,
-                        collection.projectPath,
-                        collection.otherCollectionNames,
-                      )}
+                      title={name}
                       onClick={() => void onOpenCollection(collection.projectPath, collection.id)}
                     >
-                      <span className="side-nav-collection-name">
-                        {collectionDisplayName(
-                          collection.name,
-                          collection.projectPath,
-                          collection.otherCollectionNames,
-                        )}
-                      </span>
+                      <span className="side-nav-collection-name">{name}</span>
                       <small>
                         {collection.projectName} · {relativeOpenedTime(collection.openedAt)}
                       </small>
                     </button>
                     {onSetProjectPinned && (
                       <IconButton
-                        className={`side-nav-row-action ${pinnedPaths.has(collection.projectPath) ? 'pinned' : ''}`}
-                        label={`${pinnedPaths.has(collection.projectPath) ? 'Unpin' : 'Pin'} ${collection.projectName}`}
-                        aria-pressed={pinnedPaths.has(collection.projectPath)}
-                        onClick={() =>
-                          void onSetProjectPinned(
-                            collection.projectPath,
-                            !pinnedPaths.has(collection.projectPath),
-                          )
-                        }
+                        className={`side-nav-row-action ${pinned ? 'pinned' : ''}`}
+                        label={`${pinned ? 'Unpin' : 'Pin'} ${collection.projectName}`}
+                        aria-pressed={pinned}
+                        onClick={() => void onSetProjectPinned(collection.projectPath, !pinned)}
                       >
-                        <Pin
-                          size={14}
-                          fill={pinnedPaths.has(collection.projectPath) ? 'currentColor' : 'none'}
-                          aria-hidden="true"
-                        />
+                        <Pin size={14} fill={pinned ? 'currentColor' : 'none'} aria-hidden="true" />
                       </IconButton>
                     )}
                   </div>
-                ))}
-              </>
+                );
+              })
             ) : (
               <p className="side-nav-empty">No recently opened collections.</p>
             )}

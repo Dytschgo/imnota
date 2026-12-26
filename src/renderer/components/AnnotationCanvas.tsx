@@ -74,12 +74,9 @@ import type { ToolChoice } from './Toolbar';
 import './annotation-canvas.css';
 import './canvas-surface.css';
 
-type ThemePreference = CanvasTheme | 'system';
-
 interface EditingText {
   id: string;
   text: string;
-  isNew: boolean;
   /** A new note stays out of the document until its text is committed, so creating it is one undo step. */
   pending?: Annotation;
 }
@@ -99,9 +96,35 @@ export interface AnnotationCanvasProps {
   stageRef: MutableRefObject<Konva.Stage | null>;
   onTool?: (tool: ToolChoice) => void;
   /** Pass the resolved app setting for immediate theme updates; DOM theme detection is the fallback. */
-  theme?: ThemePreference;
+  theme?: CanvasTheme;
   /** Optional current palette color for newly created annotations. */
   annotationColor?: string;
+}
+
+function NoteBadge({ x, noteNumber }: { x: number; noteNumber: number }) {
+  const badgeWidth = noteBadgeWidth(noteNumber);
+  return (
+    <Group x={x} y={0} listening={false}>
+      <Rect
+        width={badgeWidth}
+        height={NOTE_BADGE_HEIGHT}
+        fill="#111827"
+        stroke="#ffffff"
+        strokeWidth={1}
+        cornerRadius={5}
+      />
+      <Text
+        text={`Note ${noteNumber}`}
+        width={badgeWidth}
+        height={NOTE_BADGE_HEIGHT}
+        fill="#ffffff"
+        fontSize={11}
+        fontStyle="bold"
+        align="center"
+        verticalAlign="middle"
+      />
+    </Group>
+  );
 }
 
 function systemTheme(): CanvasTheme {
@@ -109,19 +132,19 @@ function systemTheme(): CanvasTheme {
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
-function domTheme(preference?: ThemePreference): CanvasTheme {
-  if (preference && preference !== 'system') return preference;
+function domTheme(preference?: CanvasTheme): CanvasTheme {
+  if (preference) return preference;
   const attribute = document.documentElement.dataset.theme;
   if (attribute === 'light' || attribute === 'dark') return attribute;
   return systemTheme();
 }
 
-function useCanvasTheme(preference?: ThemePreference): CanvasTheme {
+function useCanvasTheme(preference?: CanvasTheme): CanvasTheme {
   const [theme, setTheme] = useState<CanvasTheme>(() => domTheme(preference));
   useEffect(() => {
     const update = () => setTheme(domTheme(preference));
     update();
-    if (preference && preference !== 'system') return;
+    if (preference) return;
     const observer = new MutationObserver(update);
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     const media = window.matchMedia?.('(prefers-color-scheme: dark)');
@@ -134,12 +157,10 @@ function useCanvasTheme(preference?: ThemePreference): CanvasTheme {
   return theme;
 }
 
-export function createDefaultAnnotation(
+function createDefaultAnnotation(
   kind: AnnotationKind,
   x: number,
   y: number,
-  x2: number,
-  y2: number,
   annotations: readonly Annotation[],
   theme: CanvasTheme,
   color?: string,
@@ -150,8 +171,8 @@ export function createDefaultAnnotation(
     kind,
     x,
     y,
-    width: Math.max(2, x2 - x),
-    height: Math.max(2, y2 - y),
+    width: 2,
+    height: 2,
     rotation: 0,
     stroke: semanticColor,
     fill: 'transparent',
@@ -185,16 +206,6 @@ export function createDefaultAnnotation(
       fontSize: 24,
       width: 260,
       height: 42,
-    };
-  if (kind === 'callout')
-    return {
-      ...base,
-      text: '',
-      fill: semanticColor,
-      stroke: semanticColor,
-      fontSize: 18,
-      width: 240,
-      height: 58,
     };
   if (kind === 'blur')
     return { ...base, fill: '#0b0d12', stroke: '#ffffff', opacity: 1, strokeWidth: 1, blurIntensity: 14 };
@@ -456,8 +467,8 @@ export function AnnotationCanvas({
   useEffect(() => {
     if (!editingId) return;
     editorRef.current?.focus();
-    if (!editing?.isNew) editorRef.current?.select();
-  }, [editingId, editing?.isNew]);
+    if (!editing?.pending) editorRef.current?.select();
+  }, [editingId, editing?.pending]);
 
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
@@ -600,7 +611,10 @@ export function AnnotationCanvas({
   const pixelated = useMemo(
     () =>
       imageObj
-        ? pixelationCache.regions(imageObj, draft ? [...annotations, draft] : annotations)
+        ? pixelationCache.regions(
+            imageObj,
+            draft ? [...annotations, normalizeAnnotationBounds(draft)] : annotations,
+          )
         : new Map<string, HTMLCanvasElement>(),
     [annotations, draft, imageObj, pixelationCache],
   );
@@ -688,23 +702,13 @@ export function AnnotationCanvas({
     setEditing({
       id: annotation.id,
       text: annotation.text ?? '',
-      isNew,
       pending: isNew ? annotation : undefined,
     });
   }
 
   function createTextAt(point: { x: number; y: number }) {
     if (!pointerIsOnImage(point)) return;
-    const annotation = createDefaultAnnotation(
-      'text',
-      point.x,
-      point.y,
-      point.x + 2,
-      point.y + 2,
-      annotations,
-      theme,
-      annotationColor,
-    );
+    const annotation = createDefaultAnnotation('text', point.x, point.y, annotations, theme, annotationColor);
     createdInPointerGesture.current = true;
     beginTextEditing(annotation, true);
   }
@@ -735,31 +739,16 @@ export function AnnotationCanvas({
     if (!editing) return;
     editorResizeListenerCleanup.current?.();
     const annotation = editing.pending ?? annotations.find((item) => item.id === editing.id);
-    if (!annotation) {
-      explicitEditorResize.current = null;
-      setEditing(null);
-      onTool?.('select');
-      return;
-    }
-    if (!commit) {
-      if (editing.isNew) onSelect(null);
-      explicitEditorResize.current = null;
-      setEditing(null);
-      onTool?.('select');
-      return;
-    }
     const nextText = editing.text;
-    if (editing.isNew && !nextText.trim()) {
-      onSelect(null);
-    } else {
+    if (annotation && commit && (!editing.pending || nextText.trim())) {
       const resized =
         explicitEditorResize.current?.id === annotation.id ? explicitEditorResize.current.size : undefined;
       const committedSize = committedTextAnnotationSize(annotation, nextText, measureText, resized);
       const committed = { text: nextText, width: committedSize.width, height: committedSize.height };
       if (editing.pending) onChange([...annotations, { ...editing.pending, ...committed }]);
       else update(annotation.id, committed);
-      onMessage?.(editing.isNew ? 'Text note added' : 'Text note updated');
-    }
+      onMessage?.(editing.pending ? 'Text note added' : 'Text note updated');
+    } else if (editing.pending) onSelect(null);
     explicitEditorResize.current = null;
     setEditing(null);
     onTool?.('select');
@@ -822,18 +811,7 @@ export function AnnotationCanvas({
       createTextAt(point);
       return;
     }
-    replaceDraft(
-      createDefaultAnnotation(
-        tool,
-        point.x,
-        point.y,
-        point.x + 2,
-        point.y + 2,
-        annotations,
-        theme,
-        annotationColor,
-      ),
-    );
+    replaceDraft(createDefaultAnnotation(tool, point.x, point.y, annotations, theme, annotationColor));
   }
 
   function movePointer(event: Konva.KonvaEventObject<PointerEvent>) {
@@ -848,7 +826,7 @@ export function AnnotationCanvas({
       return;
     }
     const current = draftRef.current;
-    if (!current || ['callout', 'step'].includes(current.kind)) return;
+    if (!current || current.kind === 'step') return;
     const point = imagePoint(event.evt);
     if (!point) return;
     // Shift snaps lines and arrows to 45° steps and makes boxes square; without it the delta is untouched.
@@ -896,11 +874,7 @@ export function AnnotationCanvas({
     // The latest pointer input, including any move still waiting for its frame.
     const current = snapshotDraft(draftRef.current);
     if (!current) return;
-    if (
-      Math.abs(current.width ?? 0) < 4 &&
-      Math.abs(current.height ?? 0) < 4 &&
-      !['callout', 'step'].includes(current.kind)
-    ) {
+    if (Math.abs(current.width ?? 0) < 4 && Math.abs(current.height ?? 0) < 4 && current.kind !== 'step') {
       replaceDraft(null);
       return;
     }
@@ -912,12 +886,9 @@ export function AnnotationCanvas({
     }
     // The completion click can hit the stage or an older shape under the new mark.
     createdInPointerGesture.current = true;
-    if (completed.kind === 'callout') beginTextEditing(completed, true);
-    else {
-      onChange([...annotations, completed]);
-      onSelect(completed.id);
-      onTool?.('select');
-    }
+    onChange([...annotations, completed]);
+    onSelect(completed.id);
+    onTool?.('select');
     replaceDraft(null);
   }
 
@@ -949,10 +920,6 @@ export function AnnotationCanvas({
     nudgeBurst.current = null;
   }, [selectedId, tool, image?.filename, image?.dataUrl]);
 
-  function cancelPointer(event: Konva.KonvaEventObject<PointerEvent>) {
-    abortPointerInteraction(event.evt);
-  }
-
   function dragPointer(event: Konva.KonvaEventObject<DragEvent>) {
     const pointer = localPointer(event.evt);
     if (pointer) pointerPosition.current = pointer;
@@ -976,6 +943,13 @@ export function AnnotationCanvas({
   }
 
   function commonProps(annotation: Annotation) {
+    const editText = () => {
+      if (createdInPointerGesture.current) return;
+      if (annotation.kind === 'text' || annotation.kind === 'callout') beginTextEditing(annotation, false);
+    };
+    const select = () => {
+      if (!createdInPointerGesture.current) onSelect(annotation.id);
+    };
     return {
       key: annotation.id,
       id: annotation.id,
@@ -985,20 +959,10 @@ export function AnnotationCanvas({
       opacity: annotation.kind === 'blur' ? 1 : annotation.opacity,
       draggable: tool === 'select' && !spaceHeld && !editing,
       visible: editing?.id !== annotation.id,
-      onPointerDblClick: () => {
-        if (createdInPointerGesture.current) return;
-        if (annotation.kind === 'text' || annotation.kind === 'callout') beginTextEditing(annotation, false);
-      },
-      onDblTap: () => {
-        if (createdInPointerGesture.current) return;
-        if (annotation.kind === 'text' || annotation.kind === 'callout') beginTextEditing(annotation, false);
-      },
-      onPointerClick: () => {
-        if (!createdInPointerGesture.current) onSelect(annotation.id);
-      },
-      onTap: () => {
-        if (!createdInPointerGesture.current) onSelect(annotation.id);
-      },
+      onPointerDblClick: editText,
+      onDblTap: editText,
+      onPointerClick: select,
+      onTap: select,
       onDragStart: (event: Konva.KonvaEventObject<DragEvent>) => startAnnotationDrag(annotation, event),
       onDragMove: dragPointer,
       onDragEnd: endAnnotationDrag,
@@ -1061,7 +1025,6 @@ export function AnnotationCanvas({
     if (annotation.kind === 'text') {
       const layout = textAnnotationLayout(annotation, measureText);
       const noteNumber = noteNumbers.get(annotation.id);
-      const badgeWidth = noteNumber ? noteBadgeWidth(noteNumber) : 0;
       return (
         <Group {...common} width={layout.width} height={layout.height}>
           <Text
@@ -1080,35 +1043,13 @@ export function AnnotationCanvas({
             lineHeight={1.25}
             wrap="none"
           />
-          {noteNumber && (
-            <Group x={layout.width + NOTE_BADGE_GAP} y={0} listening={false}>
-              <Rect
-                width={badgeWidth}
-                height={NOTE_BADGE_HEIGHT}
-                fill="#111827"
-                stroke="#ffffff"
-                strokeWidth={1}
-                cornerRadius={5}
-              />
-              <Text
-                text={`Note ${noteNumber}`}
-                width={badgeWidth}
-                height={NOTE_BADGE_HEIGHT}
-                fill="#ffffff"
-                fontSize={11}
-                fontStyle="bold"
-                align="center"
-                verticalAlign="middle"
-              />
-            </Group>
-          )}
+          {noteNumber && <NoteBadge x={layout.width + NOTE_BADGE_GAP} noteNumber={noteNumber} />}
         </Group>
       );
     }
     if (annotation.kind === 'callout') {
       const layout = textAnnotationLayout(annotation, measureText);
       const noteNumber = noteNumbers.get(annotation.id);
-      const badgeWidth = noteNumber ? noteBadgeWidth(noteNumber) : 0;
       return (
         <Group {...common} width={layout.width} height={layout.height}>
           <Rect
@@ -1131,28 +1072,7 @@ export function AnnotationCanvas({
             wrap="none"
             verticalAlign="middle"
           />
-          {noteNumber && (
-            <Group x={layout.width + NOTE_BADGE_GAP} y={0} listening={false}>
-              <Rect
-                width={badgeWidth}
-                height={NOTE_BADGE_HEIGHT}
-                fill="#111827"
-                stroke="#ffffff"
-                strokeWidth={1}
-                cornerRadius={5}
-              />
-              <Text
-                text={`Note ${noteNumber}`}
-                width={badgeWidth}
-                height={NOTE_BADGE_HEIGHT}
-                fill="#ffffff"
-                fontSize={11}
-                fontStyle="bold"
-                align="center"
-                verticalAlign="middle"
-              />
-            </Group>
-          )}
+          {noteNumber && <NoteBadge x={layout.width + NOTE_BADGE_GAP} noteNumber={noteNumber} />}
         </Group>
       );
     }
@@ -1195,7 +1115,6 @@ export function AnnotationCanvas({
               : annotation.fill
         }
         cornerRadius={annotation.kind === 'rounded-rectangle' ? 8 : 0}
-        dash={annotation.kind === 'crop' ? [8, 6] : undefined}
       />
     );
   }
@@ -1269,7 +1188,6 @@ export function AnnotationCanvas({
           }}
           onPointerMove={movePointer}
           onPointerUp={endPointer}
-          onPointerCancel={cancelPointer}
           onPointerDblClick={(event) => {
             if (
               createdInPointerGesture.current ||
@@ -1321,38 +1239,32 @@ export function AnnotationCanvas({
               {draft && draft.kind !== 'crop' && renderAnnotation(normalizeAnnotationBounds(draft))}
               {cropping && image && (cropBox || draft?.kind === 'crop') && (
                 <>
-                  <Rect
-                    x={0}
-                    y={0}
-                    width={image.width}
-                    height={cropBounds.y}
-                    fill="rgba(0,0,0,0.6)"
-                    listening={false}
-                  />
-                  <Rect
-                    x={0}
-                    y={cropBounds.y + cropBounds.height}
-                    width={image.width}
-                    height={image.height - cropBounds.y - cropBounds.height}
-                    fill="rgba(0,0,0,0.6)"
-                    listening={false}
-                  />
-                  <Rect
-                    x={0}
-                    y={cropBounds.y}
-                    width={cropBounds.x}
-                    height={cropBounds.height}
-                    fill="rgba(0,0,0,0.6)"
-                    listening={false}
-                  />
-                  <Rect
-                    x={cropBounds.x + cropBounds.width}
-                    y={cropBounds.y}
-                    width={image.width - cropBounds.x - cropBounds.width}
-                    height={cropBounds.height}
-                    fill="rgba(0,0,0,0.6)"
-                    listening={false}
-                  />
+                  {[
+                    [0, 0, image.width, cropBounds.y],
+                    [
+                      0,
+                      cropBounds.y + cropBounds.height,
+                      image.width,
+                      image.height - cropBounds.y - cropBounds.height,
+                    ],
+                    [0, cropBounds.y, cropBounds.x, cropBounds.height],
+                    [
+                      cropBounds.x + cropBounds.width,
+                      cropBounds.y,
+                      image.width - cropBounds.x - cropBounds.width,
+                      cropBounds.height,
+                    ],
+                  ].map(([x, y, width, height], index) => (
+                    <Rect
+                      key={index}
+                      x={x}
+                      y={y}
+                      width={width}
+                      height={height}
+                      fill="rgba(0,0,0,0.6)"
+                      listening={false}
+                    />
+                  ))}
                   <Rect
                     id="crop-preview"
                     {...cropBounds}
@@ -1431,9 +1343,7 @@ export function AnnotationCanvas({
               <Transformer
                 ref={transformerRef}
                 rotateEnabled={
-                  !['crop', 'pixelate'].includes(
-                    annotations.find((annotation) => annotation.id === selectedId)?.kind ?? '',
-                  )
+                  annotations.find((annotation) => annotation.id === selectedId)?.kind !== 'pixelate'
                 }
                 keepRatio={false}
                 flipEnabled={false}
@@ -1551,11 +1461,11 @@ export function AnnotationCanvas({
           </button>
         </div>
       )}
-      <span id={keyboardHelpId} className="canvas-assistive-text">
+      <span id={keyboardHelpId} className="sr-only">
         Tab selects the next annotation and Shift+Tab the previous one. Arrow keys move the selected
         annotation by 1 pixel, or 10 with Shift. Escape clears the selection.
       </span>
-      <div className="canvas-assistive-text" aria-live="polite" data-testid="annotation-canvas-status">
+      <div className="sr-only" aria-live="polite" data-testid="annotation-canvas-status">
         {describeSelectedAnnotation(annotations, selectedId)}
       </div>
       {/* Each tip stays on one line; narrow canvases keep only the two pointer tips. */}

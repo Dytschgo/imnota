@@ -3,7 +3,6 @@ import path from 'node:path';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { filenameSchema, screenshotSchema } from '../src/shared/schema.js';
-import { isPathWithin } from '../src/shared/security.js';
 import { portableFilename } from '../src/shared/utils.js';
 import { WINDOWS_RESERVED_NAME } from '../src/test/project-arbitraries.js';
 import { runs } from '../src/test/property.js';
@@ -251,7 +250,6 @@ describe('path containment properties', () => {
         const target = [parent, ...segments].join(path.sep);
         const expected = modelWithin(parts, segments);
         expect(isWithin(parent, target)).toBe(expected);
-        expect(isPathWithin(parent, target)).toBe(expected);
         // Trailing separators and redundant separators do not change the answer.
         expect(isWithin(`${parent}${path.sep}`, `${target}${path.sep}${path.sep}`)).toBe(expected);
       }),
@@ -296,6 +294,7 @@ describe('path containment properties', () => {
   });
 
   it.runIf(windows)('rejects other drives, UNC shares and device paths on Windows', () => {
+    expect(isWithin('C:\\workspace', 'C:/workspace/project')).toBe(true);
     fc.assert(
       fc.property(parentParts, fc.array(component, { maxLength: 3 }), (parts, tail) => {
         const parent = path.join(root, ...parts);

@@ -38,14 +38,14 @@ describe('template project creation', () => {
       expect(project.icon).toBe('code-2');
       expect(project.collections[0]?.name).toBe(template.collectionName);
       expect(project.contentItems?.map((item) => item.position)).toEqual(
-        template.textBlocks.map((block) => block.position),
+        template.textBlocks.map((_, index) => index),
       );
       await expect(
         fs.readFile(
           path.join(projectPath, 'collections', '001-collection', 'text', 'template-text-1.md'),
           'utf8',
         ),
-      ).resolves.toBe(template.textBlocks[0]?.markdown);
+      ).resolves.toBe(template.textBlocks[0]);
     },
   );
 

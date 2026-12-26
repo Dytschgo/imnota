@@ -7,9 +7,7 @@ export function workflowSuccess<T>(value: T): WorkflowResult<T> {
 export function workflowFailure(
   code: WorkflowErrorCode,
   message: string,
-  options: Pick<WorkflowError, 'retryable'> & Partial<Pick<WorkflowError, 'details'>> = {
-    retryable: false,
-  },
+  options: Pick<WorkflowError, 'retryable'> & Partial<Pick<WorkflowError, 'details'>>,
 ): WorkflowResult<never> {
   return {
     ok: false,

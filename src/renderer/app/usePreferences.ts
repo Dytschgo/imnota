@@ -15,20 +15,19 @@ import type {
   NativePerformanceProfile,
   PreferenceSettingsUpdate,
 } from '../../shared/workflow-bridge';
-import { getRendererBridge, workflowMessage, workflowValue } from './workflow';
+import { workflowMessage, workflowValue } from './workflow';
 
 const UNKNOWN_PERFORMANCE: NativePerformanceProfile = {
   platform: 'unknown',
   performanceClass: 'standard',
   reducedEffectsRecommended: false,
-  reasons: [],
 };
 const UNKNOWN_CAPABILITIES: NativeCapabilities = {
   fileClipboard: false,
   globalCaptureShortcutRegistered: false,
 };
 
-export interface PreferenceController {
+interface PreferenceController {
   result: PreferenceSettingsResult | null;
   settings: PreferenceSettings;
   performance: NativePerformanceProfile;
@@ -36,7 +35,6 @@ export interface PreferenceController {
   loading: boolean;
   saving: boolean;
   error: string;
-  save(update: PreferenceSettingsUpdate): Promise<PreferenceSettingsResult>;
   saveAppearance(value: AppearancePreferences): Promise<void>;
   saveShortcuts(value: ShortcutPreferences): Promise<void>;
   saveBackups(value: BackupPreferences): Promise<void>;
@@ -59,7 +57,7 @@ export function usePreferences(): PreferenceController {
 
   useEffect(() => {
     let active = true;
-    const bridge = getRendererBridge();
+    const bridge = window.imnota;
     void Promise.all([
       Promise.resolve().then(() => bridge.getPreferenceSettings()),
       Promise.resolve().then(() => bridge.getNativePerformanceProfile()),
@@ -90,7 +88,7 @@ export function usePreferences(): PreferenceController {
     setSaving(true);
     setError('');
     try {
-      const bridge = getRendererBridge();
+      const bridge = window.imnota;
       const next = workflowValue(await bridge.setPreferenceSettings(update));
       setResult(next);
       try {
@@ -98,12 +96,11 @@ export function usePreferences(): PreferenceController {
       } catch {
         /* Keep the last known host capabilities if the follow-up read fails. */
       }
-      return next;
     } catch (reason) {
       if (isCommittedWriteWarning(reason)) {
         try {
-          setResult(workflowValue(await getRendererBridge().getPreferenceSettings()));
-          setCapabilities(workflowValue(await getRendererBridge().getNativeCapabilities()));
+          setResult(workflowValue(await window.imnota.getPreferenceSettings()));
+          setCapabilities(workflowValue(await window.imnota.getNativeCapabilities()));
         } catch {
           /* Preserve the durability warning when readback is unavailable. */
         }
@@ -128,34 +125,15 @@ export function usePreferences(): PreferenceController {
     loading,
     saving,
     error,
-    save,
-    saveAppearance: async (appearance) => {
-      await save({ appearance });
-    },
-    saveShortcuts: async (shortcuts) => {
-      await save({ shortcuts });
-    },
-    saveBackups: async (backups) => {
-      await save({ backups });
-    },
-    saveOnboarding: async (onboarding) => {
-      await save({ onboarding });
-    },
-    saveNativeCopy: async (nativeCopy) => {
-      await save({ nativeCopy });
-    },
-    savePromptExport: async (promptExport) => {
-      await save({ promptExport });
-    },
-    saveCapture: async (capture) => {
-      await save({ capture });
-    },
-    saveUpdates: async (updates) => {
-      await save({ updates });
-    },
-    saveAgentAccess: async (agentAccess) => {
-      await save({ agentAccess });
-    },
+    saveAppearance: (appearance) => save({ appearance }),
+    saveShortcuts: (shortcuts) => save({ shortcuts }),
+    saveBackups: (backups) => save({ backups }),
+    saveOnboarding: (onboarding) => save({ onboarding }),
+    saveNativeCopy: (nativeCopy) => save({ nativeCopy }),
+    savePromptExport: (promptExport) => save({ promptExport }),
+    saveCapture: (capture) => save({ capture }),
+    saveUpdates: (updates) => save({ updates }),
+    saveAgentAccess: (agentAccess) => save({ agentAccess }),
     clearError: () => setError(''),
   };
 }

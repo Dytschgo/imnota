@@ -47,9 +47,7 @@ export interface WorkspaceProps {
   sourceContextEnabled?: boolean;
   content?: ContentItemContent | null;
   contentLoading?: boolean;
-  contentSaveState?: 'saved' | 'saving' | 'error';
   onContentChange?(patch: { source?: string; markdown?: string }): void;
-  onContentRetry?(): void;
   onAddContent?(kind: 'drawing' | 'text'): void | Promise<void>;
   onDuplicateContent?(): void | Promise<void>;
   onDrawingTitle?(title: string): void;
@@ -66,13 +64,12 @@ export interface WorkspaceProps {
   paletteColor: string;
   resolvedTheme: 'light' | 'dark';
   stageRef: React.MutableRefObject<Konva.Stage | null>;
-  saveState: 'saved' | 'saving' | 'error';
   canUndo: boolean;
   canRedo: boolean;
   canUndoDescription: boolean;
   shortcutLabels: Partial<Record<string, string>>;
   /** Live bindings for moving the focused rail item; null when the user cleared one. */
-  reorderBindings?: { up: string | null; down: string | null };
+  reorderBindings: { up: string | null; down: string | null };
   onTool(tool: 'select' | AnnotationKind): void;
   onColor(color: string): void;
   onChangeAnnotations(next: Annotation[], options?: AnnotationChangeOptions): void;
@@ -83,10 +80,8 @@ export interface WorkspaceProps {
   onActualSize(): void;
   onCapture?(delaySeconds?: CaptureDelaySeconds): void;
   capturePrimary?: boolean;
-  captureEnabled?: boolean;
   captureInProgress?: boolean;
   captureShortcut?: string;
-  captureDisabledLabel?: string;
   onZoom(delta: number): void;
   onFlush(): Promise<boolean>;
   onSaveProject(project: ProjectData): Promise<boolean>;
@@ -133,7 +128,7 @@ export function Workspace(props: WorkspaceProps) {
     );
     return index < 0 ? '' : String(index + 1).padStart(2, '0');
   }, [item, project, store.activeCollectionId]);
-  const captureIsPrimary = props.capturePrimary && props.captureEnabled && Boolean(props.onCapture);
+  const captureIsPrimary = props.capturePrimary && Boolean(props.onCapture);
   const selectedAnnotation = props.selectedAnnotationId
     ? (props.annotations.find((item) => item.id === props.selectedAnnotationId) ?? null)
     : null;
@@ -148,10 +143,6 @@ export function Workspace(props: WorkspaceProps) {
           : document.querySelector<HTMLButtonElement>('[data-testid="inspector-toggle"]');
     target?.focus();
   }, []);
-  const dismissInspector = useCallback(() => {
-    closeInspector();
-    restoreInspectorFocus();
-  }, [closeInspector, restoreInspectorFocus]);
 
   useEffect(() => {
     const media = window.matchMedia('(max-width: 950px)');
@@ -173,7 +164,7 @@ export function Workspace(props: WorkspaceProps) {
       if (event.defaultPrevented || !drawer?.contains(event.target as Node)) return;
       if (event.key === 'Escape') {
         event.preventDefault();
-        dismissInspector();
+        closeInspector();
         return;
       }
       if (event.key !== 'Tab') return;
@@ -196,7 +187,7 @@ export function Workspace(props: WorkspaceProps) {
     return () => {
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [dismissInspector, narrowViewport, store.rightPanelOpen]);
+  }, [closeInspector, narrowViewport, store.rightPanelOpen]);
   const previousInspectorOpen = useRef(store.rightPanelOpen);
   useLayoutEffect(() => {
     if (previousInspectorOpen.current && !store.rightPanelOpen) restoreInspectorFocus();
@@ -208,12 +199,12 @@ export function Workspace(props: WorkspaceProps) {
         data-drawer-autofocus
         data-testid="inspector-toggle"
         label={narrowViewport ? 'Close inspector' : 'Collapse inspector'}
-        onClick={dismissInspector}
+        onClick={closeInspector}
       >
         <PanelRight size={17} aria-hidden="true" />
       </IconButton>
     ),
-    [dismissInspector, narrowViewport],
+    [closeInspector, narrowViewport],
   );
   // The canvas and inspector are memoized; App recreates these handlers on every render.
   const changeAnnotations = useStableCallback(props.onChangeAnnotations);
@@ -286,9 +277,7 @@ export function Workspace(props: WorkspaceProps) {
         onAddContent={props.onAddContent}
         onCapture={props.onCapture}
         capturePrimary={props.capturePrimary}
-        captureEnabled={props.captureEnabled}
         captureInProgress={props.captureInProgress}
-        captureDisabledLabel={props.captureDisabledLabel}
         captureShortcut={props.captureShortcut}
         deleteShortcut={props.shortcutLabels.delete}
         reorderBindings={props.reorderBindings}
@@ -429,7 +418,7 @@ export function Workspace(props: WorkspaceProps) {
         <div
           className="inspector-drawer-layer"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) dismissInspector();
+            if (event.target === event.currentTarget) closeInspector();
           }}
         >
           <div

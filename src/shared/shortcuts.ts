@@ -48,20 +48,20 @@ export const SHORTCUT_ACTIONS = [
 
 export type ShortcutActionId = (typeof SHORTCUT_ACTIONS)[number]['id'];
 export type ShortcutBindings = Partial<Record<ShortcutActionId, string | null>>;
-export type ResolvedShortcutBindings = Record<ShortcutActionId, string | null>;
+type ResolvedShortcutBindings = Record<ShortcutActionId, string | null>;
 
 /**
  * Most actions are global. A scoped action only runs while its own control has focus and handles the key
  * before the global listener, so it may share a combination with a global action without conflicting.
  */
-export type ShortcutScope = 'global' | 'rail';
+type ShortcutScope = 'global' | 'rail';
 
-export function shortcutScope(actionId: ShortcutActionId): ShortcutScope {
+function shortcutScope(actionId: ShortcutActionId): ShortcutScope {
   const action = SHORTCUT_ACTIONS.find((entry) => entry.id === actionId);
   return action && 'scope' in action ? action.scope : 'global';
 }
 
-export interface ShortcutConflict {
+interface ShortcutConflict {
   binding: string;
   actionIds: ShortcutActionId[];
 }
@@ -69,7 +69,6 @@ export interface ShortcutConflict {
 export interface ShortcutValidationIssue {
   kind: 'invalid' | 'reserved' | 'conflict';
   message: string;
-  conflictingActionId?: ShortcutActionId;
 }
 
 const MODIFIER_ORDER = ['Meta', 'Ctrl', 'Alt', 'Shift'] as const;
@@ -108,7 +107,7 @@ const KEY_ALIASES: Record<string, string> = {
   up: 'ArrowUp',
 };
 
-const DEFAULT_COMMON: ResolvedShortcutBindings = {
+const DEFAULT_COMMON: Record<ShortcutActionId, string> = {
   'project.new': 'Ctrl+N',
   'project.open': 'Ctrl+O',
   'project.search': 'Ctrl+F',
@@ -209,8 +208,8 @@ function canonicalKey(rawKey: string): string | null {
   return null;
 }
 
-export function detectShortcutPlatform(platformValue?: string): ShortcutPlatform {
-  const value = (platformValue ?? (typeof navigator === 'undefined' ? '' : navigator.platform)).toLowerCase();
+export function detectShortcutPlatform(): ShortcutPlatform {
+  const value = (typeof navigator === 'undefined' ? '' : navigator.platform).toLowerCase();
   if (value.includes('mac')) return 'mac';
   if (value.includes('win')) return 'windows';
   return 'linux';
@@ -218,11 +217,9 @@ export function detectShortcutPlatform(platformValue?: string): ShortcutPlatform
 
 export function normalizeShortcut(input: string, platform: ShortcutPlatform): string | null {
   const tokens = input
-    .replace(/\s*\+\s*/g, '+')
     .split('+')
     .map((token) => token.trim())
     .filter(Boolean);
-  if (tokens.length === 0) return null;
 
   const modifiers = new Set<(typeof MODIFIER_ORDER)[number]>();
   let key: string | null = null;
@@ -262,18 +259,13 @@ export function keyboardEventToShortcut(
   return normalizeShortcut(parts.join('+'), platform);
 }
 
-export function getDefaultShortcut(actionId: ShortcutActionId, platform: ShortcutPlatform): string | null {
-  return getDefaultShortcuts(platform)[actionId];
-}
-
 export function getDefaultShortcuts(platform: ShortcutPlatform): ResolvedShortcutBindings {
-  const modifier = platform === 'mac' ? 'Meta' : 'Ctrl';
   return Object.fromEntries(
     Object.entries(DEFAULT_COMMON).map(([actionId, binding]) => [
       actionId,
-      platform === 'mac' && DEFAULT_MAC[actionId as ShortcutActionId]
-        ? DEFAULT_MAC[actionId as ShortcutActionId]
-        : (binding?.replace(/^Ctrl(?=\+)/, modifier) ?? null),
+      platform === 'mac'
+        ? DEFAULT_MAC[actionId as ShortcutActionId] || binding.replace(/^Ctrl(?=\+)/, 'Meta')
+        : binding,
     ]),
   ) as ResolvedShortcutBindings;
 }
@@ -359,7 +351,6 @@ export function validateShortcut(
     return {
       kind: 'conflict',
       message: `${formatShortcut(normalized, platform)} is already assigned to ${conflict.label}.`,
-      conflictingActionId: conflict.id,
     };
   return null;
 }
@@ -382,7 +373,7 @@ export function shortcutMatchesEvent(
   return keyboardEventToShortcut(event, platform) === normalizeShortcut(binding, platform);
 }
 
-export function isEditableShortcutTarget(target: EventTarget | null): boolean {
+function isEditableShortcutTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   return Boolean(
     target.closest(

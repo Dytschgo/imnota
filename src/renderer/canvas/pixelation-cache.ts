@@ -3,7 +3,7 @@ import { pixelatedRegion, pixelationSample } from '../pixelate';
 
 type Pixelate = (image: HTMLImageElement, annotation: Annotation) => HTMLCanvasElement;
 
-export interface PixelationCache {
+interface PixelationCache {
   /**
    * Returns each pixelate annotation's region by id. A region is rebuilt only when its image,
    * sampled bounds or block size changes. New regions stay cached until `retain` releases them.

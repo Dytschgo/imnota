@@ -246,7 +246,6 @@
 }
 
 .prompt-bundle-preview {
-  position: relative;
   display: grid;
   width: 56px;
   height: 40px;
@@ -333,15 +332,6 @@
   margin-inline: 6px;
   color: var(--ink-4);
   content: '\00B7';
-}
-
-.prompt-bundle-facts dt {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
 }
 
 .prompt-bundle-facts dd {
@@ -443,7 +433,6 @@
 }
 
 .prompt-bundle-options {
-  position: relative;
   display: inline-flex;
 }
 
@@ -500,10 +489,6 @@
 }
 
 .prompt-bundle-options-heading {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
   padding: 6px 8px 5px;
   color: var(--ink-2);
   font-size: 11px;
@@ -583,16 +568,6 @@
   margin: 4px 0 0;
   color: var(--ink-3);
   font-size: 12px;
-}
-
-/* The hairline is the visible indicator; the native bar stays for assistive tech. */
-.prompt-sharing-progress progress {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
 }
 
 .prompt-sharing-empty {
@@ -726,11 +701,6 @@
 .prompt-preview-width img {
   width: 100%;
   height: auto;
-}
-
-.prompt-preview-actual img {
-  /* Intrinsic dimensions preserve every edge in the scrollable content box. */
-  flex: none;
 }
 
 @media (max-width: 560px) {

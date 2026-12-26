@@ -1,5 +1,4 @@
 import { isCommittedWriteWarning } from '../../shared/write-outcome';
-import { refreshCommittedSettings } from './sharing-preferences';
 import {
   ArrowLeft,
   FolderOpen,
@@ -20,8 +19,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '../store';
 import { AppearanceSettings } from './AppearanceSettings';
 import { OnboardingSettings } from './OnboardingSettings';
-import type { PreferenceSettings } from './preferences';
-import { DEFAULT_PREFERENCE_SETTINGS } from './preferences';
+import { DEFAULT_PREFERENCE_SETTINGS, type PreferenceSettings } from '../../shared/preferences';
 import { AgentAccessSettings } from './AgentAccessSettings';
 import { ShortcutSettings } from './ShortcutSettings';
 import {
@@ -31,16 +29,13 @@ import {
   resolveShortcutBindings,
 } from '../../shared/shortcuts';
 import { SharingSettings } from './SharingSettings';
-import { saveWorkspaceSettingsPatch } from './sharing-preferences';
+import { refreshCommittedSettings, saveWorkspaceSettingsPatch } from './sharing-preferences';
 import { BackupSettings } from './BackupSettings';
 import type { BackupPreferences, BackupRestoreResult } from '../../shared/backups';
-import type { ProjectListItem } from '../../shared/types';
-import type { UpdateStatus } from '../../shared/types';
+import type { ProjectListItem, UpdateStatus } from '../../shared/types';
 import { findWhatsNewRelease, whatsNewReleaseUrl } from '../../shared/whats-new';
 
 import { SETTINGS_CATEGORIES, type SettingsCategory } from './settings-categories';
-
-export { SETTINGS_CATEGORIES, type SettingsCategory };
 
 const CATEGORY_ICONS = {
   Appearance: Monitor,
@@ -144,6 +139,11 @@ export function SettingsView({
       );
     }
   };
+  const savePromptExport = (patch: Partial<PreferenceSettings['promptExport']>) => {
+    void Promise.resolve()
+      .then(() => onPromptExportChange?.({ ...preferences.promptExport, ...patch }))
+      .catch(() => undefined);
+  };
   return (
     <section className="settings-view" data-testid="settings-view" data-settings-category={group}>
       <nav className="settings-navigation" aria-label="Settings categories">
@@ -194,7 +194,6 @@ export function SettingsView({
             </p>
           )}
           {group === 'Backups & history' && (
-            // The Local history card below explains what a snapshot contains; this line says why to be here.
             <p>Snapshot projects on this device and restore an earlier version when you need it.</p>
           )}
           {group === 'Updates & about' && <p>Keep Imnota up to date and find helpful resources.</p>}
@@ -214,7 +213,6 @@ export function SettingsView({
             onChange={onAppearanceChange ?? (async () => undefined)}
             effectiveAppearance={effectiveAppearance}
             disabled={savingPreferences}
-            showHeading={false}
           />
         </div>
         <div hidden={group !== 'Shortcuts'}>
@@ -434,14 +432,7 @@ export function SettingsView({
                 aria-label="Include recognised text in Markdown"
                 checked={preferences.promptExport.includeRecognisedText}
                 disabled={savingPreferences || !onPromptExportChange}
-                onChange={(event) => {
-                  const includeRecognisedText = event.target.checked;
-                  void Promise.resolve()
-                    .then(() =>
-                      onPromptExportChange?.({ ...preferences.promptExport, includeRecognisedText }),
-                    )
-                    .catch(() => undefined);
-                }}
+                onChange={(event) => savePromptExport({ includeRecognisedText: event.target.checked })}
               />
             </label>
             <label className="settings-switch">
@@ -458,12 +449,7 @@ export function SettingsView({
                 aria-label="Record source info"
                 checked={preferences.promptExport.includeSourceContext}
                 disabled={savingPreferences || !onPromptExportChange}
-                onChange={(event) => {
-                  const includeSourceContext = event.target.checked;
-                  void Promise.resolve()
-                    .then(() => onPromptExportChange?.({ ...preferences.promptExport, includeSourceContext }))
-                    .catch(() => undefined);
-                }}
+                onChange={(event) => savePromptExport({ includeSourceContext: event.target.checked })}
               />
             </label>
           </section>

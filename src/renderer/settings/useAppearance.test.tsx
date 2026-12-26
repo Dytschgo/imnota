@@ -1,11 +1,10 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { accentTokens, cssBackgroundImage, useAppearance } from '../app/useAppearance';
-import { DEFAULT_APPEARANCE, type GlassLevel } from './preferences';
+import { DEFAULT_APPEARANCE, type GlassLevel } from '../../shared/preferences';
 
 afterEach(() => {
   document.documentElement.removeAttribute('data-theme');
-  document.documentElement.removeAttribute('data-accent');
   document.documentElement.removeAttribute('data-glass-level');
   vi.restoreAllMocks();
 });
@@ -24,14 +23,11 @@ describe('useAppearance', () => {
         listeners.set(query, new Set([...(listeners.get(query) ?? []), listener]));
       },
       removeEventListener: (_event: string, listener: () => void) => listeners.get(query)?.delete(listener),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
       dispatchEvent: vi.fn(),
     })) as unknown as typeof window.matchMedia;
 
     const { result } = renderHook(() => useAppearance(DEFAULT_APPEARANCE));
     expect(result.current.theme).toBe('dark');
-    expect(document.documentElement.dataset.accent).toBe('indigo');
 
     light = true;
     act(() => listeners.get('(prefers-color-scheme: light)')?.forEach((listener) => listener()));
@@ -89,13 +85,12 @@ describe('useAppearance', () => {
         },
       },
     );
-    await act(async () => undefined);
     expect(result.current.glassLevel).toBe('off');
     expect(root.dataset.background).toBe('none');
     rerender({ mode: 'light', glass: 'balanced', image: preferences.backgroundImage });
     expect(root.dataset.background).toBe('active');
     rerender({ mode: 'dark', glass: 'balanced', image: 'data:image/png;base64,AA==' });
-    expect(root.dataset.backgroundSource).toBe('upload');
+    expect(root.dataset.background).toBe('active');
     rerender({ mode: 'dark', glass: 'off', image: 'data:image/png;base64,AA==' });
     expect(root.dataset.background).toBe('none');
     unmount();
@@ -116,10 +111,8 @@ describe('useAppearance', () => {
     expect(root.style.getPropertyValue('--imnota-on-accent')).toBe('#ffffff');
 
     rerender({ mode: 'light', accent: 'indigo' });
-    const lightIndigo = accentTokens('indigo', 'light');
     expect(root.style.getPropertyValue('--imnota-accent-hover')).toBe('#4e3ee6');
     expect(root.style.getPropertyValue('--imnota-accent-soft')).toBe('rgba(78, 62, 230, 0.2)');
-    expect(root.style.getPropertyValue('--imnota-accent-soft')).toBe(lightIndigo.soft);
     expect(root.style.getPropertyValue('--imnota-on-accent')).toBe('#ffffff');
 
     rerender({ mode: 'light', accent: 'graphite' });

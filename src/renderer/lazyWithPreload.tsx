@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState, type ComponentType, type ReactNode } from 'react';
 
-export interface PreloadableComponent<P extends object> {
+interface PreloadableComponent<P extends object> {
   (props: P): ReactNode;
   /** Starts loading the module; resolves once rendering no longer needs to suspend. */
   preload(): Promise<void>;

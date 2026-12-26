@@ -11,22 +11,18 @@ import {
   type ShortcutPlatform,
 } from '../../shared/shortcuts';
 
-export type ShortcutHandler = (event: KeyboardEvent) => void;
+type ShortcutHandler = (event: KeyboardEvent) => void;
 
 export interface UseKeyboardShortcutsOptions {
   bindings: ShortcutBindings;
   handlers: Partial<Record<ShortcutActionId, ShortcutHandler>>;
   platform?: ShortcutPlatform;
-  enabled?: boolean;
-  target?: Window | null;
 }
 
 export function useKeyboardShortcuts({
   bindings,
   handlers,
   platform = detectShortcutPlatform(),
-  enabled = true,
-  target = typeof window === 'undefined' ? null : window,
 }: UseKeyboardShortcutsOptions): void {
   const resolved = useMemo(() => resolveShortcutBindings(bindings, platform), [bindings, platform]);
   const conflictingActions = useMemo(
@@ -35,7 +31,6 @@ export function useKeyboardShortcuts({
   );
 
   useEffect(() => {
-    if (!enabled || !target) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (shouldIgnoreShortcutEvent(event)) return;
       if (event.target instanceof Element && event.target.closest('[data-content-editor="drawing"]')) return;
@@ -49,7 +44,7 @@ export function useKeyboardShortcuts({
       event.preventDefault();
       handlers[action.id]?.(event);
     };
-    target.addEventListener('keydown', onKeyDown);
-    return () => target.removeEventListener('keydown', onKeyDown);
-  }, [conflictingActions, enabled, handlers, platform, resolved, target]);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [conflictingActions, handlers, platform, resolved]);
 }

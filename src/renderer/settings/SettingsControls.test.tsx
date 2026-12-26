@@ -4,7 +4,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppearanceSettings } from './AppearanceSettings';
 import { OnboardingSettings } from './OnboardingSettings';
-import { DEFAULT_APPEARANCE, DEFAULT_PREFERENCE_SETTINGS, type PreferenceSettings } from './preferences';
+import {
+  DEFAULT_APPEARANCE,
+  DEFAULT_PREFERENCE_SETTINGS,
+  type PreferenceSettings,
+} from '../../shared/preferences';
 import { ShortcutSettings } from './ShortcutSettings';
 import { SettingsView } from './SettingsView';
 import { mergePreferenceSettings } from '../../shared/preference-settings';
@@ -320,7 +324,6 @@ for (const panel of ['appearance', 'shortcuts'] as const) {
             platform: 'windows',
             performanceClass: 'standard',
             reducedEffectsRecommended: false,
-            reasons: [],
           },
         }),
         getNativeCapabilities: async () => ({

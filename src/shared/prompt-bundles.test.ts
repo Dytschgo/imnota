@@ -52,6 +52,13 @@ function rendered(id: string, width = 100, height = 100, characters = 100): Meas
   };
 }
 
+function readyPlan(...args: Parameters<typeof planPromptBundles>) {
+  const plan = planPromptBundles(...args);
+  expect(plan.kind).toBe('ready');
+  if (plan.kind !== 'ready') throw new Error('Missing bundle plan');
+  return plan;
+}
+
 function annotation(id: string, kind: Annotation['kind'], fields: Partial<Annotation> = {}): Annotation {
   return { id, kind, x: 0, y: 0, zIndex: 0, ...fields };
 }
@@ -92,11 +99,9 @@ describe('prompt bundle planning', () => {
       screenshot('three', 2, { includeInExport: false }),
     ]);
     input.comparison = { kind: 'current-expected', leftId: 'two', rightId: 'one' };
-    const result = planPromptBundles(input, [rendered('one'), rendered('two')], {
+    const result = readyPlan(input, [rendered('one'), rendered('two')], {
       breakBeforeScreenshotIds: new Set(['two']),
     });
-    expect(result.kind).toBe('ready');
-    if (result.kind !== 'ready') throw new Error('Missing bundle plan');
     expect(
       result.bundles.flatMap((bundle) =>
         bundle.pictures.map((picture) => [picture.screenshotId, picture.comparisonRole]),
@@ -113,8 +118,7 @@ describe('prompt bundle planning', () => {
     for (const bundle of identified.bundles)
       expect(bundle.markdown).toContain('Current: Picture 2; Expected: Picture 1');
     input.comparison = { kind: 'before-after', leftId: 'gone', rightId: 'three' };
-    const partial = planPromptBundles(input, [rendered('one'), rendered('two')]);
-    if (partial.kind !== 'ready') throw new Error('Missing partial plan');
+    const partial = readyPlan(input, [rendered('one'), rendered('two')]);
     expect(partial.bundles[0].markdown).toContain(
       'Before: screenshot unavailable; After: Picture 3 (excluded)',
     );
@@ -131,11 +135,9 @@ describe('prompt bundle planning', () => {
       screenshot('first', 10),
       screenshot('excluded', 20, { includeInExport: false }),
     ]);
-    const result = planPromptBundles(input, [rendered('first'), rendered('third')], {
+    const result = readyPlan(input, [rendered('first'), rendered('third')], {
       limits: { maxPixels: 30_000 },
     });
-    expect(result.kind).toBe('ready');
-    if (result.kind !== 'ready') return;
     expect(result.bundles).toHaveLength(2);
     expect(result.bundles.map((bundle) => bundle.pictureNumbers)).toEqual([[1], [3]]);
     expect(result.bundles.every((bundle) => bundle.markdown.includes('Excluded: Picture 2'))).toBe(true);
@@ -173,10 +175,9 @@ describe('prompt bundle planning', () => {
       })),
       screenshot('last', 5, { visibleText: 'Place order' }),
     ];
-    const result = planPromptBundles(input, [rendered('one'), rendered('last')], {
+    const result = readyPlan(input, [rendered('one'), rendered('last')], {
       breakBeforeScreenshotIds: new Set(['last']),
     });
-    if (result.kind !== 'ready') throw Error('Missing plan');
     const plan = applyPromptBundleMarkdownIdentity(result, { setName: 'Review - 260907-184205' });
     const overview = promptOverviewMarkdown(plan, 'Review - 260907-184205');
     expect(plan.bundles).toHaveLength(2);
@@ -195,27 +196,22 @@ describe('prompt bundle planning', () => {
 
   it('splits at native dimensions and never silently resizes', () => {
     const input = collection([screenshot('one', 0), screenshot('two', 1)]);
-    const result = planPromptBundles(input, [rendered('one', 3840, 2160), rendered('two', 3840, 2160)]);
-    expect(result.kind).toBe('ready');
-    if (result.kind !== 'ready') return;
+    const result = readyPlan(input, [rendered('one', 3840, 2160), rendered('two', 3840, 2160)]);
     expect(result.bundles).toHaveLength(2);
     expect(result.bundles[0].pictures[0]).toMatchObject({ width: 3840, height: 2160 });
     expect(result.bundles[0].layout.items[0]).toMatchObject({ width: 3840, height: 2160 });
   });
 
   it('marks a single oversized visual as file-only and offers a deterministic encoded-overflow split', () => {
-    const huge = planPromptBundles(collection([screenshot('huge', 0)]), [rendered('huge', 9000, 100)]);
-    expect(huge.kind).toBe('ready');
-    if (huge.kind !== 'ready') return;
+    const huge = readyPlan(collection([screenshot('huge', 0)]), [rendered('huge', 9000, 100)]);
     expect(huge.bundles[0].delivery).toBe('file-only');
     expect(huge.bundles[0].warning).toMatch(/saved PNG and Markdown/);
 
-    const pair = planPromptBundles(collection([screenshot('one', 0), screenshot('two', 1)]), [
+    const pair = readyPlan(collection([screenshot('one', 0), screenshot('two', 1)]), [
       rendered('one'),
       rendered('two'),
     ]);
-    expect(pair.kind).toBe('ready');
-    if (pair.kind === 'ready') expect(encodedOverflowBreak(pair.bundles[0])).toBe('two');
+    expect(encodedOverflowBreak(pair.bundles[0])).toBe('two');
   });
 
   it('returns friendly no-content results for empty and all-excluded collections', () => {
@@ -231,19 +227,14 @@ describe('prompt bundle planning', () => {
 
   it('honours explicit breaks used after actual encoded overflow', () => {
     const input = collection([screenshot('one', 0), screenshot('two', 1), screenshot('three', 2)]);
-    const result = planPromptBundles(input, [rendered('one'), rendered('two'), rendered('three')], {
+    const result = readyPlan(input, [rendered('one'), rendered('two'), rendered('three')], {
       breakBeforeScreenshotIds: new Set(['three']),
     });
-    expect(result.kind).toBe('ready');
-    if (result.kind === 'ready')
-      expect(result.bundles.map((bundle) => bundle.pictureNumbers)).toEqual([[1, 2], [3]]);
+    expect(result.bundles.map((bundle) => bundle.pictureNumbers)).toEqual([[1, 2], [3]]);
   });
 
   it('keeps plans metadata-only and injects the reserved export identity into Markdown later', () => {
-    const result = planPromptBundles(collection([screenshot('one', 0)]), [rendered('one')]);
-    expect(result.kind).toBe('ready');
-    if (result.kind !== 'ready') return;
-    expect(result.bundles[0].pictures[0].dataUrl).toBeUndefined();
+    const result = readyPlan(collection([screenshot('one', 0)]), [rendered('one')]);
     const stamped = applyPromptBundleMarkdownIdentity(result, {
       setName: 'Checkout Collection - 260907-184205',
     });
@@ -261,12 +252,7 @@ describe('prompt bundle planning', () => {
       screenshot('captured', 0, { nativeWidth: 1920, nativeHeight: 1080 }),
       screenshot('imported', 1, { nativeWidth: 800, nativeHeight: 600 }),
     ]);
-    const result = planPromptBundles(input, [
-      rendered('captured', 3840, 2160),
-      rendered('imported', 1600, 1200),
-    ]);
-    expect(result.kind).toBe('ready');
-    if (result.kind !== 'ready') return;
+    const result = readyPlan(input, [rendered('captured', 3840, 2160), rendered('imported', 1600, 1200)]);
     expect(result.bundles[0].markdown).toContain(
       '## Picture 1 — captured title\n\nPriority: Medium · Source size: 1920×1080',
     );
@@ -289,9 +275,7 @@ describe('prompt bundle planning', () => {
       }),
       screenshot('plain', 1),
     ]);
-    const result = planPromptBundles(input, [rendered('captured'), rendered('plain')]);
-    expect(result.kind).toBe('ready');
-    if (result.kind !== 'ready') return;
+    const result = readyPlan(input, [rendered('captured'), rendered('plain')]);
     const markdown = result.bundles[0].markdown;
     expect(markdown).toContain(
       'Source size: 100×100\n\nSource:\n- App: Google Chrome\n- Window: Checkout - Google Chrome\n- Captured: ',
@@ -307,9 +291,7 @@ describe('prompt bundle planning', () => {
       }),
     ]);
     input.overallContext = 'Context:\r\n\r\n    setup()';
-    const result = planPromptBundles(input, [rendered('one')]);
-    expect(result.kind).toBe('ready');
-    if (result.kind !== 'ready') return;
+    const result = readyPlan(input, [rendered('one')]);
     expect(result.bundles[0].markdown).toContain('Context:\n\n    setup()');
     expect(result.bundles[0].markdown).toContain('Description:\n\n    code()');
     expect(result.bundles[0].markdown).toContain('### Picture 1 / Note 1\n\n    noteCode()');
@@ -326,8 +308,7 @@ describe('prompt bundle planning', () => {
       contentRevision: 'rev',
     }));
     for (const overallContext of ['Desktop checkout', '']) {
-      const plan = planPromptBundles({ ...input, overallContext }, []);
-      if (plan.kind !== 'ready') throw Error('Missing plan');
+      const plan = readyPlan({ ...input, overallContext }, []);
       for (const markdown of [plan.bundles[0].markdown, promptOverviewMarkdown(plan, 'Checkout')]) {
         if (overallContext)
           expect(markdown).toContain('## Context\n\nDesktop checkout\n\n## Content\n\nCheck the total.');
@@ -373,9 +354,7 @@ describe('prompt bundle planning', () => {
         screenshot('hidden-screen', 4, { includeInExport: false }),
       ],
     };
-    const mixed = planPromptBundles(input, [rendered('screen'), rendered('drawing', 80, 40)]);
-    expect(mixed.kind).toBe('ready');
-    if (mixed.kind !== 'ready') return;
+    const mixed = readyPlan(input, [rendered('screen'), rendered('drawing', 80, 40)]);
     expect(mixed.bundles[0].pictureNumbers).toEqual([1, 2]);
     expect(mixed.bundles[0].markdown).toMatch(/Start with this\.[\s\S]*## Picture 1[\s\S]*## Drawing 2/);
     expect(mixed.bundles[0].markdown).toContain('Queue sits in front of the workers.');
@@ -387,16 +366,13 @@ describe('prompt bundle planning', () => {
     expect(overview).not.toContain('## Prompt bundles');
     expect(mixed.bundles[0].markdown).toContain('Excluded: Picture 3, 1 text block');
 
-    const textOnly = planPromptBundles({ ...collection([]), items: [input.items![0]] }, []);
-    expect(textOnly).toMatchObject({ kind: 'ready' });
-    if (textOnly.kind === 'ready') {
-      expect(textOnly.bundles[0]).toMatchObject({ pictureNumbers: [], layout: { width: 0, height: 0 } });
-      expect(textOnly.bundles[0].markdown).toContain('Start with this.');
-      expect(promptOverviewMarkdown(textOnly, 'Notes')).toContain('Start with this.');
-      expect(promptOverviewMarkdown(textOnly, 'Notes')).not.toContain('## Content');
-    }
+    const textOnly = readyPlan({ ...collection([]), items: [input.items![0]] }, []);
+    expect(textOnly.bundles[0]).toMatchObject({ pictureNumbers: [], layout: { width: 0, height: 0 } });
+    expect(textOnly.bundles[0].markdown).toContain('Start with this.');
+    expect(promptOverviewMarkdown(textOnly, 'Notes')).toContain('Start with this.');
+    expect(promptOverviewMarkdown(textOnly, 'Notes')).not.toContain('## Content');
 
-    const drawingOnly = planPromptBundles(
+    const drawingOnly = readyPlan(
       {
         ...collection([]),
         items: [
@@ -416,11 +392,9 @@ describe('prompt bundle planning', () => {
       },
       [rendered('drawing-only', 90, 60)],
     );
-    if (drawingOnly.kind === 'ready') {
-      expect(drawingOnly.bundles[0].markdown).toContain('## Drawing 1 — Architecture');
-      expect(drawingOnly.bundles[0].markdown).not.toContain('Source size:');
-      expect(drawingOnly.bundles[0].pictureNumbers).toEqual([1]);
-    } else throw new Error(drawingOnly.message);
+    expect(drawingOnly.bundles[0].markdown).toContain('## Drawing 1 — Architecture');
+    expect(drawingOnly.bundles[0].markdown).not.toContain('Source size:');
+    expect(drawingOnly.bundles[0].pictureNumbers).toEqual([1]);
   });
 
   it('retains duplicate ID, dimensions, and split safety checks for mixed collections', () => {
@@ -456,9 +430,7 @@ describe('prompt bundle planning', () => {
         annotations: pictureMarks,
       }),
     ]);
-    const result = planPromptBundles(input, [rendered('first'), rendered('second')]);
-    expect(result.kind).toBe('ready');
-    if (result.kind !== 'ready') return;
+    const result = readyPlan(input, [rendered('first'), rendered('second')]);
     expect(result.bundles[0].markdown).toContain('### Picture 2 / Note 1\n\nMove the primary action.');
     expect(result.bundles[0].markdown).toContain(
       [
@@ -473,7 +445,7 @@ describe('prompt bundle planning', () => {
     expect(result.bundles[0].markdown).not.toContain('### Picture 3 / Marks');
     expect(result.bundles[0].markdown).not.toContain('### Picture 1 / Marks');
 
-    const redacted = planPromptBundles(
+    const redacted = readyPlan(
       collection([
         screenshot('secret', 0, {
           annotations: [
@@ -486,8 +458,6 @@ describe('prompt bundle planning', () => {
       ]),
       [rendered('secret')],
     );
-    expect(redacted.kind).toBe('ready');
-    if (redacted.kind !== 'ready') return;
     expect(redacted.bundles[0].markdown).toContain(
       '### Picture 1 / Marks\n\n- rectangle `r4` at 10.0%,20.0% 30.0%×15.0%\n- 2 redacted regions\n',
     );
@@ -513,7 +483,7 @@ describe('prompt bundle planning', () => {
   it.each(['blur', 'pixelate'] as const)(
     'lists a %s-only screenshot with a count-only Marks section',
     (kind) => {
-      const result = planPromptBundles(
+      const result = readyPlan(
         collection([
           screenshot('secret', 0, {
             annotations: [annotation('private-mask', kind, { x: 33, y: 44, width: 55, height: 16 })],
@@ -521,8 +491,6 @@ describe('prompt bundle planning', () => {
         ]),
         [rendered('secret')],
       );
-      expect(result.kind).toBe('ready');
-      if (result.kind !== 'ready') return;
       const markdown = result.bundles[0].markdown;
       expect(markdown.split('### Picture 1 / Marks\n\n')[1]?.split('\n\n')[0].trimEnd()).toBe(
         '- 1 redacted region',
@@ -532,15 +500,13 @@ describe('prompt bundle planning', () => {
   );
 
   it('appends Visible text from injected OCR and omits it for redacted screenshots', () => {
-    const result = planPromptBundles(collection([screenshot('first', 0, { visibleText: 'Submit order' })]), [
+    const result = readyPlan(collection([screenshot('first', 0, { visibleText: 'Submit order' })]), [
       rendered('first'),
     ]);
-    expect(result.kind).toBe('ready');
-    if (result.kind !== 'ready') return;
     expect(result.bundles[0].markdown).toContain('### Visible text\n\nSubmit order\n');
     expect(result.bundles[0].pictures[0].description).toBe('');
 
-    const redacted = planPromptBundles(
+    const redacted = readyPlan(
       collection([
         screenshot('secret', 0, {
           visibleText: 'secret token',
@@ -549,8 +515,6 @@ describe('prompt bundle planning', () => {
       ]),
       [rendered('secret')],
     );
-    expect(redacted.kind).toBe('ready');
-    if (redacted.kind !== 'ready') return;
     expect(redacted.bundles[0].markdown).not.toContain('### Visible text');
     expect(redacted.bundles[0].markdown).not.toContain('secret token');
     expect(redacted.bundles[0].pictures[0].visibleText).toBeUndefined();

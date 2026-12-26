@@ -9,19 +9,19 @@ import { validateProject } from '../src/shared/schema.js';
 import { emptyProject, portableFilename, slugify } from '../src/shared/utils.js';
 import { assertNoLinks, atomicWrite } from './files.js';
 import { ensureCollection } from './collections.js';
+import { textPreview } from './content-persistence.js';
 import { withinProjectCreationQueue } from './project-creation-queue.js';
 
 const COLLECTION_ID = '001-collection';
 
-export interface TemplateProjectInput {
+interface TemplateProjectInput {
   name: string;
   description: string;
   templateId: string;
   icon?: ProjectIconKey;
 }
 
-export interface TemplateProjectDependencies {
-  now?: () => string;
+interface TemplateProjectDependencies {
   randomId?: () => string;
   write?: (target: string, value: string) => Promise<void>;
 }
@@ -43,14 +43,6 @@ async function availableProjectFolder(workspace: string, name: string): Promise<
   let suffix = 2;
   while (await pathExistsOrIsLinked(candidate)) candidate = path.join(workspace, `${base}-${suffix++}`);
   return candidate;
-}
-
-function preview(markdown: string): string | undefined {
-  return markdown
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .find(Boolean)
-    ?.slice(0, 500);
 }
 
 /** Reserve the directory atomically; project.json is published only after its content. */
@@ -115,7 +107,6 @@ export async function createTemplateProject(
     const template = getWorkflowTemplate(input.templateId);
     if (!template)
       throw new Error('This workflow template is unavailable. Choose another template or start blank.');
-    const now = dependencies.now ?? (() => new Date().toISOString());
     const randomId = dependencies.randomId ?? randomUUID;
     const write = dependencies.write ?? atomicWrite;
     await assertNoLinks(workspace);
@@ -130,7 +121,7 @@ export async function createTemplateProject(
     try {
       await fs.mkdir(path.join(temporary, 'exports'));
       await ensureCollection(temporary, COLLECTION_ID);
-      const timestamp = now();
+      const timestamp = new Date().toISOString();
       const project = emptyProject(input.name, input.description, path.basename(workspace));
       const collection = project.collections[0]!;
       collection.name = template.collectionName;
@@ -142,12 +133,12 @@ export async function createTemplateProject(
           id,
           collectionId: COLLECTION_ID,
           kind: 'text' as const,
-          position: block.position,
+          position: index,
           includeInExport: true,
           createdAt: timestamp,
           updatedAt: timestamp,
           markdownFilename: `${id}.md`,
-          preview: preview(block.markdown),
+          preview: textPreview(block),
         };
       });
       const next: ProjectData = validateProject({
@@ -156,13 +147,12 @@ export async function createTemplateProject(
         schemaVersion: 4,
         createdAt: timestamp,
         updatedAt: timestamp,
-        collections: [collection],
         contentItems,
       });
       for (const [index, block] of template.textBlocks.entries())
         await write(
           path.join(temporary, 'collections', COLLECTION_ID, 'text', `template-text-${index + 1}.md`),
-          block.markdown,
+          block,
         );
       await write(path.join(temporary, 'project.json'), JSON.stringify(next, null, 2));
       await publishTemplate(temporary, folder);

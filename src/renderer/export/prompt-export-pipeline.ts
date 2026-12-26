@@ -1,6 +1,10 @@
 import { planPromptBundles, type PromptBundle, type PromptBundleProgress } from '../../shared/prompt-bundles';
 import type { ScreenshotRecord } from '../../shared/types';
-import type { ComposedPromptBundle, PromptBundleComposition } from '../prompt-bundle-render';
+import type {
+  ComposedPromptBundle,
+  PromptBundleComposition,
+  ResolvedPromptPicturePng,
+} from '../prompt-bundle-render';
 import { fingerprintPromptExportImage } from './prompt-export-snapshot';
 import {
   PreparedPromptMetadata,
@@ -16,10 +20,9 @@ import {
 import type {
   PromptBundleControllerBridge,
   PromptBundleControllerRendering,
-  PromptPictureResolveResult,
 } from './prompt-export-controller-core';
 
-export interface PromptExportPipelineOptions {
+interface PromptExportPipelineOptions {
   bridge: PromptBundleControllerBridge;
   rendering: PromptBundleControllerRendering;
   loadContentItem: NonNullable<PromptBundleControllerBridge['loadContentItem']>;
@@ -37,7 +40,7 @@ export class PromptExportPipeline {
     breakBeforeScreenshotIds: ReadonlySet<string> = new Set(),
   ): PreparedPromptPlan {
     const result = planPromptBundles(metadata.input, metadata.measured, { breakBeforeScreenshotIds });
-    if (result.kind === 'no-content') throw failure('no-content', result.message, true);
+    if (result.kind === 'no-content') throw failure('no-content', result.message);
     return { ...metadata, plan: result, planId: planId() };
   }
 
@@ -88,7 +91,6 @@ export class PromptExportPipeline {
         throw failure(
           'content-changed',
           'Text content changed after export planning. Save and export again.',
-          true,
         );
     }
     for (const picture of bundle.pictures) {
@@ -106,7 +108,6 @@ export class PromptExportPipeline {
         throw failure(
           'content-changed',
           `Drawing ${picture.pictureNumber} changed after export planning. Save and export again.`,
-          true,
         );
       const expected = prepared.sourceByItemId.get(picture.screenshotId);
       if (
@@ -117,7 +118,6 @@ export class PromptExportPipeline {
         throw failure(
           'content-changed',
           `Drawing ${picture.pictureNumber} changed after export planning. Save and export again.`,
-          true,
         );
       assets.push({ filename: expected.filename, source: expected.source });
     }
@@ -160,7 +160,6 @@ export class PromptExportPipeline {
             throw failure(
               'render-limit',
               'Prompt splitting could not reach a stable encoded size. Reduce oversized content and try again.',
-              true,
             );
           breaks.add(composition.breakBeforeScreenshotId);
           changed = true;
@@ -177,14 +176,14 @@ export class PromptExportPipeline {
       }
       if (!changed) return { ...prepared, encodedCharacters: encoded };
     }
-    throw failure('render-limit', 'Prompt splitting exceeded the safe number of attempts.', true);
+    throw failure('render-limit', 'Prompt splitting exceeded the safe number of attempts.');
   }
 
   private async resolvePicture(
     prepared: PreparedPromptPlan,
     picture: PromptBundle['pictures'][number],
     signal: AbortSignal,
-  ): Promise<PromptPictureResolveResult> {
+  ): Promise<ResolvedPromptPicturePng> {
     throwIfAborted(signal);
     if (picture.kind === 'drawing') {
       const loaded = await this.options.loadContentItem({
@@ -196,14 +195,12 @@ export class PromptExportPipeline {
         throw failure(
           'content-changed',
           `Drawing ${picture.pictureNumber} changed after export planning. Save and export again.`,
-          true,
         );
       return {
         dataUrl: loaded.image.dataUrl,
         width: loaded.image.width,
         height: loaded.image.height,
         contentRevision: loaded.contentRevision,
-        release: () => undefined,
       };
     }
     const loaded = await this.loadVerifiedScreenshot(prepared, picture, signal);
@@ -214,7 +211,6 @@ export class PromptExportPipeline {
       width: rendered.width,
       height: rendered.height,
       contentRevision: loaded.contentRevision,
-      release: () => undefined,
     };
   }
 
@@ -231,7 +227,6 @@ export class PromptExportPipeline {
       throw failure(
         'content-changed',
         `Picture ${picture.pictureNumber} is no longer in this collection. Save and export again.`,
-        true,
       );
     const loaded = await this.options.bridge.loadScreenshotContent({
       projectPath: prepared.context.snapshot.projectPath,
@@ -249,7 +244,6 @@ export class PromptExportPipeline {
       throw failure(
         'content-changed',
         `Picture ${picture.pictureNumber} changed after export planning. Save the latest version and export again.`,
-        true,
       );
     return loaded;
   }

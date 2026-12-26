@@ -63,7 +63,7 @@ function environment(outputLength = 100) {
       maximumActiveDecodes = Math.max(maximumActiveDecodes, activeDecodes);
       events.push(`decode:${dataUrl.slice(-6)}`);
       return {
-        source: dataUrl,
+        source: Object.assign(new Image(), { src: dataUrl }),
         width: 100,
         height: 80,
         release: () => {
@@ -138,7 +138,7 @@ describe('prompt bundle composition', () => {
     expect(pictureResolver.maximum()).toBe(1);
     expect(testEnvironment.drawImage).toHaveBeenNthCalledWith(
       1,
-      'data:image/png;base64,source-shot-1',
+      expect.objectContaining({ src: 'data:image/png;base64,source-shot-1' }),
       input.layout.items[0].x,
       input.layout.items[0].imageY,
       100,
@@ -146,7 +146,7 @@ describe('prompt bundle composition', () => {
     );
     expect(testEnvironment.drawImage).toHaveBeenNthCalledWith(
       2,
-      'data:image/png;base64,source-shot-2',
+      expect.objectContaining({ src: 'data:image/png;base64,source-shot-2' }),
       input.layout.items[1].x,
       input.layout.items[1].imageY,
       100,
@@ -185,7 +185,7 @@ describe('prompt bundle composition', () => {
   it('rejects decoded dimensions that differ without drawing a resized image', async () => {
     const testEnvironment = environment();
     testEnvironment.renderEnvironment.decodePng = async () => ({
-      source: {},
+      source: new Image(),
       width: 99,
       height: 80,
       release: vi.fn(),
@@ -269,7 +269,10 @@ describe('prompt bundle composition', () => {
     if (result.kind !== 'ready') throw new Error(result.message);
     const testEnvironment = environment();
     await expect(
-      composePromptBundle(result.bundles[0], { environment: testEnvironment.renderEnvironment }),
+      composePromptBundle(result.bundles[0], {
+        environment: testEnvironment.renderEnvironment,
+        resolvePicturePng: resolver().resolve,
+      }),
     ).resolves.toEqual({
       kind: 'composed',
       dataUrl: undefined,
@@ -286,7 +289,9 @@ describe('composer failure guidance', () => {
   it('classifies unavailable browser composition as retryable', async () => {
     const spy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
     try {
-      const error = await composePromptBundle(bundle()).catch((reason: unknown) => reason);
+      const error = await composePromptBundle(bundle(), { resolvePicturePng: resolver().resolve }).catch(
+        (reason: unknown) => reason,
+      );
       expect(publicError(error)).toMatchObject({
         code: 'composition-unavailable',
         recovery: 'retry',

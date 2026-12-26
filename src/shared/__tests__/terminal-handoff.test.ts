@@ -101,7 +101,7 @@ describe('terminal hand-off', () => {
       style: 'posix',
     });
     expect(text.split('\n').at(-1)).toBe("Markdown: '/home/dy/My Shots/a.md'");
-    expect(text).not.toContain('Image:');
+    expect(text).not.toMatch(/view the PNG|Image:/);
   });
 
   it('never carries control sequences or a trailing newline into the terminal', () => {
@@ -123,14 +123,5 @@ describe('terminal hand-off', () => {
     ['C:\\a"wrong.md', 'windows'],
   ] as const)('refuses an unrepresentable path instead of silently changing it: %s', (filePath, style) => {
     expect(() => quoteTerminalPath(filePath, style)).toThrow(/cannot represent/);
-  });
-
-  it('does not tell an agent to view a PNG when the bundle is text only', () => {
-    const text = formatTerminalHandoff({
-      markdownPath: '/tmp/notes.md',
-      markdown: '# Notes',
-      style: 'posix',
-    });
-    expect(text).not.toMatch(/view the PNG|Image:/);
   });
 });

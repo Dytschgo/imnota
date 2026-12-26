@@ -31,7 +31,7 @@ import { describeCopyDelivery } from '../export/clipboard-delivery';
 import { copyVariantLabels } from '../export/copy-variant-labels';
 import type { BundleDeliveryOutcome } from '../export/PromptBundleCard';
 import { renderAnnotatedImage } from '../export-image';
-import { completedOnboarding, ONBOARDING_VERSION, type OnboardingPreferences } from '../settings/preferences';
+import { completedOnboarding, type OnboardingPreferences } from '../../shared/preferences';
 import {
   buildSamplePromptMarkdown,
   composeSamplePromptPng,
@@ -66,7 +66,6 @@ export interface OnboardingDemoProps {
     action: OnboardingHandoffAction,
   ) => Promise<ClipboardFormatsReport | void>;
   onOpenHandoff?: (grant: OnboardingHandoffGrant, target: OnboardingHandoffOpenTarget) => Promise<void>;
-  onboardingVersion?: number;
 }
 
 const TOOLS: Array<{ tool: 'select' | AnnotationKind; label: string; icon: typeof MousePointer2 }> = [
@@ -106,10 +105,8 @@ export function OnboardingDemo({
   onPrepareHandoff,
   onCopyHandoff,
   onOpenHandoff,
-  onboardingVersion = ONBOARDING_VERSION,
 }: OnboardingDemoProps) {
   const [step, setStep] = useState<0 | 1 | 2>(0);
-  const [image, setImage] = useState<ImagePayload | null>(null);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tool, setTool] = useState<'select' | AnnotationKind>('select');
@@ -154,7 +151,7 @@ export function OnboardingDemo({
     setBusy(true);
     setError('');
     try {
-      await onMarkCompleted(completedOnboarding(onboardingVersion), 'dismissed');
+      await onMarkCompleted(completedOnboarding(), 'dismissed');
       onDismiss?.();
     } catch {
       setError('The guide could not be dismissed because its completion state was not saved.');
@@ -203,21 +200,16 @@ export function OnboardingDemo({
   }, []);
 
   const loadSample = () => {
-    if (!sampleImage) {
-      setError('The sample screenshot could not be created. Canvas rendering is unavailable.');
-      return;
-    }
-    setImage(sampleImage);
     setStep(1);
     setError('');
   };
 
   const prepareBundle = async () => {
-    if (!image || annotations.length === 0 || busy) return;
+    if (!sampleImage || annotations.length === 0 || busy) return;
     setBusy(true);
     setError('');
     try {
-      const annotatedImageDataUrl = await renderAnnotatedImage(image, annotations);
+      const annotatedImageDataUrl = await renderAnnotatedImage(sampleImage, annotations);
       const imageDataUrl = await composeSamplePromptPng(annotatedImageDataUrl);
       const preparedBundle: OnboardingBundle = {
         filename: 'component-search.png',
@@ -299,7 +291,7 @@ export function OnboardingDemo({
     setBusy(true);
     setError('');
     try {
-      await onMarkCompleted(completedOnboarding(onboardingVersion), 'finished');
+      await onMarkCompleted(completedOnboarding(), 'finished');
       await onCreateFirstProject();
     } catch {
       setError('The guide finished, but Imnota could not start project creation. Try again.');
@@ -379,7 +371,7 @@ export function OnboardingDemo({
             </div>
           )}
 
-          {step === 1 && image && (
+          {step === 1 && sampleImage && (
             <div className="imnota-annotation-step">
               <aside className="imnota-onboarding-instruction">
                 <h2>Mark what should change</h2>
@@ -427,7 +419,7 @@ export function OnboardingDemo({
               </aside>
               <div className="imnota-demo-canvas">
                 <AnnotationCanvas
-                  image={image}
+                  image={sampleImage}
                   annotations={annotations}
                   selectedId={selectedId}
                   tool={tool}
@@ -562,10 +554,6 @@ export function OnboardingDemo({
               className="imnota-onboarding-back"
               onClick={() => {
                 setError('');
-                setCopyOutcome(undefined);
-                setCopyWarning('');
-                setOpenStatus('');
-                setCopyAttempted(false);
                 setStep(step === 2 ? 1 : 0);
               }}
               disabled={busy}
@@ -620,9 +608,9 @@ function CopyFormatMenu({
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const close = (restoreFocus = false) => {
+  const close = () => {
     setOpen(false);
-    if (restoreFocus) triggerRef.current?.focus();
+    triggerRef.current?.focus();
   };
 
   useEffect(() => {
@@ -658,7 +646,7 @@ function CopyFormatMenu({
             if (event.key === 'Escape') {
               event.preventDefault();
               event.stopPropagation();
-              close(true);
+              close();
               return;
             }
             if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
@@ -679,7 +667,7 @@ function CopyFormatMenu({
               aria-checked={value === variant}
               data-variant={variant}
               onClick={() => {
-                close(true);
+                close();
                 if (variant !== value) void onChange(variant);
               }}
             >

@@ -2,12 +2,7 @@ import { z } from 'zod';
 import type { ProjectSnapshot } from './types.js';
 
 export const BACKUP_MANIFEST_VERSION = 1 as const;
-export const BACKUP_SNAPSHOT_REASONS = [
-  'manual',
-  'migration',
-  'destructive-operation',
-  'safety-restore',
-] as const;
+const BACKUP_SNAPSHOT_REASONS = ['manual', 'migration', 'destructive-operation', 'safety-restore'] as const;
 
 export type BackupSnapshotReason = (typeof BACKUP_SNAPSHOT_REASONS)[number];
 
@@ -39,7 +34,7 @@ export const backupRelativePathSchema = z
       context.addIssue({ code: z.ZodIssueCode.custom, message: 'Unsafe backup path.' });
   });
 
-export const backupManifestFileSchema = z
+const backupManifestFileSchema = z
   .object({
     path: backupRelativePathSchema,
     size: z.number().int().nonnegative().safe(),
@@ -102,7 +97,7 @@ export interface BackupSnapshotSummary {
   warnings?: string[];
 }
 
-export interface InvalidBackupSnapshot {
+interface InvalidBackupSnapshot {
   entry: string;
   message: string;
 }
@@ -119,7 +114,7 @@ export interface BackupInspection {
   manifest: BackupManifest;
 }
 
-export interface BackupExportResult {
+interface BackupExportResult {
   cancelled: boolean;
   filePath?: string;
 }
@@ -154,9 +149,5 @@ export interface BackupBridge {
   createBackupSnapshot(input: { projectPath: string }): Promise<BackupSnapshotSummary>;
   inspectBackupSnapshot(input: { snapshotId: string }): Promise<BackupInspection>;
   exportBackupSnapshot(input: { snapshotId: string }): Promise<BackupExportResult>;
-  restoreBackupSnapshot(
-    input:
-      | { snapshotId: string; mode: 'new' }
-      | { snapshotId: string; mode: 'in-place'; projectPath: string; confirmation: 'RESTORE' },
-  ): Promise<BackupRestoreResult>;
+  restoreBackupSnapshot(input: z.infer<typeof restoreBackupInputSchema>): Promise<BackupRestoreResult>;
 }

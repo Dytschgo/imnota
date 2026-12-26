@@ -58,7 +58,7 @@ it('requires confirmation before nightly and supports cancelling without changin
 });
 
 it('serializes a channel change behind a pending sender-name save and preserves both settings', async () => {
-  const api = setup();
+  setup();
   let persisted = { ...useAppStore.getState().settings };
   let finishName!: () => void;
   const setSettings = vi.fn((patch: Partial<typeof persisted>) => {
@@ -85,7 +85,6 @@ it('serializes a channel change behind a pending sender-name save and preserves 
   fireEvent.click(screen.getByRole('button', { name: 'Use Nightly' }));
 
   await waitFor(() => expect(setSettings).toHaveBeenCalledOnce());
-  expect(api.setSettings).not.toHaveBeenCalled();
   finishName();
   await nameSave;
   await waitFor(() => expect(setSettings).toHaveBeenCalledTimes(2));

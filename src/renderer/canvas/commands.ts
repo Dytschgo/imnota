@@ -1,16 +1,11 @@
-import { fitViewport, zoomAt, type Viewport } from '../viewport';
+import { fitViewport, zoomAt, type Viewport, type ViewportSize as CanvasDimensions } from '../viewport';
 
 export const CANVAS_COMMAND_EVENT = 'imnota:canvas-command';
 
 export type CanvasCommand = 'fit' | 'actual-size' | 'zoom-in' | 'zoom-out';
 
-export interface CanvasCommandStage {
+interface CanvasCommandStage {
   container(): HTMLElement;
-}
-
-export interface CanvasDimensions {
-  width: number;
-  height: number;
 }
 
 export function dispatchCanvasCommand(stage: CanvasCommandStage | null, command: CanvasCommand): void {

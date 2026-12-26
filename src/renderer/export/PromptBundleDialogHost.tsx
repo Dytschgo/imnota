@@ -106,7 +106,7 @@ export function PromptBundleDialogHost({
         }}
         onCopyFresh={(selection) => run(controller.copyFresh(selection))}
         onCopyVariant={(selection, variant) => run(controller.copyVariant(selection, variant))}
-        onSelectCopyVariant={async (_selection, variant) => {
+        onSelectCopyVariant={async (variant) => {
           setPreferenceError(undefined);
           try {
             await onDefaultCopyVariantChange?.(variant);

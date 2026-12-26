@@ -1,4 +1,3 @@
-/** Options accepted alongside an annotation change. */
 export interface AnnotationChangeOptions {
   /**
    * Consecutive changes carrying the same key form one undo step. A change with a different key, or
@@ -7,7 +6,6 @@ export interface AnnotationChangeOptions {
   coalesce?: string;
 }
 
-/** Whether a change continues the undo step opened by the previous change instead of starting a new one. */
 export function continuesUndoStep(
   previousKey: string | null,
   options: AnnotationChangeOptions | undefined,

@@ -5,6 +5,8 @@
   color: var(--ink);
 }
 .imnota-uploaded-backdrop > button {
+  margin-top: 6px;
+  font-size: 11px;
   padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -26,10 +28,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.imnota-uploaded-backdrop > button {
-  margin-top: 6px;
-  font-size: 11px;
 }
 
 .imnota-preference-heading {
@@ -331,10 +329,6 @@
   color: var(--ink);
 }
 
-.imnota-backdrop-preset.active {
-  background: var(--imnota-accent-soft);
-}
-
 .imnota-backdrop-preset img {
   width: 100%;
   aspect-ratio: 16 / 9;
@@ -604,13 +598,6 @@
   overflow: hidden;
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .imnota-preference-section * {
-    scroll-behavior: auto;
-    transition-duration: 0.01ms !important;
-  }
 }
 
 @media (max-width: 1180px) {
