@@ -14,15 +14,12 @@ import { hasPngSignature } from '../src/shared/png.js';
 
 const PRODUCTION_ORIGIN = 'https://app.imnota.xyz';
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
-const MANAGEMENT_TOKEN = TOKEN;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SAFE_PNG = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.png$/;
 const PUBLIC_PATH = /^\/s\/[A-Za-z0-9_-]{43}$/;
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const MAX_RESPONSE_BYTES = 65_536;
-const MAX_MARKDOWN_BYTES = HOSTED_MARKDOWN_BYTES;
-const MAX_UPLOAD_BYTES = HOSTED_UPLOAD_BYTES;
-const MAX_STORED_SHARE_BYTES = MAX_UPLOAD_BYTES * 2 + 1024 * 1024;
+const MAX_STORED_SHARE_BYTES = HOSTED_UPLOAD_BYTES * 2 + 1024 * 1024;
 const PENDING_RECOVERY_MS = 24 * 60 * 60 * 1000;
 const RECOVERY_WARNING_ID = /^recovery:[a-f0-9]{64}$/;
 
@@ -58,44 +55,18 @@ function publicRecord(record: StoredShare): HostedShareRecord {
   };
 }
 
-function originForTests(): string {
-  const override = process.env.IMNOTA_SHARE_SERVICE_ORIGIN;
-  return process.env.NODE_ENV === 'test' && override?.startsWith('https://')
-    ? override.replace(/\/$/, '')
-    : PRODUCTION_ORIGIN;
-}
-
 function isObject(value: unknown): value is JsonObject {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-function hasControlCharacter(value: string): boolean {
-  return Array.from(value).some((character) => {
-    const codePoint = character.codePointAt(0) ?? 0;
-    return codePoint <= 31 || (codePoint >= 127 && codePoint <= 159);
-  });
-}
-
-function safeText(value: unknown, maximum: number, allowEmpty = false): value is string {
-  return (
-    typeof value === 'string' &&
-    value.length <= maximum &&
-    (allowEmpty || value.length > 0) &&
-    !hasControlCharacter(value)
-  );
+function safeText(value: unknown, maximum: number): value is string {
+  return typeof value === 'string' && value.length <= maximum && value.length > 0 && !/\p{Cc}/u.test(value);
 }
 
 function safeMarkdown(value: unknown, maximumBytes: number): value is string {
   if (typeof value !== 'string' || !value.length || Buffer.byteLength(value, 'utf8') > maximumBytes)
     return false;
-  return Array.from(value).every((character) => {
-    const codePoint = character.codePointAt(0) ?? 0;
-    return (
-      codePoint !== 0 &&
-      (codePoint > 31 || character === '\t' || character === '\n' || character === '\r') &&
-      (codePoint < 127 || codePoint > 159)
-    );
-  });
+  return !/[^\P{Cc}\t\n\r]/u.test(value);
 }
 
 function validTimestamp(value: unknown): value is string {
@@ -191,7 +162,7 @@ function validateReceipt(value: unknown): StoredShare {
     throw invalidResponse('The share service returned an invalid share expiration.');
   if (Date.parse(value.expiresAt) <= Date.parse(value.createdAt))
     throw invalidResponse('The share service returned an inconsistent share expiration.');
-  if (!MANAGEMENT_TOKEN.test(typeof value.managementToken === 'string' ? value.managementToken : ''))
+  if (!TOKEN.test(typeof value.managementToken === 'string' ? value.managementToken : ''))
     throw invalidResponse('The share service returned an invalid management capability.');
   if (
     !Number.isSafeInteger(value.byteSize) ||
@@ -217,7 +188,7 @@ function validateStoredShare(value: unknown): StoredShare | undefined {
   if (!validShareUrl(url) || !safeText(title, 200)) return undefined;
   if (!validTimestamp(createdAt) || !validTimestamp(expiresAt)) return undefined;
   if (Date.parse(expiresAt) <= Date.parse(createdAt)) return undefined;
-  if (typeof managementToken !== 'string' || !MANAGEMENT_TOKEN.test(managementToken)) return undefined;
+  if (typeof managementToken !== 'string' || !TOKEN.test(managementToken)) return undefined;
   if (
     byteSize !== undefined &&
     (typeof byteSize !== 'number' ||
@@ -250,11 +221,10 @@ function safeServerMessage(value: unknown, fallback: string): string {
 function normalizedSenderName(value: unknown): string | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== 'string')
-    throw new NativeWorkflowError('invalid-input', 'The sender name is invalid.', false);
+    throw new NativeWorkflowError('invalid-input', 'The sender name is invalid.');
   const name = value.normalize('NFC').trim();
   if (!name) return undefined;
-  if (!safeText(name, 80))
-    throw new NativeWorkflowError('invalid-input', 'The sender name is invalid.', false);
+  if (!safeText(name, 80)) throw new NativeWorkflowError('invalid-input', 'The sender name is invalid.');
   return name;
 }
 
@@ -267,7 +237,8 @@ function recoveryWarning(
   return { id: `recovery:${id}`, message };
 }
 
-function errorFor(status: number, code: unknown, message: unknown, fallback: string): NativeWorkflowError {
+function errorFor(status: number, body: JsonObject | undefined, fallback: string): NativeWorkflowError {
+  const { code, message } = isObject(body?.error) ? body.error : {};
   const safeCode = safeText(code, 100) ? code : undefined;
   const safeMessage = safeServerMessage(message, fallback);
   if (status === 401 || safeCode === 'pairing_expired' || safeCode === 'pairing_used')
@@ -326,7 +297,6 @@ function validateResponseDestination(response: Response, expected: string): void
 
 function canonicalBase64Png(value: string): Buffer | undefined {
   // Canonical round-trip implies the padded standard alphabet, so no pattern scan is needed.
-  if (typeof value !== 'string') return undefined;
   const decoded = Buffer.from(value, 'base64');
   if (decoded.length === 0 || decoded.toString('base64') !== value) return undefined;
   return hasPngSignature(decoded) ? decoded : undefined;
@@ -346,7 +316,7 @@ export class HostedShareClient {
   ) {}
 
   async openPairing(): Promise<void> {
-    await this.openExternal(`${originForTests()}/new`);
+    await this.openExternal(`${PRODUCTION_ORIGIN}/new`);
   }
 
   async create(input: HostedShareUpload, artifacts: HostedShareArtifacts): Promise<HostedShareRecord> {
@@ -358,7 +328,7 @@ export class HostedShareClient {
       throw error;
     }
     if (this.active.has(input.requestId))
-      throw new NativeWorkflowError('invalid-input', 'That upload is already running.', false);
+      throw new NativeWorkflowError('invalid-input', 'That upload is already running.');
 
     const controller = new AbortController();
     this.active.set(input.requestId, controller);
@@ -392,7 +362,7 @@ export class HostedShareClient {
       }
       if (controller.signal.aborted)
         throw new NativeWorkflowError('session-cancelled', 'Hosted share upload cancelled.', true);
-      const target = `${originForTests()}/api/shares`;
+      const target = `${PRODUCTION_ORIGIN}/api/shares`;
       requestMayHaveCommitted = true;
       const response = await this.fetchTransport(target, {
         method: 'POST',
@@ -413,27 +383,21 @@ export class HostedShareClient {
         if (isDefinitiveNonCommitStatus(response.status)) {
           await this.clearPending(input.requestId);
           throw withCommitState(
-            errorFor(response.status, undefined, undefined, 'The share service rejected this upload.'),
+            errorFor(response.status, undefined, 'The share service rejected this upload.'),
             false,
           );
         }
         throw error;
       }
       if (!response.ok) {
-        const responseError = errorFor(
-          response.status,
-          isObject(body.error) ? body.error.code : undefined,
-          isObject(body.error) ? body.error.message : undefined,
-          'The share service rejected this upload.',
-        );
+        const responseError = errorFor(response.status, body, 'The share service rejected this upload.');
         if (isDefinitiveNonCommitStatus(response.status)) {
           await this.clearPending(input.requestId);
           throw withCommitState(responseError, false);
         }
         throw withCommitState(responseError, true);
       }
-      const record = validateReceipt(body);
-      await this.save(record);
+      const record = await this.save(validateReceipt(body));
       await this.clearPending(input.requestId);
       return publicRecord(record);
     } catch (error) {
@@ -457,6 +421,11 @@ export class HostedShareClient {
       clearTimeout(deadline);
       this.active.delete(input.requestId);
     }
+  }
+
+  /** True when an earlier attempt for this request may have reached the service. */
+  async hasPending(requestId: string): Promise<boolean> {
+    return Boolean((await this.pending())[requestId]);
   }
 
   async cancel(requestId: string): Promise<void> {
@@ -484,19 +453,18 @@ export class HostedShareClient {
 
   async dismissRecoveryWarning(id: string): Promise<void> {
     if (!RECOVERY_WARNING_ID.test(id) || !this.currentRecoveryWarningIds.has(id))
-      throw new NativeWorkflowError('invalid-input', 'That recovery warning is no longer available.', false);
+      throw new NativeWorkflowError('invalid-input', 'That recovery warning is no longer available.');
     await this.enqueueState(async () => {
       const dismissed = await this.dismissedRecoveryWarnings();
       dismissed[id] = true;
-      await this.writeDismissedRecoveryWarnings(dismissed);
+      await this.atomicWrite(this.dismissedRecoveryWarningsFile(), JSON.stringify(dismissed));
     });
   }
 
   async revoke(id: string): Promise<HostedShareRecord> {
     const stored = (await this.read()).find((item) => item.id === id);
-    if (!stored)
-      throw new NativeWorkflowError('invalid-input', 'This local share record is unavailable.', false);
-    const target = `${originForTests()}/api/shares/${encodeURIComponent(id)}/revoke`;
+    if (!stored) throw new NativeWorkflowError('invalid-input', 'This local share record is unavailable.');
+    const target = `${PRODUCTION_ORIGIN}/api/shares/${encodeURIComponent(id)}/revoke`;
     const { response, body } = await this.requestJson(
       target,
       {
@@ -506,13 +474,7 @@ export class HostedShareClient {
       30_000,
       'The share service did not answer the revoke request within 30 seconds.',
     );
-    if (!response.ok)
-      throw errorFor(
-        response.status,
-        isObject(body.error) ? body.error.code : undefined,
-        isObject(body.error) ? body.error.message : undefined,
-        'Could not revoke this share.',
-      );
+    if (!response.ok) throw errorFor(response.status, body, 'Could not revoke this share.');
     if (!validTimestamp(body.revokedAt) || Date.parse(body.revokedAt) < Date.parse(stored.createdAt))
       throw invalidResponse('The share service returned an invalid revocation time.');
     const updated: StoredShare = { ...stored, revokedAt: body.revokedAt };
@@ -526,31 +488,22 @@ export class HostedShareClient {
       throw new NativeWorkflowError(
         'invalid-input',
         'Paste the complete one-use pairing code from app.imnota.xyz.',
-        false,
       );
     if (!UUID.test(input.requestId))
-      throw new NativeWorkflowError('invalid-input', 'The upload request is invalid.', false);
+      throw new NativeWorkflowError('invalid-input', 'The upload request is invalid.');
     if (!safeText(artifacts.title, 200))
-      throw new NativeWorkflowError('invalid-input', 'The finalized prompt title is invalid.', false);
+      throw new NativeWorkflowError('invalid-input', 'The finalized prompt title is invalid.');
     const markdownBytes = Buffer.byteLength(artifacts.markdown, 'utf8');
-    if (!artifacts.markdown.length || markdownBytes > MAX_MARKDOWN_BYTES)
-      throw new NativeWorkflowError(
-        'invalid-input',
-        'The finalized prompt bundle is too large to share.',
-        false,
-      );
+    if (!artifacts.markdown.length || markdownBytes > HOSTED_MARKDOWN_BYTES)
+      throw new NativeWorkflowError('invalid-input', 'The finalized prompt bundle is too large to share.');
     if (!Number.isInteger(input.expiresInDays) || input.expiresInDays < 1 || input.expiresInDays > 30)
-      throw new NativeWorkflowError('invalid-input', 'Choose an expiration between 1 and 30 days.', false);
+      throw new NativeWorkflowError('invalid-input', 'Choose an expiration between 1 and 30 days.');
     if (typeof input.includeArchive !== 'boolean' || artifacts.images.length > 20)
-      throw new NativeWorkflowError(
-        'invalid-input',
-        'The finalized prompt bundle is too large to share.',
-        false,
-      );
+      throw new NativeWorkflowError('invalid-input', 'The finalized prompt bundle is too large to share.');
     let structuredMarkdownBytes = 0;
     if (artifacts.bundles) {
       if (artifacts.bundles.length === 0 || artifacts.bundles.length > 20)
-        throw new NativeWorkflowError('invalid-input', 'The finalized prompt bundles are invalid.', false);
+        throw new NativeWorkflowError('invalid-input', 'The finalized prompt bundles are invalid.');
       const bundleNumbers = new Set<number>();
       for (const bundle of artifacts.bundles) {
         if (
@@ -558,39 +511,31 @@ export class HostedShareClient {
           bundle.bundleNumber < 1 ||
           bundle.bundleNumber > 999 ||
           bundleNumbers.has(bundle.bundleNumber) ||
-          !safeMarkdown(bundle.markdown, MAX_MARKDOWN_BYTES) ||
+          !safeMarkdown(bundle.markdown, HOSTED_MARKDOWN_BYTES) ||
           (bundle.imageFilename !== null && !SAFE_PNG.test(bundle.imageFilename))
         )
-          throw new NativeWorkflowError('invalid-input', 'The finalized prompt bundles are invalid.', false);
+          throw new NativeWorkflowError('invalid-input', 'The finalized prompt bundles are invalid.');
         bundleNumbers.add(bundle.bundleNumber);
         structuredMarkdownBytes += Buffer.byteLength(bundle.markdown, 'utf8');
       }
-      if (markdownBytes + structuredMarkdownBytes > MAX_MARKDOWN_BYTES)
-        throw new NativeWorkflowError(
-          'invalid-input',
-          'The finalized prompt bundle is too large to share.',
-          false,
-        );
+      if (markdownBytes + structuredMarkdownBytes > HOSTED_MARKDOWN_BYTES)
+        throw new NativeWorkflowError('invalid-input', 'The finalized prompt bundle is too large to share.');
     }
     const names = new Set<string>();
     let decodedBytes = markdownBytes + structuredMarkdownBytes;
     for (const image of artifacts.images) {
       const decoded = canonicalBase64Png(image.dataBase64);
       if (!SAFE_PNG.test(image.filename) || names.has(image.filename) || !decoded)
-        throw new NativeWorkflowError('invalid-input', 'The export contains an invalid PNG artifact.', false);
+        throw new NativeWorkflowError('invalid-input', 'The export contains an invalid PNG artifact.');
       names.add(image.filename);
       decodedBytes += decoded.byteLength;
-      if (decodedBytes > MAX_UPLOAD_BYTES)
-        throw new NativeWorkflowError(
-          'invalid-input',
-          'The finalized prompt bundle is too large to share.',
-          false,
-        );
+      if (decodedBytes > HOSTED_UPLOAD_BYTES)
+        throw new NativeWorkflowError('invalid-input', 'The finalized prompt bundle is too large to share.');
     }
     if (
       artifacts.bundles?.some((bundle) => bundle.imageFilename !== null && !names.has(bundle.imageFilename))
     )
-      throw new NativeWorkflowError('invalid-input', 'The finalized prompt bundles are invalid.', false);
+      throw new NativeWorkflowError('invalid-input', 'The finalized prompt bundles are invalid.');
   }
 
   private async requestJson(
@@ -683,7 +628,7 @@ export class HostedShareClient {
         continue;
       }
       try {
-        const target = `${originForTests()}/api/shares/receipt/${encodeURIComponent(pending.requestId)}`;
+        const target = `${PRODUCTION_ORIGIN}/api/shares/receipt/${encodeURIComponent(pending.requestId)}`;
         const { response, body } = await this.requestJson(
           target,
           { headers: { Authorization: `Bearer ${pending.pairingToken}`, Accept: 'application/json' } },
@@ -704,35 +649,23 @@ export class HostedShareClient {
         if (!response.ok) {
           const responseError = errorFor(
             response.status,
-            isObject(body.error) ? body.error.code : undefined,
-            isObject(body.error) ? body.error.message : undefined,
+            body,
             'A previous share upload could not be recovered.',
           );
-          if (isDefinitiveNonCommitStatus(response.status)) {
-            await this.clearPending(pending.requestId);
-            const message = `${responseError.message} Its local recovery capability was cleared.`;
-            warnings.push(
-              recoveryWarning(
-                pending.requestId,
-                `http-${response.status}-${safeServerMessage(
-                  isObject(body.error) ? body.error.code : undefined,
-                  'unknown',
-                )}`,
-                message,
-              ),
-            );
-          } else {
-            warnings.push(
-              recoveryWarning(
-                pending.requestId,
-                `http-${response.status}-${safeServerMessage(
-                  isObject(body.error) ? body.error.code : undefined,
-                  'unknown',
-                )}`,
-                responseError.message,
-              ),
-            );
-          }
+          const definitive = isDefinitiveNonCommitStatus(response.status);
+          if (definitive) await this.clearPending(pending.requestId);
+          warnings.push(
+            recoveryWarning(
+              pending.requestId,
+              `http-${response.status}-${safeServerMessage(
+                isObject(body.error) ? body.error.code : undefined,
+                'unknown',
+              )}`,
+              definitive
+                ? `${responseError.message} Its local recovery capability was cleared.`
+                : responseError.message,
+            ),
+          );
           continue;
         }
         const record = validateReceipt(body);
@@ -781,32 +714,29 @@ export class HostedShareClient {
         throw new NativeWorkflowError(
           'invalid-input',
           'This request has an unresolved upload with its original pairing code and artifacts. Recover it from local share history before changing the code or publishing options.',
-          false,
         );
       return existing;
     });
   }
 
   private async mintPairingToken(abortSignal: AbortSignal): Promise<string> {
-    const target = `${originForTests()}/api/pairing`;
+    const target = `${PRODUCTION_ORIGIN}/api/pairing`;
     const { response, body } = await this.requestJson(
       target,
       {
         method: 'POST',
-        headers: { Origin: originForTests(), 'Content-Type': 'application/json', Accept: 'application/json' },
+        headers: {
+          Origin: PRODUCTION_ORIGIN,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
         body: '{}',
       },
       15_000,
       'Automatic pairing did not answer within 15 seconds.',
       abortSignal,
     );
-    if (!response.ok)
-      throw errorFor(
-        response.status,
-        isObject(body.error) ? body.error.code : undefined,
-        isObject(body.error) ? body.error.message : undefined,
-        'Could not create a one-use sharing capability.',
-      );
+    if (!response.ok) throw errorFor(response.status, body, 'Could not create a one-use sharing capability.');
     if (!TOKEN.test(typeof body.uploadToken === 'string' ? body.uploadToken : ''))
       throw invalidResponse('The share service returned an invalid pairing capability.');
     if (!validTimestamp(body.expiresAt) || Date.parse(body.expiresAt) <= Date.now())
@@ -831,7 +761,6 @@ export class HostedShareClient {
           throw new NativeWorkflowError(
             'invalid-input',
             'This request has an unresolved upload with its original pairing code and artifacts. Recover it from local share history before changing the code or publishing options.',
-            false,
           );
         return;
       }
@@ -843,7 +772,7 @@ export class HostedShareClient {
         deadlineAt: new Date(Date.parse(createdAt) + PENDING_RECOVERY_MS).toISOString(),
         payloadFingerprint,
       };
-      await this.writePending(all);
+      await this.atomicWrite(this.pendingFile(), JSON.stringify(all));
     });
   }
 
@@ -851,7 +780,7 @@ export class HostedShareClient {
     await this.enqueueState(async () => {
       const all = await this.pending();
       delete all[requestId];
-      await this.writePending(all);
+      await this.atomicWrite(this.pendingFile(), JSON.stringify(all));
     });
   }
 
@@ -875,14 +804,12 @@ export class HostedShareClient {
       throw new NativeWorkflowError(
         'io-failure',
         'Hosted-share recovery metadata is corrupt. The local file was preserved for inspection.',
-        false,
       );
     }
     if (!isObject(value))
       throw new NativeWorkflowError(
         'io-failure',
         'Hosted-share recovery metadata is corrupt. The local file was preserved for inspection.',
-        false,
       );
     const validated: Record<string, PendingShare> = {};
     for (const [key, entry] of Object.entries(value)) {
@@ -904,7 +831,6 @@ export class HostedShareClient {
         throw new NativeWorkflowError(
           'io-failure',
           'Hosted-share recovery metadata is corrupt. The local file was preserved for inspection.',
-          false,
         );
       const createdAt =
         typeof entry.createdAt === 'string' ? entry.createdAt : new Date(fileModifiedAt).toISOString();
@@ -924,10 +850,6 @@ export class HostedShareClient {
     return validated;
   }
 
-  private async writePending(value: Record<string, PendingShare>): Promise<void> {
-    await this.atomicWrite(this.pendingFile(), JSON.stringify(value));
-  }
-
   private async dismissedRecoveryWarnings(): Promise<DismissedRecoveryWarnings> {
     const dismissalsFile = this.dismissedRecoveryWarningsFile();
     const raw = await fs.readFile(dismissalsFile, 'utf8').catch((error: NodeJS.ErrnoException) => {
@@ -941,7 +863,6 @@ export class HostedShareClient {
       throw new NativeWorkflowError(
         'io-failure',
         'Hosted-share recovery dismissals are corrupt. The local file was preserved for inspection.',
-        false,
       );
     }
     if (
@@ -951,13 +872,8 @@ export class HostedShareClient {
       throw new NativeWorkflowError(
         'io-failure',
         'Hosted-share recovery dismissals are corrupt. The local file was preserved for inspection.',
-        false,
       );
     return value as DismissedRecoveryWarnings;
-  }
-
-  private async writeDismissedRecoveryWarnings(value: DismissedRecoveryWarnings): Promise<void> {
-    await this.atomicWrite(this.dismissedRecoveryWarningsFile(), JSON.stringify(value));
   }
 
   private async read(): Promise<StoredShare[]> {
@@ -972,32 +888,32 @@ export class HostedShareClient {
       throw new NativeWorkflowError(
         'io-failure',
         'Local hosted-share history is corrupt. The local file was preserved for inspection.',
-        false,
       );
     }
     if (!Array.isArray(parsed))
       throw new NativeWorkflowError(
         'io-failure',
         'Local hosted-share history is corrupt. The local file was preserved for inspection.',
-        false,
       );
     const records = parsed.map(validateStoredShare);
     if (records.some((record) => record === undefined))
       throw new NativeWorkflowError(
         'io-failure',
         'Local hosted-share history is corrupt. The local file was preserved for inspection.',
-        false,
       );
     return records as StoredShare[];
   }
 
-  private async save(record: StoredShare): Promise<void> {
-    await this.enqueueState(async () => {
+  /** Returns the stored record, which keeps a revocation the incoming receipt does not know about. */
+  private async save(record: StoredShare): Promise<StoredShare> {
+    return this.enqueueState(async () => {
       const previous = await this.read();
       const existing = previous.find((item) => item.id === record.id);
       const records = previous.filter((item) => item.id !== record.id);
-      records.unshift(existing?.revokedAt ? { ...record, revokedAt: existing.revokedAt } : record);
+      const merged = existing?.revokedAt ? { ...record, revokedAt: existing.revokedAt } : record;
+      records.unshift(merged);
       await this.atomicWrite(this.file(), JSON.stringify(records, null, 2));
+      return merged;
     });
   }
 

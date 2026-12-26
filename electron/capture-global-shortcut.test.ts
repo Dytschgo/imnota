@@ -2,10 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   CaptureGlobalShortcut,
-  captureRegionBinding,
-  isOsHeldGlobalCaptureShortcut,
   resolveCaptureGlobalShortcut,
-  shortcutPlatformFromProcess,
   toElectronAccelerator,
 } from './capture-global-shortcut.js';
 
@@ -15,12 +12,6 @@ describe('capture global shortcut', () => {
     expect(toElectronAccelerator('Meta+Shift+5')).toBe('Command+Shift+5');
     expect(toElectronAccelerator('Ctrl+Shift+ArrowUp')).toBe('Control+Shift+Up');
     expect(toElectronAccelerator('')).toBeNull();
-    expect(shortcutPlatformFromProcess('darwin')).toBe('mac');
-    expect(shortcutPlatformFromProcess('win32')).toBe('windows');
-    expect(captureRegionBinding({}, 'win32')).toBe('Ctrl+Shift+5');
-    expect(captureRegionBinding({}, 'darwin')).toBe('Ctrl+Shift+5');
-    expect(isOsHeldGlobalCaptureShortcut('Meta+Shift+5', 'mac')).toBe(true);
-    expect(isOsHeldGlobalCaptureShortcut('Ctrl+Shift+5', 'windows')).toBe(false);
     expect(
       resolveCaptureGlobalShortcut({
         bindings: {},

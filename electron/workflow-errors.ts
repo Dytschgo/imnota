@@ -14,7 +14,7 @@ export class NativeWorkflowError extends Error {
   }
 }
 
-export type ClipboardFailureReason = 'too-large' | 'busy' | 'prior-content' | 'rejected' | 'decode';
+type ClipboardFailureReason = 'too-large' | 'busy' | 'prior-content' | 'rejected' | 'decode';
 
 export function clipboardFailure(reason: ClipboardFailureReason, message: string): NativeWorkflowError {
   return new NativeWorkflowError('clipboard-limit', message, reason === 'busy', { reason });
@@ -56,29 +56,24 @@ export async function workflowOutcome<T>(operation: () => Promise<T> | T): Promi
   try {
     return workflowSuccess(await operation());
   } catch (error) {
-    if (error instanceof NativeWorkflowError)
-      return workflowFailure(error.code, error.message, {
-        retryable: error.retryable,
-        details: error.details,
-      });
     if (error instanceof ZodError)
       return workflowFailure('invalid-input', 'The request contains invalid or unsupported values.', {
         retryable: false,
       });
-    if (
+    const failure =
       error &&
       typeof error === 'object' &&
       'code' in error &&
       typeof error.code === 'string' &&
       /^E[A-Z0-9]+$/.test(error.code)
-    ) {
-      const failure = filesystemFailure(error);
+        ? filesystemFailure(error)
+        : error;
+    if (failure instanceof NativeWorkflowError)
       return workflowFailure(failure.code, failure.message, {
         retryable: failure.retryable,
         details: failure.details,
       });
-    }
-    const message = error instanceof Error ? error.message : String(error);
+    const message = failure instanceof Error ? failure.message : String(failure);
     return workflowFailure(inferredCode(message), message, { retryable: false });
   }
 }

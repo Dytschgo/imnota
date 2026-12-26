@@ -149,7 +149,6 @@ describe('workspace content search', () => {
     expect(new Set(readText.mock.calls.map(([folder, file]) => path.join(folder, file))).size).toBe(
       fileReads,
     );
-    // Both queries return the right content without rereading any indexed file.
   }, 30_000);
 
   it('retains metadata and readable siblings when a Markdown file is unreadable', async () => {

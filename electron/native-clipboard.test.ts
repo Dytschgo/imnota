@@ -31,10 +31,6 @@ beforeEach(() => {
   mocks.nativeImage.createEmpty.mockReturnValue(emptyImage);
 });
 
-function item(type: string, blob: Blob) {
-  return { types: [type], getType: vi.fn().mockResolvedValue(blob) };
-}
-
 function clipboardItem(data: Record<string, string | Blob>) {
   return {
     types: Object.keys(data),
@@ -122,7 +118,6 @@ describe('main-process clipboard completion', () => {
   });
 
   it('reports Windows image-only retention after one combined write', async () => {
-    mocks.clipboard.readText.mockResolvedValue('');
     mocks.clipboard.read.mockResolvedValue([
       clipboardItem({ 'image/png': new Blob([png], { type: 'image/png' }) }),
     ]);
@@ -180,17 +175,18 @@ describe('main-process clipboard completion', () => {
   it('reads text and HTML asynchronously, including missing HTML', async () => {
     mocks.clipboard.readText.mockResolvedValueOnce('Markdown');
     await expect(nativeClipboard.readText()).resolves.toBe('Markdown');
-    mocks.clipboard.read.mockResolvedValueOnce([item('text/html', new Blob(['<p>Markdown</p>']))]);
+    mocks.clipboard.read.mockResolvedValueOnce([
+      clipboardItem({ 'text/html': new Blob(['<p>Markdown</p>']) }),
+    ]);
     await expect(nativeClipboard.readHTML()).resolves.toBe('<p>Markdown</p>');
     mocks.clipboard.read.mockResolvedValueOnce([]);
     await expect(nativeClipboard.readHTML()).resolves.toBe('');
   });
 
   it('prefers PNG to JPEG, falls back to JPEG and returns an empty image when absent', async () => {
-    const jpeg = item('image/jpeg', new Blob(['JPEG']));
-    const preferred = item('image/png', new Blob([png]));
+    const jpeg = clipboardItem({ 'image/jpeg': new Blob(['JPEG']) });
+    const preferred = clipboardItem({ 'image/png': new Blob([png]) });
     mocks.nativeImage.createFromBuffer.mockReturnValue(image);
-    mocks.nativeImage.createEmpty.mockReturnValue(emptyImage);
     mocks.clipboard.read.mockResolvedValueOnce([jpeg, preferred]);
     await expect(nativeClipboard.readImage()).resolves.toBe(image);
     expect(jpeg.getType).not.toHaveBeenCalled();

@@ -41,7 +41,7 @@ export async function listRecentlyDeleted(
   );
 }
 
-export interface DeleteRetentionResult {
+interface DeleteRetentionResult {
   pruned: number;
   /** One entry per journal (or journal root) that could not be pruned. Validation failures keep journals; cleanup failures keep any expired remnants. */
   failures: unknown[];

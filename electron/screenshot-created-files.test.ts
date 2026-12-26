@@ -125,7 +125,6 @@ it('removes duplicated files and preserves the original error when the project s
     {
       ...host,
       assertProjectPath: async () => projectPath,
-      copyFile: fs.copyFile,
     } satisfies Partial<IpcHost> as unknown as IpcHost,
   );
   await expect(duplicate({} as IpcMainInvokeEvent, { projectPath, screenshot: source })).rejects.toBe(

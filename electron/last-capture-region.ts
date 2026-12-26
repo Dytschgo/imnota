@@ -9,11 +9,12 @@ import {
   LAST_CAPTURE_REGION_INVALID_MESSAGE,
   LAST_CAPTURE_REGION_UNAVAILABLE_MESSAGE,
 } from '../src/shared/capture.js';
+import { intersectCaptureRectangles } from './capture-windows.js';
 import { captureDisplaysHaveStableGeometry } from './capture-display-selection.js';
 
-export type LastCaptureRegionFailure = 'unavailable' | 'display-gone' | 'region-invalid';
-export type LastCaptureRegionResolution =
-  | { ok: true; displays: CaptureDisplay[]; selection: CaptureRectangle; remembered: LastCaptureRegion }
+type LastCaptureRegionFailure = 'unavailable' | 'display-gone' | 'region-invalid';
+type LastCaptureRegionResolution =
+  | { ok: true; displays: CaptureDisplay[]; selection: CaptureRectangle }
   | { ok: false; kind: LastCaptureRegionFailure; message: string };
 
 function cloneRegion(region: LastCaptureRegion): LastCaptureRegion {
@@ -23,17 +24,8 @@ function cloneRegion(region: LastCaptureRegion): LastCaptureRegion {
   };
 }
 
-function intersects(left: CaptureRectangle, right: CaptureRectangle): boolean {
-  return (
-    left.x < right.x + right.width &&
-    left.x + left.width > right.x &&
-    left.y < right.y + right.height &&
-    left.y + left.height > right.y
-  );
-}
-
 /** Keep the exact desktop geometry so repeat cannot silently crop a moved or disconnected screen. */
-export function lastCaptureRegionFromSelection(
+function lastCaptureRegionFromSelection(
   displays: readonly CaptureDisplay[],
   selection: CaptureRectangle,
   mode: CaptureOverlayMode,
@@ -44,7 +36,7 @@ export function lastCaptureRegionFromSelection(
     ![selection.x, selection.y, selection.width, selection.height].every(Number.isFinite) ||
     selection.width <= 0 ||
     selection.height <= 0 ||
-    !displays.some((display) => intersects(display.bounds, selection))
+    !displays.some((display) => intersectCaptureRectangles(display.bounds, selection))
   )
     return null;
   return cloneRegion({ bounds: selection, displays: [...displays] });
@@ -54,7 +46,7 @@ export function lastCaptureRegionForDisplay(
   remembered: LastCaptureRegion | null,
   display: CaptureDisplay,
 ): CaptureRectangle | null {
-  if (!remembered || !intersects(remembered.bounds, display.bounds)) return null;
+  if (!remembered || !intersectCaptureRectangles(remembered.bounds, display.bounds)) return null;
   return { ...remembered.bounds };
 }
 
@@ -72,7 +64,6 @@ export function resolveLastCaptureRegion(
     ok: true,
     displays: [...displays],
     selection: { ...remembered.bounds },
-    remembered: cloneRegion(remembered),
   };
 }
 

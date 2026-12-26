@@ -40,9 +40,7 @@ export function registerSettingsIpc(router: IpcRouter, host: IpcHost): void {
   });
   handle('settings:set', async (_event, input: Partial<WorkspaceSettings>) => {
     const next = { ...host.settings, ...input };
-    const persist = async () => {
-      await persistApplicationSettings(next);
-    };
+    const persist = () => persistApplicationSettings(next);
     if (next.updateChannel !== host.settings.updateChannel)
       await host.updateController.switchChannel(next.updateChannel, persist);
     else await persist();

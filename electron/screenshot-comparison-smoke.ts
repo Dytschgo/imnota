@@ -38,6 +38,10 @@ export async function exerciseScreenshotComparison(
       for (let step = 0; step < index; step++) await driver.press('Down');
     }
   };
+  const decodeImages = () =>
+    driver.evaluate(
+      `Promise.all(Array.from(document.querySelectorAll('.comparison-viewport img')).map((image)=>image.decode()))`,
+    );
   const waitForImages = async (left: string, right: string) => {
     // Saving advances projectRevision and remounts ComparisonImages. Save status
     // confirms metadata only; wait for the new controls and decoded images before
@@ -46,26 +50,20 @@ export async function exerciseScreenshotComparison(
       await driver.waitFor({ selector: `input[aria-label="${label} zoom"]` });
       await driver.waitFor({ selector: `img[alt="${label} annotated screenshot"]` });
     }
-    await driver.evaluate(
-      `Promise.all(Array.from(document.querySelectorAll('.comparison-viewport img')).map((image)=>image.decode()))`,
-    );
+    await decodeImages();
+  };
+  const saveComparison = async (left: string, right: string) => {
+    await driver.click({ selector: 'button', text: 'Save comparison', exact: true });
+    await driver.waitFor({ selector: '[role="status"]', text: 'Comparison saved.', exact: false });
+    await waitForImages(left, right);
   };
   await driver.click({ selector: '[data-testid="compare-screenshots"]' });
   await driver.waitFor({ selector: '[role="dialog"]', text: 'Compare screenshots' });
-  // Select existing screenshots; macOS uses the documented popup setup above.
-  for (const [label, index] of [
-    ['Current screenshot', 0],
-    ['Expected screenshot', 1],
-  ] as const) {
-    await chooseOption(label, index);
-  }
+  await chooseOption('Current screenshot', 0);
+  await chooseOption('Expected screenshot', 1);
   await driver.waitFor({ selector: 'img[alt="Expected annotated screenshot"]' });
-  await driver.evaluate(
-    `Promise.all(Array.from(document.querySelectorAll('.comparison-viewport img')).map((image)=>image.decode()))`,
-  );
-  await driver.click({ selector: 'button', text: 'Save comparison', exact: true });
-  await driver.waitFor({ selector: '[role="status"]', text: 'Comparison saved.', exact: false });
-  await waitForImages('Current', 'Expected');
+  await decodeImages();
+  await saveComparison('Current', 'Expected');
   const saved = await host.readProject(projectPath);
   const expected = { kind: 'current-expected', leftId: shots[0].id, rightId: shots[1].id };
   if (
@@ -127,9 +125,7 @@ export async function exerciseScreenshotComparison(
     throw new Error('Comparison roles changed after reopening the native window.');
   await chooseOption('Comparison', 1);
   await driver.waitFor({ selector: 'img[alt="After annotated screenshot"]' });
-  await driver.click({ selector: 'button', text: 'Save comparison', exact: true });
-  await driver.waitFor({ selector: '[role="status"]', text: 'Comparison saved.', exact: false });
-  await waitForImages('Before', 'After');
+  await saveComparison('Before', 'After');
   if (
     (await host.readProject(projectPath)).collections.find((entry) => entry.id === collection.id)?.comparison
       ?.kind !== 'before-after'
@@ -137,9 +133,7 @@ export async function exerciseScreenshotComparison(
     throw new Error('Native comparison mode change was not persisted.');
   // The production window's minimum width is 1064px; verify its supported narrow size.
   await driver.resize({ width: 1080, height: 720 });
-  await driver.evaluate(
-    `Promise.all(Array.from(document.querySelectorAll('.comparison-viewport img')).map((image)=>image.decode()))`,
-  );
+  await decodeImages();
   const layout = await driver.evaluate<boolean>(`(() => {
     const dialog=document.querySelector('[role="dialog"]');
     const content=document.querySelector('.comparison-content');
@@ -149,19 +143,11 @@ export async function exerciseScreenshotComparison(
   if (artifactDirectory)
     captures.push(await driver.capture(artifactDirectory, 'comparison-before-after-narrow.png', 'none'));
   // Two other unannotated fixtures have equal dimensions, so native keyboard zoom/pan can link.
-  for (const [label, steps] of [
-    ['Before screenshot', 1],
-    ['After screenshot', 4],
-  ] as const) {
-    await chooseOption(label, steps);
-  }
+  await chooseOption('Before screenshot', 1);
+  await chooseOption('After screenshot', 4);
   await driver.waitFor({ selector: '.comparison-link input' }, { enabled: true });
-  await driver.evaluate(
-    `Promise.all(Array.from(document.querySelectorAll('.comparison-viewport img')).map((image)=>image.decode()))`,
-  );
-  await driver.click({ selector: 'button', text: 'Save comparison', exact: true });
-  await driver.waitFor({ selector: '[role="status"]', text: 'Comparison saved.', exact: false });
-  await waitForImages('Before', 'After');
+  await decodeImages();
+  await saveComparison('Before', 'After');
   const ready = await host.readProject(projectPath);
   const readyPair = ready.collections.find((entry) => entry.id === collection.id)?.comparison;
   if (readyPair?.leftId !== shots[1].id || readyPair.rightId !== shots[4].id)

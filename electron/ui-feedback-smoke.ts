@@ -616,7 +616,6 @@ export async function exerciseUiFeedback(
   await driver.click({ selector: '[aria-label="Back to workspace"]' });
   await driver.waitFor({ selector: '[data-image-scale]' });
 
-  // Exercise the same revision-protected contracts used by project row actions.
   await driver.click({ selector: '.side-nav-primary .nav-item', text: 'Projects', exact: true });
   await driver.click({ selector: `[data-testid="project-edit-${fixture.projectId}"]` });
   await driver.fill({ selector: '[data-testid="project-name-input"]' }, 'Feedback Edited');
@@ -729,7 +728,6 @@ export async function exerciseUiFeedback(
   await driver.click({ text: 'Keep project', exact: true });
   await driver.waitFor({ selector: '[role="dialog"]', text: 'Delete Feedback Renamed?' }, { absent: true });
   await driver.waitFor({ selector: '.project-row-main', text: 'Feedback Renamed' });
-  await fs.access(fixture.projectPath);
   await fs.access(`${fixture.projectPath}/project.json`);
 
   await driver.click({ selector: `[data-testid="project-delete-${fixture.projectId}"]` });

@@ -45,7 +45,7 @@ async function readSource(owner: Buffer, api: WindowsClipboardApi): Promise<Buff
 export async function exerciseChromiumClipboardSmoke(
   owner: Buffer,
   filePaths: readonly [string, string],
-  stage: (message: string) => void = () => undefined,
+  stage: (message: string) => void,
 ): Promise<void> {
   if (process.platform !== 'win32') return;
   const previousFocusedWindow = BrowserWindow.getFocusedWindow();

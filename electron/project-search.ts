@@ -48,7 +48,7 @@ interface SearchBudget {
   unreadableFiles: number;
 }
 
-export interface ProjectSearchDependencies {
+interface ProjectSearchDependencies {
   workspace(): string | null;
   authorizeProject(projectPath: string): Promise<string>;
   assertNoLinks(targetPath: string): Promise<void>;
@@ -247,11 +247,6 @@ export class ProjectSearchService {
       if (isWithin(projectPath, targetPath)) this.deleteCached(projectPath);
   }
 
-  clear(): void {
-    this.cache.clear();
-    this.cachedCharacters = 0;
-  }
-
   async search(rawInput: ProjectSearchInput): Promise<ProjectSearchResponse> {
     const generation = ++this.searchGeneration;
     const query = cleanText(rawInput.query).slice(0, 200);
@@ -393,10 +388,7 @@ export class ProjectSearchService {
 
     let entriesRead = project.collections.length;
     for (const shot of project.screenshots) {
-      if (entriesRead++ >= SEARCH_LIMITS.entriesPerProject) {
-        budget.truncated = true;
-        break;
-      }
+      if (entriesRead++ >= SEARCH_LIMITS.entriesPerProject) break;
       const collectionName = collections.get(shot.collectionId)?.name;
       const description =
         (await readBoundedText(
@@ -426,10 +418,7 @@ export class ProjectSearchService {
       );
       if (annotationSource)
         for (const annotation of annotationTexts(annotationSource)) {
-          if (entriesRead++ >= SEARCH_LIMITS.entriesPerProject) {
-            budget.truncated = true;
-            break;
-          }
+          if (entriesRead++ >= SEARCH_LIMITS.entriesPerProject) break;
           const annotationText = cleanText(
             [annotation.text, annotation.stepNumber ? `Step ${annotation.stepNumber}` : '']
               .filter(Boolean)
@@ -448,10 +437,7 @@ export class ProjectSearchService {
     }
 
     for (const item of project.contentItems ?? []) {
-      if (entriesRead++ >= SEARCH_LIMITS.entriesPerProject) {
-        budget.truncated = true;
-        break;
-      }
+      if (entriesRead++ >= SEARCH_LIMITS.entriesPerProject) break;
       const collectionName = collections.get(item.collectionId)?.name;
       const relative = contentItemRelativePaths(item);
       const source = relative.markdown ?? relative.source;

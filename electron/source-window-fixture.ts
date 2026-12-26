@@ -3,12 +3,12 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 
 let activeTitle: string | null = null;
-const enabled = () =>
+export const syntheticCaptureSmokeEnabled = () =>
   process.env.IMNOTA_SMOKE === '1' && process.env.IMNOTA_SMOKE_CAPTURE_SOURCE === 'synthetic';
 
 /** Only the owned native fixture may enter the otherwise empty synthetic window list. */
 export function sourceWindowFixtureTitle(): string | null {
-  return enabled() ? activeTitle : null;
+  return syntheticCaptureSmokeEnabled() ? activeTitle : null;
 }
 
 type FixtureLaunch = (command: string, args: string[], options: SpawnOptions) => ChildProcess;
@@ -18,7 +18,7 @@ export async function withSourceWindowFixture<T>(
   work: (title: string) => Promise<T>,
   launch: FixtureLaunch = spawn,
 ): Promise<T> {
-  if (!enabled() || !['win32', 'darwin'].includes(process.platform))
+  if (!syntheticCaptureSmokeEnabled() || !['win32', 'darwin'].includes(process.platform))
     throw new Error('Native source fixture requires isolated Windows/macOS synthetic verification.');
   if (activeTitle) throw new Error('A native source fixture is already active.');
   // The Windows app name is deliberately a title-suffix inference, not a process-name assertion.

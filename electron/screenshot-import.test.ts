@@ -8,7 +8,6 @@ import { interceptWrites } from '../src/test/intercept-writes.js';
 import type { ProjectData } from '../src/shared/types.js';
 import { emptyProject } from '../src/shared/utils.js';
 import { ensureCollection } from './collections.js';
-import { atomicWrite } from './files.js';
 import {
   discardScreenshotTransaction,
   recoverScreenshotTransactions,
@@ -46,8 +45,6 @@ async function fixture() {
   const read = async () => JSON.parse(await fs.readFile(metadata, 'utf8')) as ProjectData;
   const host = {
     ...importTransactions(),
-    atomicWrite,
-    readProject: read,
     uniqueStoredName: async () => '001-picked.png',
     nextScreenshotPosition: () => 0,
   };

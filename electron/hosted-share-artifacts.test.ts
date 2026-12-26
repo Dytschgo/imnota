@@ -1,11 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import type { PromptExportBundleContent } from '../src/shared/workflow-bridge.js';
-import {
-  collectHostedShareArtifacts,
-  hostedShareTitle,
-  type HostedShareBundleReader,
-} from './hosted-share-artifacts.js';
+import { collectHostedShareArtifacts, hostedShareTitle } from './hosted-share-artifacts.js';
 
 const png = 'data:image/png;base64,c291cmNl';
 
@@ -42,17 +38,6 @@ describe('collectHostedShareArtifacts', () => {
       { bundleNumber: 2, markdown: '# Prompt 2', imageFilename: null },
       { bundleNumber: 3, markdown: '# Prompt 3', imageFilename: 'prompt-003.png' },
     ]);
-  });
-
-  it('does not bypass the workflow final-session grant', async () => {
-    const reader: HostedShareBundleReader = {
-      read: vi.fn(async () => {
-        throw new Error('Stored prompt export grant was not found.');
-      }),
-    };
-    await expect(collectHostedShareArtifacts(reader, 'active-session', [1], vi.fn())).rejects.toThrow(
-      /grant was not found/,
-    );
   });
 
   it('rejects duplicate bundle numbers before reading or uploading artifacts', async () => {

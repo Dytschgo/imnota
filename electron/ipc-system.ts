@@ -1,5 +1,5 @@
 import { assertNoLinks, isWithin } from './files.js';
-import { pathInput } from './ipc-contracts.js';
+import { clipboardImage } from './clipboard-input.js';
 import { shell } from 'electron';
 import fs from 'node:fs/promises';
 import type { IpcRouter } from './ipc-router.js';
@@ -7,28 +7,16 @@ import type { IpcHost } from './main.js';
 
 export function registerSystemIpc(router: IpcRouter, host: IpcHost): void {
   const { handle } = router;
-  const {
-    clipboardImage,
-    copyBundleToClipboard,
-    copyImageToClipboard,
-    copyTextToClipboard,
-    workspaceOrThrow,
-  } = host;
+  const { copyImageToClipboard, copyTextToClipboard, workspaceOrThrow } = host;
   handle('system:open-path', async (_event, target: string) => {
-    pathInput.parse(target);
     if (!isWithin(workspaceOrThrow(), target)) throw new Error('Folder is outside the workspace.');
     await assertNoLinks(target);
     if (!(await fs.stat(target)).isDirectory()) throw new Error('Only workspace folders can be opened.');
     const error = await shell.openPath(target);
     if (error) throw new Error(error);
   });
-  handle('system:copy-text', async (_event, text: string) => {
-    await copyTextToClipboard(text);
-  });
-  handle('system:copy-image', async (_event, dataUrl: string) => {
-    await copyImageToClipboard(dataUrl);
-  });
-  handle('system:copy-context', (_event, input) => copyBundleToClipboard(input.markdown, input.imageDataUrl));
+  handle('system:copy-text', (_event, text: string) => copyTextToClipboard(text));
+  handle('system:copy-image', (_event, dataUrl: string) => copyImageToClipboard(dataUrl));
   handle('onboarding:prepare-handoff', async (_event, input) => {
     clipboardImage(input.imageDataUrl);
     return host.onboardingHandoffWorkflow!.prepare(input);

@@ -1,32 +1,11 @@
 import { z } from 'zod';
+import { compareReleaseVersions, parseReleaseVersion } from '../src/shared/release-version.js';
 import type { UpdateChannel } from '../src/shared/types.js';
 
 const repository = 'https://github.com/Dytschgo/imnota';
 export const RELEASES_API_URL = 'https://api.github.com/repos/Dytschgo/imnota/releases';
-// Match only the two version formats Imnota publishes; no loose coercion.
-const versionPattern =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-nightly\.(\d{8})\.([1-9]\d*)(?:\.([1-9]\d*))?)?$/;
-export function parseReleaseVersion(version: string) {
-  const match = versionPattern.exec(version);
-  if (!match) throw new Error('The release has an unsupported version.');
-  const parts = match.slice(1).map((part) => (part === undefined ? undefined : Number(part)));
-  if (parts.some((part) => part !== undefined && !Number.isSafeInteger(part)))
-    throw new Error('The release version is out of range.');
-  return parts;
-}
-export function compareReleaseVersions(left: string, right: string): number {
-  const a = parseReleaseVersion(left),
-    b = parseReleaseVersion(right);
-  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i]! > b[i]! ? 1 : -1;
-  if (a[3] === undefined || b[3] === undefined) return a[3] === b[3] ? 0 : a[3] === undefined ? 1 : -1;
-  for (let i = 3; i < 6; i++) {
-    if (a[i] === b[i]) continue;
-    if (a[i] === undefined) return -1;
-    if (b[i] === undefined) return 1;
-    return a[i]! > b[i]! ? 1 : -1;
-  }
-  return 0;
-}
+export { compareReleaseVersions, parseReleaseVersion } from '../src/shared/release-version.js';
+
 const releaseSchema = z.object({
   tag_name: z.string().max(120),
   draft: z.boolean(),
@@ -140,13 +119,7 @@ export async function discoverRelease(
     } finally {
       reader.releaseLock();
     }
-    const bytes = new Uint8Array(length);
-    let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.length;
-    }
-    return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+    return JSON.parse(new TextDecoder().decode(Buffer.concat(chunks))) as unknown;
   }
   async function discoverStable() {
     const value = await read(`${RELEASES_API_URL}/latest`, true);
@@ -199,7 +172,6 @@ export async function discoverRelease(
     throw new Error(
       'No compatible nightly was found in recent releases. Open GitHub releases or try again later.',
     );
-  if (!nightly && !stable) return null;
   if (!nightly) return stable;
   if (!stable) return nightly;
   return compareReleaseVersions(stable.version, nightly.version) >= 0 ? stable : nightly;

@@ -1,4 +1,4 @@
-import type { BrowserWindow, Rectangle, WebContents } from 'electron';
+import type { BrowserWindow, Rectangle } from 'electron';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { atomicWrite } from './files.js';
@@ -89,7 +89,7 @@ function canvasReadinessScript(expected?: SmokeScreenshotCanvas, required = fals
         if (canvas !== capturedCanvases[index] || (rendered && rendered !== capturedStages[index])) invalidate('stage-replaced');
         if (dimensions !== capturedDimensions[index]) invalidate('dimensions-changed');
       }
-      if (expected && canvas.querySelector('.canvas-meta > span:first-child')?.textContent?.trim() !==
+      if (expected && dimensions !==
           expected.originalWidth + ' \u00d7 ' + expected.originalHeight) invalidate('dimensions-changed');
     }
     if (!ready) return;
@@ -180,7 +180,7 @@ export interface SmokePoint {
   y: number;
 }
 
-export interface SmokeViewport {
+interface SmokeViewport {
   width: number;
   height: number;
 }
@@ -228,7 +228,7 @@ export const SMOKE_VIEWPORTS: readonly SmokeViewport[] = [
   { width: 3440, height: 1440 },
 ];
 
-export const SMOKE_ARTIFACT_DIRECTORY_PATTERN = /^imnota-(?:smoke|verification)-artifacts-[a-z0-9_-]+$/i;
+const SMOKE_ARTIFACT_DIRECTORY_PATTERN = /^imnota-(?:smoke|verification)-artifacts-[a-z0-9_-]+$/i;
 
 function comparable(target: string): string {
   const resolved = path.resolve(target);
@@ -370,7 +370,7 @@ function isTransientLocatorExecutionError(error: unknown): boolean {
 }
 
 /** Arm before input; persistent attempt IDs also cover completion within a single React render. */
-export function onboardingCopyObservationScript(action: string): string {
+function onboardingCopyObservationScript(action: string): string {
   return `(() => {
     const dialog = document.querySelector('[data-testid="onboarding-dialog"]');
     if (!dialog || dialog.dataset.copyState === 'pending') throw new Error('Onboarding copy is not idle.');
@@ -423,12 +423,9 @@ export class NativeUiDriver {
     }
   }
 
-  async bounds(
-    locator: SmokeLocator,
-    timeoutMs = this.defaultTimeoutMs,
-  ): Promise<(Rectangle & { text: string; disabled: boolean }) | null> {
+  async bounds(locator: SmokeLocator): Promise<(Rectangle & { text: string; disabled: boolean }) | null> {
     try {
-      return await this.evaluate(locatorScript(locator), timeoutMs);
+      return await this.evaluate(locatorScript(locator));
     } catch (error) {
       if (isTransientLocatorExecutionError(error)) return null;
       throw error;
@@ -540,8 +537,7 @@ export class NativeUiDriver {
       };
       check();
     })`);
-    await this.window.webContents.insertText(value);
-    await wait(40);
+    await this.typeText(value);
   }
 
   async typeText(value: string): Promise<void> {
@@ -625,17 +621,6 @@ export class NativeUiDriver {
       contents.sendInputEvent({ type: 'mouseUp', ...point, button: 'left', clickCount });
     }
     await wait(40);
-  }
-
-  async wheel(point: SmokePoint, deltaX: number, deltaY: number): Promise<void> {
-    this.window.webContents.sendInputEvent({
-      type: 'mouseWheel',
-      ...point,
-      deltaX,
-      deltaY,
-      canScroll: true,
-    });
-    await wait(80);
   }
 
   async resize(viewport: SmokeViewport): Promise<void> {
@@ -755,8 +740,3 @@ export class NativeUiDriver {
     };
   }
 }
-
-export type SmokeWebContents = Pick<
-  WebContents,
-  'executeJavaScript' | 'sendInputEvent' | 'insertText' | 'capturePage'
->;

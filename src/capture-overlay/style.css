@@ -12,7 +12,11 @@ body,
   background: #05080d;
 }
 button {
+  border: 0;
+  color: #e5e7eb;
+  background: transparent;
   font: inherit;
+  cursor: pointer;
 }
 .capture-overlay {
   position: relative;
@@ -61,8 +65,7 @@ button {
   box-shadow: 0 12px 32px rgb(0 0 0 / 0.35);
   backdrop-filter: blur(10px);
 }
-.capture-actions[hidden],
-.capture-selection[hidden] {
+.capture-actions[hidden] {
   display: none;
 }
 .capture-toolbar {
@@ -89,12 +92,8 @@ button {
   height: 34px;
   display: grid;
   place-items: center;
-  border: 0;
   border-radius: 6px;
   padding: 0;
-  color: #e5e7eb;
-  background: transparent;
-  cursor: pointer;
 }
 .capture-timer {
   display: flex;
@@ -118,14 +117,9 @@ button {
 .capture-timer button {
   min-width: 34px;
   height: 30px;
-  border: 0;
   border-radius: 6px;
   padding: 0 6px;
-  color: #e5e7eb;
-  background: transparent;
-  font: inherit;
   font-size: 12px;
-  cursor: pointer;
 }
 .capture-timer button:hover,
 .capture-timer button:focus-visible {
@@ -142,7 +136,11 @@ button {
   stroke-width: 1.8;
 }
 .capture-modes button:hover,
-.capture-modes button:focus-visible {
+.capture-modes button:focus-visible,
+.capture-toolbar [data-action='last-region']:hover,
+.capture-toolbar [data-action='last-region']:focus-visible,
+.capture-actions button:hover,
+.capture-actions button:focus-visible {
   background: rgb(255 255 255 / 0.12);
   outline: none;
 }
@@ -152,17 +150,9 @@ button {
   font-weight: 700;
 }
 .capture-toolbar [data-action='last-region'] {
-  border: 0;
   border-radius: 6px;
   padding: 6px 10px;
-  color: #e5e7eb;
   background: rgb(255 255 255 / 0.08);
-  cursor: pointer;
-}
-.capture-toolbar [data-action='last-region']:hover,
-.capture-toolbar [data-action='last-region']:focus-visible {
-  background: rgb(255 255 255 / 0.12);
-  outline: none;
 }
 .capture-toolbar [data-action='last-region']:disabled {
   opacity: 0.55;
@@ -181,17 +171,8 @@ button {
   border-radius: 10px;
 }
 .capture-actions button {
-  border: 0;
   border-radius: 7px;
   padding: 8px 11px;
-  color: #e5e7eb;
-  background: transparent;
-  cursor: pointer;
-}
-.capture-actions button:hover,
-.capture-actions button:focus-visible {
-  background: rgb(255 255 255 / 0.12);
-  outline: none;
 }
 .capture-actions button.primary {
   color: #101427;
@@ -219,26 +200,15 @@ button {
   white-space: nowrap;
   user-select: none;
 }
-.capture-countdown > strong {
-  grid-column: 1;
-  grid-row: 1;
-}
-.capture-countdown > span {
-  grid-column: 1;
-  grid-row: 2;
-}
 .capture-countdown span {
   color: #cbd5e1;
 }
 .capture-countdown button {
   grid-column: 2;
   grid-row: 1 / 3;
-  border: 0;
   border-radius: 7px;
   padding: 7px 10px;
-  color: #e5e7eb;
   background: rgb(255 255 255 / 0.08);
-  cursor: pointer;
 }
 .capture-countdown button:hover,
 .capture-countdown button:focus-visible {

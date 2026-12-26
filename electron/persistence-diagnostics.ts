@@ -23,7 +23,7 @@ const ERROR_CODES = new Set([
   'ENOTDIR',
 ]);
 
-export function diagnosticErrorCode(error: unknown): string {
+function diagnosticErrorCode(error: unknown): string {
   const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
   return typeof code === 'string' && ERROR_CODES.has(code) ? code : 'operation-failed';
 }
@@ -40,7 +40,7 @@ type StorageStage =
   | 'write'
   | 'sync'
   | 'close';
-export interface DiagnosticsHealth {
+interface DiagnosticsHealth {
   state: 'ready' | 'stalled' | 'failed';
   stage: StorageStage;
   pending: number;

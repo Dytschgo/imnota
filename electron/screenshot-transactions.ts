@@ -209,7 +209,7 @@ function transactionDirectory(root: string, token: string): string {
   return path.join(journalRoot(root), strictToken(token));
 }
 
-async function readOptional(target: string): Promise<Buffer | null> {
+export async function readOptional(target: string): Promise<Buffer | null> {
   await assertNoLinks(target);
   return fs.readFile(target).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return null;

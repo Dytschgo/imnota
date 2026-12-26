@@ -56,20 +56,23 @@ export async function exerciseQuickCaptures(
   await main.evaluate(
     `(async()=>{const result=await window.imnota.setPreferenceSettings({capture:{quickAccessCorner:'right'},promptExport:{includeSourceContext:true}});if(!result.ok)throw new Error(result.error.message);})()`,
   );
+  const captureRegion = async (endX: number, endY: number, action: 'save' | 'annotate') => {
+    const overlay = await startCapture(main);
+    const viewport = await overlay.evaluate<{ width: number; height: number }>(
+      `({width:innerWidth,height:innerHeight})`,
+    );
+    await overlay.drag(
+      { x: Math.round(viewport.width * 0.2), y: Math.round(viewport.height * 0.25) },
+      { x: Math.round(viewport.width * endX), y: Math.round(viewport.height * endY) },
+    );
+    await overlay.click({ selector: `[data-action="${action}"]` });
+  };
   try {
     // Exercise the real opt-in capture workflow on Windows/macOS. Linux retains its
     // explicit Import/Paste capability boundary; use a synthetic in-memory PNG there.
     for (let index = 0; index < 3; index++) {
       if (process.platform === 'win32' || process.platform === 'darwin') {
-        const overlay = await startCapture(main);
-        const viewport = await overlay.evaluate<{ width: number; height: number }>(
-          `({width:innerWidth,height:innerHeight})`,
-        );
-        await overlay.drag(
-          { x: Math.round(viewport.width * 0.2), y: Math.round(viewport.height * 0.25) },
-          { x: Math.round(viewport.width * (0.5 + index * 0.1)), y: Math.round(viewport.height * 0.7) },
-        );
-        await overlay.click({ selector: '[data-action="save"]' });
+        await captureRegion(0.5 + index * 0.1, 0.7, 'save');
       } else {
         const width = 480 + index * 120,
           height = 300;
@@ -244,15 +247,7 @@ export async function exerciseQuickCaptures(
     await main.click({ selector: 'button', text: 'Reload project', exact: true });
     await main.waitFor({ selector: `[data-testid="screenshot-${second.id}"]` });
     if (process.platform === 'win32' || process.platform === 'darwin') {
-      const overlay = await startCapture(main);
-      const viewport = await overlay.evaluate<{ width: number; height: number }>(
-        `({width:innerWidth,height:innerHeight})`,
-      );
-      await overlay.drag(
-        { x: Math.round(viewport.width * 0.2), y: Math.round(viewport.height * 0.25) },
-        { x: Math.round(viewport.width * 0.55), y: Math.round(viewport.height * 0.6) },
-      );
-      await overlay.click({ selector: '[data-action="annotate"]' });
+      await captureRegion(0.55, 0.6, 'annotate');
     } else {
       const bitmap = Buffer.alloc(400 * 300 * 4, 0xff);
       await manager.add(nativeImage.createFromBitmap(bitmap, { width: 400, height: 300 }).toPNG(), true);

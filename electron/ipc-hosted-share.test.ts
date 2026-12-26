@@ -10,16 +10,7 @@ import { setImmediate as nextTurn } from 'node:timers/promises';
 vi.mock('electron', () => ({ nativeImage: {} }));
 
 it('plans granted content without uploading, then uploads only the cached selected part', async () => {
-  const handlers = new Map<string, (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown>();
-  const router = new IpcRouter({
-    register: (channel, listener) => handlers.set(channel, listener),
-    trustedSender: () => true,
-    updateInstallPending: () => false,
-    contracts: {},
-    defaultContract: z.tuple([]),
-    tracesChannel: () => false,
-    trace: async (_channel, run) => run(),
-  });
+  const { handlers, router } = ipcHarness();
   const read = vi.fn(async () => ({
     bundleNumber: 1,
     markdown: 'x'.repeat(600_000),
@@ -98,16 +89,24 @@ it('plans granted content without uploading, then uploads only the cached select
   ]);
 });
 
-function shareHarness() {
+function ipcHarness(contracts = {}) {
   const handlers = new Map<string, (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown>();
   const router = new IpcRouter({
     register: (channel, listener) => handlers.set(channel, listener),
     trustedSender: () => true,
     updateInstallPending: () => false,
-    contracts: { 'projects:save-screenshot': z.tuple([]), 'projects:save': z.tuple([]) },
+    contracts,
     defaultContract: z.tuple([]),
     tracesChannel: () => false,
     trace: async (_channel, run) => run(),
+  });
+  return { handlers, router };
+}
+
+function shareHarness(pending = false) {
+  const { handlers, router } = ipcHarness({
+    'projects:save-screenshot': z.tuple([]),
+    'projects:save': z.tuple([]),
   });
   const uploads: Array<{ requestId: string; finish(): void }> = [];
   const create = vi.fn(
@@ -128,7 +127,7 @@ function shareHarness() {
   }));
   registerHostedShareIpc(router, {
     promptBundleWorkflow: { read },
-    hostedShareClient: { create, revoke, cancel: vi.fn() },
+    hostedShareClient: { create, revoke, cancel: vi.fn(), hasPending: vi.fn(async () => pending) },
   } as unknown as IpcHost);
   const event = {} as IpcMainInvokeEvent;
   return {
@@ -218,8 +217,11 @@ it('runs a repeated upload only after the earlier attempt settles, and drains ac
   expect(drained).toBe(true);
 });
 
-it('cancels a create waiting behind a revocation before it can upload', async () => {
-  const { call, create, revoke, finishRevoke, request } = shareHarness();
+it.each([
+  { earlierAttempt: false, details: { requestMayHaveCommitted: false } },
+  { earlierAttempt: true, details: undefined },
+])('cancels a waiting create before upload (earlier attempt: $earlierAttempt)', async (example) => {
+  const { call, create, revoke, finishRevoke, request } = shareHarness(example.earlierAttempt);
   const revoking = call('workflow:hosted-share:revoke', { id: 'share' });
   await vi.waitFor(() => expect(revoke).toHaveBeenCalledOnce());
   const input = request('123e4567-e89b-42d3-a456-426614174013');
@@ -233,5 +235,22 @@ it('cancels a create waiting behind a revocation before it can upload', async ()
   // Drain a mistakenly started upload so a broken guard cannot hang the test.
   await nextTurn();
   expect(create).not.toHaveBeenCalled();
-  expect(await creating).toMatchObject({ ok: false, error: { code: 'session-cancelled', retryable: true } });
+  const cancelled = (await creating) as { error: { details?: unknown } };
+  expect(cancelled).toMatchObject({ ok: false, error: { code: 'session-cancelled', retryable: true } });
+  expect(cancelled.error.details).toEqual(example.details);
+});
+
+it('stays uncertain when a cancelled retry was waiting behind its own running upload', async () => {
+  const { call, create, uploads, request } = shareHarness();
+  const input = request('123e4567-e89b-42d3-a456-426614174014');
+  const running = call('workflow:hosted-share:create', input);
+  await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+  const retry = call('workflow:hosted-share:create', input);
+  await nextTurn();
+  await call('workflow:hosted-share:cancel', { requestId: input.requestId });
+  uploads[0].finish();
+  await running;
+  const cancelled = (await retry) as { error: { details?: unknown } };
+  expect(cancelled).toMatchObject({ ok: false, error: { code: 'session-cancelled' } });
+  expect(cancelled.error.details).toBeUndefined();
 });

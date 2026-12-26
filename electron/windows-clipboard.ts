@@ -1,5 +1,4 @@
 import path from 'node:path';
-import { MAX_CAPTURE_PIXELS } from '../src/shared/capture.js';
 import { loadKoffi, type KoffiLibrary } from './koffi.js';
 
 const CF_BITMAP = 2;
@@ -17,10 +16,7 @@ const MAX_SNAPSHOT_FORMATS = 64;
  * each representation and three common image representations while retaining
  * a hard ceiling below the application's full 64 MP capture allocation.
  */
-export const WINDOWS_CLIPBOARD_SNAPSHOT_MAX_FORMAT_BYTES = Math.min(
-  128 * 1024 * 1024,
-  MAX_CAPTURE_PIXELS * 4,
-);
+export const WINDOWS_CLIPBOARD_SNAPSHOT_MAX_FORMAT_BYTES = 128 * 1024 * 1024;
 export const WINDOWS_CLIPBOARD_SNAPSHOT_MAX_TOTAL_BYTES = WINDOWS_CLIPBOARD_SNAPSHOT_MAX_FORMAT_BYTES * 3;
 const MAX_WINDOWS_PATH_CHARACTERS = 32_767;
 
@@ -78,7 +74,7 @@ export interface WindowsClipboardApi {
   dragQueryFile(drop: NativeHandle, index: number, output: Buffer | null, characters: number): number;
 }
 
-export interface WindowsClipboardPayload {
+interface WindowsClipboardPayload {
   filePaths: readonly [string, string];
   markdown?: string;
   html?: string;
@@ -144,10 +140,6 @@ function truthyHandle(handle: NativeHandle): boolean {
   return handle !== null && handle !== undefined && handle !== 0 && handle !== 0n;
 }
 
-function numberResult(value: unknown): number {
-  return typeof value === 'bigint' ? Number(value) : Number(value);
-}
-
 export function windowsFileClipboardAvailable(platform = process.platform): boolean {
   if (platform !== 'win32') return false;
   try {
@@ -199,27 +191,27 @@ export function loadWindowsClipboardApi(): WindowsClipboardApi {
     openClipboard: (owner) => Boolean(OpenClipboard(owner)),
     closeClipboard: () => Boolean(CloseClipboard()),
     emptyClipboard: () => Boolean(EmptyClipboard()),
-    getClipboardSequenceNumber: () => numberResult(GetClipboardSequenceNumber()),
-    enumClipboardFormats: (previous) => numberResult(EnumClipboardFormats(previous)),
+    getClipboardSequenceNumber: () => Number(GetClipboardSequenceNumber()),
+    enumClipboardFormats: (previous) => Number(EnumClipboardFormats(previous)),
     getClipboardData: (format) => GetClipboardData(format),
     setClipboardData: (format, handle) => SetClipboardData(format, handle),
-    registerClipboardFormat: (name) => numberResult(RegisterClipboardFormatW(name)),
+    registerClipboardFormat: (name) => Number(RegisterClipboardFormatW(name)),
     getClipboardFormatName: (format, output, characters) =>
-      numberResult(GetClipboardFormatNameW(format, output, characters)),
+      Number(GetClipboardFormatNameW(format, output, characters)),
     isClipboardFormatAvailable: (format) => Boolean(IsClipboardFormatAvailable(format)),
-    getLastError: () => numberResult(GetLastError()),
+    getLastError: () => Number(GetLastError()),
     setLastError: (code) => void SetLastError(code),
     globalAlloc: (flags, bytes) => GlobalAlloc(flags, bytes),
     globalFree: (handle) => GlobalFree(handle),
     globalLock: (handle) => GlobalLock(handle),
     globalUnlock: (handle) => Boolean(GlobalUnlock(handle)),
-    globalSize: (handle) => numberResult(GlobalSize(handle)),
+    globalSize: (handle) => Number(GlobalSize(handle)),
     copyMemory: (destination, source, bytes) => void RtlMoveMemory(destination, source, bytes),
     copyImage: (handle, type, width, height, flags) => CopyImage(handle, type, width, height, flags),
-    getObject: (handle, bytes, output) => numberResult(GetObjectW(handle, bytes, output)),
+    getObject: (handle, bytes, output) => Number(GetObjectW(handle, bytes, output)),
     deleteObject: (handle) => Boolean(DeleteObject(handle)),
     dragQueryFile: (drop, index, output, characters) =>
-      numberResult(DragQueryFileW(drop, index, output, characters)),
+      Number(DragQueryFileW(drop, index, output, characters)),
   };
   return apiCache;
 }

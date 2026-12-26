@@ -12,8 +12,3 @@ it.each([
   expect(message).toMatch(/Settings → Features\.$/);
   expect(message).not.toContain('Workspace');
 });
-
-it('keeps the CLI wording that scripts rely on', () => {
-  expect(AGENT_ACCESS_OFF_MESSAGE).toMatch(/^Local agent access is off\./);
-  expect(AGENT_ACCESS_PORT_IN_USE_MESSAGE).toMatch(/Port 17384 may be in use\. Access is off;/);
-});

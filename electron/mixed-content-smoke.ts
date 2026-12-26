@@ -129,7 +129,7 @@ export async function exerciseMixedContent(
   const createdDrawing = (await host.readProject(projectPath)).contentItems?.find(
     (item) => item.kind === 'drawing',
   );
-  if (!createdDrawing || createdDrawing.kind !== 'drawing') throw new Error('Drawing item was not created.');
+  if (!createdDrawing) throw new Error('Drawing item was not created.');
   const drawingSourcePath = path.join(
     projectPath,
     'collections',
@@ -235,11 +235,7 @@ export async function exerciseMixedContent(
     await fs.readFile(path.join(directory, 'drawings', drawing.sourceFilename), 'utf8'),
   ) as {
     type: string;
-    elements: Array<{
-      type: string;
-      startBinding?: { elementId: string };
-      endBinding?: { elementId: string };
-    }>;
+    elements: SceneElement[];
   };
   if (source.type !== 'excalidraw' || !source.elements.some((element) => element.type === 'rectangle'))
     throw new Error('Drawing interaction did not persist an editable rectangle.');
@@ -499,14 +495,15 @@ export async function exerciseMixedContent(
     await driver.click({
       selector: kind === 'text' ? '[data-testid="markdown-input"]' : '[aria-label="Drawing description"]',
     });
+    const duplicateFocused = `(() => {
+        const focused = document.activeElement;
+        return focused?.matches('.content-inspector button') && focused.textContent.trim() === ${JSON.stringify(`Duplicate ${kind}`)};
+      })()`;
     let reachedDuplicate = false;
     // Traverse the actual native Tab order; do not focus the target in script.
     for (let step = 0; step < 40; step += 1) {
       await driver.press('Tab');
-      reachedDuplicate = await driver.evaluate<boolean>(`(() => {
-        const focused = document.activeElement;
-        return focused?.matches('.content-inspector button') && focused.textContent.trim() === ${JSON.stringify(`Duplicate ${kind}`)};
-      })()`);
+      reachedDuplicate = await driver.evaluate<boolean>(duplicateFocused);
       if (reachedDuplicate) break;
     }
     if (!reachedDuplicate) throw new Error(`${kind} inspector Duplicate was unreachable through native Tab.`);
@@ -517,10 +514,7 @@ export async function exerciseMixedContent(
           : 'drawing-inspector-keyboard-duplicate.png';
       captures.push(await driver.capture(artifactDirectory, filename, 'none'));
     }
-    const stillFocused = await driver.evaluate<boolean>(`(() => {
-      const focused = document.activeElement;
-      return focused?.matches('.content-inspector button') && focused.textContent.trim() === ${JSON.stringify(`Duplicate ${kind}`)};
-    })()`);
+    const stillFocused = await driver.evaluate<boolean>(duplicateFocused);
     if (!stillFocused) throw new Error(`${kind} inspector Duplicate lost native focus before Enter.`);
     await driver.press('Enter');
     expectedItems += 1;

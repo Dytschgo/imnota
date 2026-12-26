@@ -143,6 +143,14 @@ const pair = [
   path.win32.resolve('C:\\Temp\\handoff', 'prompt.png'),
 ] as const;
 
+const richPayload = {
+  filePaths: pair,
+  markdown: '# Prompt',
+  html: '<p>Prompt</p>',
+  png: Buffer.from('png'),
+  dibV5: Buffer.from('dib'),
+};
+
 describe('Windows clipboard payloads', () => {
   it('keeps three uncompressed dual-3440x1440 image representations within the bounded budget', () => {
     const dualDisplayRgbaBytes = 6880 * 1440 * 4;
@@ -345,19 +353,9 @@ describe('Windows clipboard payloads', () => {
     const prior = windowsUnicodeTextBuffer('prior clipboard');
     const native = nativeMock([[13, prior]]);
     native.failSetFormat = 0xc001;
-    await expect(
-      writeWindowsClipboard(
-        hwnd(),
-        {
-          filePaths: pair,
-          markdown: '# Prompt',
-          html: '<p>Prompt</p>',
-          png: Buffer.from('png'),
-          dibV5: Buffer.from('dib'),
-        },
-        native.api,
-      ),
-    ).rejects.toThrow(/rejected clipboard format/i);
+    await expect(writeWindowsClipboard(hwnd(), richPayload, native.api)).rejects.toThrow(
+      /rejected clipboard format/i,
+    );
     expect([...native.clipboard.keys()]).toEqual([13]);
     expect(native.memory.get(native.clipboard.get(13)!)).toEqual(prior);
     expect(native.emptyClipboard).toHaveBeenCalledTimes(2);
@@ -375,19 +373,7 @@ describe('Windows clipboard payloads', () => {
         [0xc007, Buffer.from('https://example.test/source\0')],
       ]);
       await expect(
-        writeWindowsClipboard(
-          hwnd(),
-          variant === 'files'
-            ? { filePaths: pair }
-            : {
-                filePaths: pair,
-                markdown: '# Prompt',
-                html: '<p>Prompt</p>',
-                png: Buffer.from('png'),
-                dibV5: Buffer.from('dib'),
-              },
-          native.api,
-        ),
+        writeWindowsClipboard(hwnd(), variant === 'files' ? { filePaths: pair } : richPayload, native.api),
       ).resolves.toBeUndefined();
       expect([...native.clipboard.keys()]).toEqual(variant === 'files' ? [15] : [15, 13, 0xc001, 0xc002, 17]);
       expect(native.memory.get(native.clipboard.get(15)!)).toEqual(windowsDropFilesBuffer(pair));
@@ -423,19 +409,9 @@ describe('Windows clipboard payloads', () => {
     ];
     const native = nativeMock(prior);
     native.failSetFormat = 17;
-    await expect(
-      writeWindowsClipboard(
-        hwnd(),
-        {
-          filePaths: pair,
-          markdown: '# Prompt',
-          html: '<p>Prompt</p>',
-          png: Buffer.from('png'),
-          dibV5: Buffer.from('dib'),
-        },
-        native.api,
-      ),
-    ).rejects.toThrow(/rejected clipboard format 17/i);
+    await expect(writeWindowsClipboard(hwnd(), richPayload, native.api)).rejects.toThrow(
+      /rejected clipboard format 17/i,
+    );
     expect([...native.clipboard.keys()]).toEqual(prior.map(([format]) => format));
     for (const [format, bytes] of prior)
       expect(native.memory.get(native.clipboard.get(format)!)).toEqual(bytes);
@@ -461,19 +437,9 @@ describe('Windows clipboard payloads', () => {
       [0xc004, Buffer.from('stale OLE enumeration')],
     ]);
     native.failSetFormat = 0xc001;
-    await expect(
-      writeWindowsClipboard(
-        hwnd(),
-        {
-          filePaths: pair,
-          markdown: '# Prompt',
-          html: '<p>Prompt</p>',
-          png: Buffer.from('png'),
-          dibV5: Buffer.from('dib'),
-        },
-        native.api,
-      ),
-    ).rejects.toThrow(/rejected clipboard format/i);
+    await expect(writeWindowsClipboard(hwnd(), richPayload, native.api)).rejects.toThrow(
+      /rejected clipboard format/i,
+    );
     expect([...native.clipboard.keys()]).toEqual([13]);
     expect(native.memory.get(native.clipboard.get(13)!)).toEqual(prior);
 

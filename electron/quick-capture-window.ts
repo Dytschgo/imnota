@@ -2,7 +2,6 @@ import { BrowserWindow, ipcMain, nativeImage, screen, type IpcMainInvokeEvent } 
 import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import type { Annotation } from '../src/shared/types.js';
 import type {
   QuickCaptureCorner,
   QuickCaptureDestination,
@@ -24,7 +23,7 @@ const destination = z
   .object({ projectPath: z.string().min(1).max(4096), collectionId: z.string().min(1).max(200) })
   .strict();
 
-export interface QuickCaptureWindowDependencies {
+interface QuickCaptureWindowDependencies {
   preload: string;
   html: string;
   temporaryDirectory: string;
@@ -52,16 +51,7 @@ function decodePng(png: Buffer) {
     throw new Error('The capture PNG dimensions exceed safe limits. Previous pixels are kept.');
   const image = nativeImage.createFromBuffer(png);
   const { width, height } = image.getSize();
-  if (
-    image.isEmpty() ||
-    width !== declaredWidth ||
-    height !== declaredHeight ||
-    width < 1 ||
-    height < 1 ||
-    width > MAX_CAPTURE_DIMENSION ||
-    height > MAX_CAPTURE_DIMENSION ||
-    width * height > MAX_CAPTURE_PIXELS
-  )
+  if (image.isEmpty() || width !== declaredWidth || height !== declaredHeight)
     throw new Error('The capture PNG could not be decoded safely. Previous pixels are kept.');
   return {
     image,
@@ -348,7 +338,7 @@ export class QuickCaptureWindow {
         const decoded = decodePng(png);
         this.store.apply(input.id, input.revision, {
           png,
-          annotations: input.annotations as Annotation[],
+          annotations: input.annotations,
           previewDataUrl: decoded.previewDataUrl,
         });
       },

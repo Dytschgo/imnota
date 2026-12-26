@@ -9,7 +9,7 @@ import {
   settingsPatchSchema,
 } from '../src/shared/schema.js';
 import { MAX_CLIPBOARD_PNG_LENGTH } from '../src/shared/clipboard-context.js';
-import { isPngDataUrl } from './png-data-url.js';
+import { decodePngDataUrl } from './png-data-url.js';
 import {
   createBackupInputSchema,
   inspectBackupInputSchema,
@@ -27,27 +27,23 @@ export const pathInput = z.string().min(1).max(2000);
 // The clipboard boundary enforces the size limit with its typed too-large failure.
 export const workflowPromptMarkdownInput = z.tuple([z.string()]);
 
-export const screenshotInput = z.object({ projectPath: pathInput, screenshot: screenshotSchema });
+const screenshotInput = z.object({ projectPath: pathInput, screenshot: screenshotSchema });
 const PNG_INPUT_MAX_LENGTH = 100_000_000;
 
-/**
- * A base64 PNG data URL within every length limit, checked in order. `.pipe` runs the
- * decoder only after all of them pass, so an oversized string reports the same length
- * issues as `z.string().max(...)` alone and is never decoded.
- */
-export function pngDataUrlInput(...maxLengths: [number, ...number[]]) {
-  const maxLength = Math.min(...maxLengths);
-  return maxLengths
-    .reduce((schema, limit) => schema.max(limit), z.string())
+/** `.pipe` keeps oversized strings from reaching the decoder. */
+export function pngDataUrlInput(maxLength: number) {
+  return z
+    .string()
+    .max(maxLength)
     .pipe(
-      z.string().refine((value) => isPngDataUrl(value, maxLength), {
+      z.string().refine((value) => decodePngDataUrl(value, maxLength) !== undefined, {
         message: 'Expected a base64 PNG data URL.',
       }),
     );
 }
-export const png = pngDataUrlInput(PNG_INPUT_MAX_LENGTH);
-const clipboardPng = pngDataUrlInput(PNG_INPUT_MAX_LENGTH, MAX_CLIPBOARD_PNG_LENGTH);
-export const contentImage = z
+const png = pngDataUrlInput(PNG_INPUT_MAX_LENGTH);
+const clipboardPng = pngDataUrlInput(MAX_CLIPBOARD_PNG_LENGTH);
+const contentImage = z
   .object({
     filename: filenameSchema,
     dataUrl: png,
@@ -86,7 +82,7 @@ export const workflowManifest = z
   )
   .min(1)
   .max(999);
-export const searchInput = z
+const searchInput = z
   .object({
     query: z.string().max(200),
     kind: z.enum(PROJECT_SEARCH_KINDS).optional(),
@@ -95,8 +91,10 @@ export const searchInput = z
   })
   .strict();
 export const projectRevision = z.string().regex(/^[a-f0-9]{64}$/);
-export const projectIcon = z.enum(PROJECT_ICON_KEYS);
 const singlePath = z.tuple([pathInput]);
+const contentItemPath = z.tuple([
+  z.object({ projectPath: pathInput, itemId: z.string().min(1).max(200) }).strict(),
+]);
 /**
  * Renderer IPC argument contracts. Every queued or concurrent channel declares one, including
  * the channels that take a single path, so a new handler cannot inherit a contract by omission.
@@ -141,7 +139,7 @@ export const contracts: Record<string, z.ZodType<unknown[]>> = {
           .object({
             name: z.string().trim().min(1).max(120).optional(),
             description: z.string().max(3000).optional(),
-            icon: projectIcon.optional(),
+            icon: projectInput.shape.icon,
             favourite: z.boolean().optional(),
           })
           .strict()
@@ -161,7 +159,7 @@ export const contracts: Record<string, z.ZodType<unknown[]>> = {
   'projects:save-screenshot': z.tuple([
     screenshotInput.extend({
       annotations: z.array(annotationSchema).max(10000),
-      contentRevision: z.string().regex(/^[a-f0-9]{64}$/),
+      contentRevision: projectRevision,
     }),
   ]),
   'screenshots:load-content': z.tuple([screenshotInput]),
@@ -196,32 +194,23 @@ export const contracts: Record<string, z.ZodType<unknown[]>> = {
       })
       .strict(),
   ]),
-  'content:load': z.tuple([
-    z.object({ projectPath: pathInput, itemId: z.string().min(1).max(200) }).strict(),
-  ]),
+  'content:load': contentItemPath,
   'content:save': z.tuple([
     z
       .object({
         projectPath: pathInput,
         itemId: z.string().min(1).max(200),
-        contentRevision: z.string().regex(/^[a-f0-9]{64}$/),
+        contentRevision: projectRevision,
         markdown: z.string().max(2_000_000).optional(),
         source: z.string().max(20_000_000).optional(),
         image: contentImage.optional(),
       })
       .strict(),
   ]),
-  'content:duplicate': z.tuple([
-    z.object({ projectPath: pathInput, itemId: z.string().min(1).max(200) }).strict(),
-  ]),
-  'content:delete': z.tuple([
-    z.object({ projectPath: pathInput, itemId: z.string().min(1).max(200) }).strict(),
-  ]),
+  'content:duplicate': contentItemPath,
+  'content:delete': contentItemPath,
   'content:undo-delete': z.tuple([z.object({ projectPath: pathInput, undoToken: filenameSchema }).strict()]),
   'system:copy-text': z.tuple([z.string().max(2_000_000)]),
-  'system:copy-context': z.tuple([
-    z.object({ markdown: z.string().max(2_000_000), imageDataUrl: clipboardPng }).strict(),
-  ]),
   'system:copy-image': z.tuple([png]),
   'system:open-path': singlePath,
   'onboarding:prepare-handoff': z.tuple([

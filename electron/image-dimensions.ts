@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import { PNG_HEADER_BYTES, readPngHeader } from '../src/shared/png.js';
 
-export interface ImageDimensions {
+interface ImageDimensions {
   width: number;
   height: number;
 }

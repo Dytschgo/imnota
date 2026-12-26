@@ -54,6 +54,21 @@ function session(signal = vi.fn(() => true)) {
   return { events, signal, instance: new MacUpdateSession(signal, events) };
 }
 
+function startOptions(
+  cachePath: string,
+  overrides: Partial<Parameters<typeof startMacUpdate>[1]> = {},
+): Parameters<typeof startMacUpdate>[1] {
+  return {
+    appPath: '/Applications/Imnota.app',
+    appPid: 4321,
+    helperPath: path.join(cachePath, 'bundled-update-macos.sh'),
+    cachePath,
+    currentVersion: '0.4.0',
+    host: { appleSilicon: true },
+    ...overrides,
+  };
+}
+
 describe('in-app macOS updates', () => {
   it('reports archive progress across split chunks and resolves once the helper is verified', async () => {
     const { instance, events } = session();
@@ -119,19 +134,7 @@ describe('in-app macOS updates', () => {
     await fs.writeFile(helperPath, '#!/bin/bash\n');
     const events = { progress: vi.fn(), failed: vi.fn() };
     try {
-      const started = await startMacUpdate(
-        release,
-        {
-          appPath: '/Applications/Imnota.app',
-          appPid: 4321,
-          helperPath,
-          cachePath: cache,
-          currentVersion: '0.4.0',
-          host: { appleSilicon: true },
-        },
-        events,
-        5,
-      );
+      const started = await startMacUpdate(release, startOptions(cache), events, 5);
       const { command, args, child } = spawned.calls.at(-1)!;
       expect(command).toBe('/bin/bash');
       expect(args.slice(1)).toEqual([
@@ -164,19 +167,7 @@ describe('in-app macOS updates', () => {
     let started: MacUpdateSession | undefined;
     try {
       spawned.exitImmediately = true;
-      started = await startMacUpdate(
-        release,
-        {
-          appPath: '/Applications/Imnota.app',
-          appPid: 4321,
-          helperPath,
-          cachePath: cache,
-          currentVersion: '0.4.0',
-          host: { appleSilicon: true },
-        },
-        { progress: vi.fn(), failed: vi.fn() },
-        5,
-      );
+      started = await startMacUpdate(release, startOptions(cache), { progress: vi.fn(), failed: vi.fn() }, 5);
       const rejected = expect(started.ready).rejects.toThrow(/helper stopped/);
       await vi.waitFor(() => expect(started!.finished).toBe(true));
       await rejected;
@@ -196,14 +187,10 @@ describe('in-app macOS updates', () => {
     const spawnCount = spawned.calls.length;
     try {
       const arm64Release = { ...release, assetUrls: [`${base}Imnota-${version}-arm64-mac.zip`] };
-      const options = {
-        appPath: '/Applications/Imnota.app',
-        appPid: 4321,
+      const options = startOptions(cache, {
         helperPath: path.join(cache, 'missing-helper.sh'),
-        cachePath: cache,
-        currentVersion: '0.4.0',
         host: { appleSilicon: false },
-      };
+      });
       const refused = startMacUpdate(arm64Release, options, { progress: vi.fn(), failed: vi.fn() }, 5);
       await expect(refused).rejects.toBeInstanceOf(UpdateFailure);
       await expect(refused).rejects.toThrow(/Intel Macs are no longer supported/);
@@ -242,14 +229,7 @@ printf requested > '${installed}'
         const events = { progress: vi.fn(), failed: vi.fn() };
         const started = await startMacUpdate(
           release,
-          {
-            appPath: '/Applications/Imnota.app',
-            appPid: process.pid,
-            helperPath,
-            cachePath: cache,
-            currentVersion: '0.4.0',
-            host: { appleSilicon: true },
-          },
+          startOptions(cache, { appPid: process.pid }),
           events,
           5,
         );

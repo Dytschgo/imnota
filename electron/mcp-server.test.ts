@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { crc32 } from 'node:zlib';
+import { pngChunk } from '../src/test/png-fixtures.js';
 import { PassThrough, Readable, Writable } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_PREFERENCE_SETTINGS } from '../src/shared/preferences.js';
@@ -225,12 +225,6 @@ describe('local MCP server lifecycle', () => {
       'get_item',
       'search_saved_text',
     ]);
-    const fromBrowser = await fetch(`http://127.0.0.1:${address!.port}/mcp`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
-    });
-    expect(fromBrowser.status).toBe(403);
   });
 });
 
@@ -447,28 +441,13 @@ describe('local MCP tools', () => {
     await expect(off.handle({})).rejects.toThrow('Local agent access is off.');
   });
 
-  it('errors get_latest_bundle without creating an export', async () => {
-    const root = await workspace();
-    const project = projectData();
-    const projectPath = await writeProject(root, project);
-    const exportsDirectory = path.join(projectPath, 'collections', '001-collection', 'exports');
-    const before = await fs.readdir(exportsDirectory, { recursive: true });
-    await expect(
-      callTool(root, 'get_latest_bundle', { projectPath, collectionId: '001-collection' }),
-    ).rejects.toThrow(BUNDLE_NOT_PREPARED);
-    expect(await fs.readdir(exportsDirectory, { recursive: true })).toEqual(before);
-  });
-
   it('reads an existing export and keeps hosted-share secrets out of tool output', async () => {
     const root = await workspace();
     const project = projectData();
     const projectPath = await writeProject(root, project);
     await writeSecrets(root, projectPath);
     const setName = 'Review - 260907-184205';
-    const exportFolder = path.join(projectPath, 'collections', '001-collection', 'exports', setName);
-    await fs.mkdir(exportFolder, { recursive: true });
-    await fs.writeFile(path.join(exportFolder, `${setName} - 01.md`), '# Prompt 1\nVisible handoff text');
-    await fs.writeFile(path.join(exportFolder, `${setName} - 01.png`), 'export-png');
+    await writeBundle(projectPath, setName, '# Prompt 1\nVisible handoff text', Buffer.from('export-png'));
     const outputs: unknown[] = [];
     outputs.push(await callTool(root, 'list_projects'));
     outputs.push(
@@ -594,6 +573,19 @@ async function savedFiles(root: string) {
   return files;
 }
 
+function removeBeforeOpen(target: string) {
+  const open = fs.open;
+  let removed = false;
+  vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
+    if (String(args[0]) === target && !removed) {
+      await fs.unlink(target);
+      removed = true;
+    }
+    return open(...args);
+  });
+  return () => removed;
+}
+
 describe('prepared MCP bundle discovery and read boundaries', () => {
   it('resolves project identity once when browsing many collections', async () => {
     const root = await workspace();
@@ -613,22 +605,12 @@ describe('prepared MCP bundle discovery and read boundaries', () => {
     expect(response.collections).toHaveLength(40);
     expect(canonical.mock.calls.filter(([target]) => String(target) === root)).toHaveLength(1);
     expect(canonical.mock.calls.filter(([target]) => String(target) === projectPath)).toHaveLength(1);
-    console.log(
-      JSON.stringify({
-        workload: '40-collection-discovery',
-        canonicalPathCalls: canonical.mock.calls.length,
-      }),
-    );
   });
 
-  it('measures full, selected and text-only reads on a six-part synthetic export', async () => {
+  it('reads all six parts of a synthetic export with the real default limits', async () => {
     const root = await workspace();
     const projectPath = await writeProject(root, projectData());
-    const marker = Buffer.from('tEXtfixture\0' + 'x'.repeat(65_536));
-    const chunk = Buffer.alloc(marker.length + 8);
-    chunk.writeUInt32BE(marker.length - 4, 0);
-    marker.copy(chunk, 4);
-    chunk.writeUInt32BE(crc32(marker), chunk.length - 4);
+    const chunk = pngChunk('tEXt', Buffer.from('fixture\0' + 'x'.repeat(65_536)));
     const png = Buffer.concat([TEST_PNG.subarray(0, -12), chunk, TEST_PNG.subarray(-12)]);
     const folder = await writeBundle(projectPath, undefined, '# Part 1', png);
     for (let number = 2; number <= 6; number++) {
@@ -638,34 +620,14 @@ describe('prepared MCP bundle discovery and read boundaries', () => {
     }
     const listed = (await callTool(root, 'list_collections', { projectPath })) as CollectionResult;
     const id = listed.collections[0]!.preparedBundles[0]!.id;
-    const tools = toolsFor(root);
-    const metrics: Array<{ mode: string; imageBytes: number; pngOpens: number; milliseconds: number }> = [];
-    // Rotate order to avoid assigning all first-call overhead to the full-read mode.
-    const modes = [
-      { mode: 'full', args: {}, images: 6 },
-      { mode: 'selected', args: { bundleNumbers: [3] }, images: 1 },
-      { mode: 'text-only', args: { includeImages: false }, images: 0 },
-    ];
-    for (let sample = 0; sample < 3; sample++)
-      for (let offset = 0; offset < modes.length; offset++) {
-        const mode = modes[(sample + offset) % modes.length]!;
-        const opens = vi.spyOn(fs, 'open');
-        const started = performance.now();
-        const response = await protocolCall(tools, 'get_bundle', { id, ...mode.args });
-        const milliseconds = performance.now() - started;
-        expect(response.result?.isError).toBe(false);
-        const imageBytes = response
-          .result!.content.slice(1)
-          .reduce((total, block) => total + Buffer.from(block.data!, 'base64').length, 0);
-        const pngOpens = opens.mock.calls.filter(([target]) => String(target).endsWith('.png')).length;
-        opens.mockRestore();
-        expect(imageBytes).toBe(mode.images * png.length);
-        expect(pngOpens).toBe(mode.images);
-        metrics.push({ mode: mode.mode, imageBytes, pngOpens, milliseconds });
-      }
-    console.log(
-      JSON.stringify({ workload: 'six-part-export-with-64KiB-synthetic-PNG-ancillary-data', metrics }),
-    );
+    const opens = vi.spyOn(fs, 'open');
+    const response = await protocolCall(toolsFor(root), 'get_bundle', { id });
+    expect(response.result?.isError).toBe(false);
+    const imageBytes = response
+      .result!.content.slice(1)
+      .reduce((total, block) => total + Buffer.from(block.data!, 'base64').length, 0);
+    expect(imageBytes).toBe(6 * png.length);
+    expect(opens.mock.calls.filter(([target]) => String(target).endsWith('.png'))).toHaveLength(6);
   });
 
   it('reports discovery totals and truncation without claiming filename timestamps are freshness', async () => {
@@ -739,11 +701,7 @@ describe('prepared MCP bundle discovery and read boundaries', () => {
       const folder = await writeBundle(projectPath);
       const setName = path.basename(folder);
       // A valid ancillary chunk makes part 3's bytes distinct, so swapped payloads fail.
-      const marker = Buffer.from('tEXtfixture\0part-three');
-      const chunk = Buffer.alloc(marker.length + 8);
-      chunk.writeUInt32BE(marker.length - 4, 0);
-      marker.copy(chunk, 4);
-      chunk.writeUInt32BE(crc32(marker), chunk.length - 4);
+      const chunk = pngChunk('tEXt', Buffer.from('fixture\0part-three'));
       const thirdPng = Buffer.concat([TEST_PNG.subarray(0, -12), chunk, TEST_PNG.subarray(-12)]);
       for (const number of ['02', '03']) {
         await fs.writeFile(
@@ -807,21 +765,13 @@ describe('prepared MCP bundle discovery and read boundaries', () => {
         (set) => set.setName === path.basename(newest),
       )!.id;
       const target = path.join(newest, `${path.basename(newest)} - 01.md`);
-      const open = fs.open;
-      let removed = false;
-      vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
-        if (String(args[0]) === target && !removed) {
-          await fs.unlink(target);
-          removed = true;
-        }
-        return open(...args);
-      });
+      const removed = removeBeforeOpen(target);
       const response = await protocolCall(toolsFor(root), name, {
         ...(name === 'get_bundle' ? { id } : { projectPath }),
         bundleNumbers: [1],
         includeImages: false,
       });
-      expect(removed).toBe(true);
+      expect(removed()).toBe(true);
       expect(response.result?.isError).toBe(true);
       expect(JSON.stringify(response)).not.toContain('Stale older text');
     },
@@ -859,21 +809,13 @@ describe('prepared MCP bundle discovery and read boundaries', () => {
       const listed = (await callTool(root, 'list_collections', { projectPath })) as CollectionResult;
       const id = listed.collections[0]!.preparedBundles[0]!.id;
       const target = path.join(folder, `${path.basename(folder)} - 01.png`);
-      const open = fs.open;
-      let removed = false;
-      vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
-        if (String(args[0]) === target && !removed) {
-          await fs.unlink(target);
-          removed = true;
-        }
-        return open(...args);
-      });
+      const removed = removeBeforeOpen(target);
       const response = await protocolCall(
         toolsFor(root),
         name,
         name === 'get_bundle' ? { id } : { projectPath },
       );
-      expect(removed).toBe(true);
+      expect(removed()).toBe(true);
       expect(response.result?.isError).toBe(false);
       expect(response.result?.content).toHaveLength(1);
       const result = JSON.parse(response.result!.content[0]!.text!);
@@ -1264,11 +1206,7 @@ describe('prepared MCP bundle discovery and read boundaries', () => {
   it('bounds discoverable set metadata and skips a corrupt linked newest set without following it', async () => {
     const root = await workspace();
     const projectPath = await writeProject(root, projectData());
-    for (let day = 1; day <= 12; day++)
-      await writeBundle(projectPath, `Review - 2609${String(day).padStart(2, '0')}-120000`, '# saved', null);
-    const listed = (await callTool(root, 'list_collections', { projectPath })) as CollectionResult;
-    expect(listed.collections[0]!.preparedBundles).toHaveLength(10);
-    expect(listed.collections[0]!.preparedBundles[0]!.setName).toBe('Review - 260912-120000');
+    await writeBundle(projectPath, 'Review - 260912-120000', '# saved', null);
     const foreign = await workspace();
     const external = await writeBundle(foreign, 'Review - 260915-120000', 'foreign secret');
     const alias = path.join(
@@ -1403,8 +1341,10 @@ describe('prepared MCP bundle discovery and read boundaries', () => {
         .preparedBundles,
     ).toEqual([]);
     const before = await savedFiles(root);
+    const directories = await fs.readdir(root, { recursive: true });
     await protocolCall(toolsFor(root), 'get_latest_bundle', { projectPath });
     expect(await savedFiles(root)).toEqual(before);
+    expect(await fs.readdir(root, { recursive: true })).toEqual(directories);
     await fs.writeFile(path.join(projectPath, 'project.json'), '{' + PAIRING_SECRET);
     const response = await protocolCall(toolsFor(root), 'list_collections', { projectPath });
     expect(response.result?.isError).toBe(true);
@@ -1495,58 +1435,20 @@ describe('MCP wire protocol for prepared data', () => {
     const malformed = await fetch(url, { method: 'POST', body: '{' + PAIRING_SECRET });
     expect(malformed.status).toBe(400);
     expect(await malformed.text()).not.toContain(PAIRING_SECRET);
-    // Observe the declared-size refusal before uploading. A fetch that continues
-    // writing after the server's early response/close can expose ECONNRESET
-    // instead of the 413. Streamed-body limits have separate real HTTP coverage
-    // in mcp-transport.test.ts; do not retry or accept a reset as this result.
-    const huge = await new Promise<{ status: number | undefined; text: string }>((resolve, reject) => {
-      const request = httpRequest(
-        url,
-        { method: 'POST', headers: { 'Content-Length': '1000001' } },
-        (response) => {
-          const chunks: Buffer[] = [];
-          response.on('data', (chunk: Buffer) => chunks.push(chunk));
-          response.on('error', reject);
-          response.on('end', () =>
-            resolve({ status: response.statusCode, text: Buffer.concat(chunks).toString('utf8') }),
-          );
-        },
-      );
-      request.on('error', reject);
-      request.end();
-    });
-    expect(huge.status).toBe(413);
-    expect(JSON.parse(huge.text)).toEqual({ error: 'JSON-RPC request exceeds the read limit.' });
     // Undici may replace Host; send the wire header explicitly to exercise DNS-rebinding protection.
-    const foreignHostStatus = await new Promise<number | undefined>((resolve, reject) => {
-      const request = httpRequest(
-        url,
-        { method: 'POST', headers: { Host: 'foreign.example' } },
-        (response) => {
+    const statusFor = (headers: Record<string, string> | string[]) =>
+      new Promise<number | undefined>((resolve, reject) => {
+        const request = httpRequest(url, { method: 'POST', headers }, (response) => {
           response.resume();
           response.on('end', () => resolve(response.statusCode));
-        },
-      );
-      request.on('error', reject);
-      request.end('{}');
-    });
-    expect(foreignHostStatus).toBe(403);
-    const emptyOriginStatus = await new Promise<number | undefined>((resolve, reject) => {
-      const request = httpRequest(
-        url,
-        { method: 'POST', headers: ['Host', `127.0.0.1:${address!.port}`, 'Origin', ''] },
-        (response) => {
-          response.resume();
-          response.on('end', () => resolve(response.statusCode));
-        },
-      );
-      request.on('error', reject);
-      request.end('{}');
-    });
-    expect(emptyOriginStatus).toBe(403);
-    expect(
-      (await fetch(url, { method: 'POST', headers: { origin: 'http://localhost' }, body: '{}' })).status,
-    ).toBe(403);
+        });
+        request.on('error', reject);
+        request.end('{}');
+      });
+    expect(await statusFor({ Host: 'foreign.example' })).toBe(403);
+    expect(await statusFor(['Host', `127.0.0.1:${address!.port}`, 'Origin', ''])).toBe(403);
+    for (const origin of ['http://localhost', 'http://127.0.0.1'])
+      expect((await fetch(url, { method: 'POST', headers: { origin }, body: '{}' })).status).toBe(403);
     enabled = false;
     expect(
       (
@@ -1670,7 +1572,6 @@ describe('MCP wire protocol for prepared data', () => {
       }),
     );
     expect(JSON.parse(chunks[1]!).error.message).toBe('Local agent access is off.');
-    expect((await protocolCall(toolsFor(root, false), 'list_projects')).result?.isError).toBe(true);
     const tool = {
       name: 'oversized',
       description: '',

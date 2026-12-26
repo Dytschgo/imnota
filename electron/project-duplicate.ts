@@ -9,7 +9,7 @@ import type { ProjectData } from '../src/shared/types.js';
  * source project's identity or an operation in flight there; the duplicate gets a new identity,
  * so copying any of them leaves it with recovery data it cannot resolve and may refuse to open.
  */
-export const DUPLICATE_EXCLUDED_ENTRIES: ReadonlySet<string> = new Set([
+const DUPLICATE_EXCLUDED_ENTRIES: ReadonlySet<string> = new Set([
   '.imnota-undo',
   '.imnota-content-undo',
   '.imnota-transactions',

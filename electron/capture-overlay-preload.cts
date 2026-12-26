@@ -1,23 +1,9 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { CaptureOverlayMode, CaptureRectangle } from '../src/shared/capture.js';
-
-interface CaptureSelectionState {
-  selection: CaptureRectangle | null;
-  complete: boolean;
-  actionsDisplayId: number | null;
-  mode: CaptureOverlayMode;
-  windowTitle: string | null;
-  windowMessage: string | null;
-}
-
-interface CaptureOverlayPayload {
-  displayId: number;
-  displayBounds: CaptureRectangle;
-  imageDataUrl: string;
-  lastRegion: CaptureRectangle | null;
-  lastRegionAvailable: boolean;
-  quickAccess?: boolean;
-}
+import type {
+  CaptureOverlayMode,
+  CaptureOverlayPayload,
+  CaptureSelectionState,
+} from '../src/shared/capture.js';
 
 contextBridge.exposeInMainWorld('imnotaCapture', {
   ready: () => ipcRenderer.invoke('capture-overlay:ready'),

@@ -1,3 +1,4 @@
+import { intersectCaptureRectangles } from './capture-windows.js';
 import type { NativeImage } from 'electron';
 import type { CaptureDisplay, CaptureRectangle } from '../src/shared/capture.js';
 import {
@@ -22,12 +23,12 @@ export interface CapturedDisplayImage {
   imageSize: { width: number; height: number };
 }
 
-export interface DesktopCaptureSource {
+interface DesktopCaptureSource {
   display_id: string;
   thumbnail: NativeImage;
 }
 
-export interface CaptureServiceDependencies {
+interface CaptureServiceDependencies {
   physicalDisplaySize(display: CaptureDisplay): { width: number; height: number };
   getSources(options: {
     types: ['screen'];
@@ -62,14 +63,6 @@ interface CaptureDisplayPreparation {
 const MAX_RETAINED_CAPTURE_PIXELS = MAX_CAPTURE_PIXELS;
 const MAX_THUMBNAIL_BATCH_PIXELS = MAX_CAPTURE_PIXELS;
 
-function intersection(left: CaptureRectangle, right: CaptureRectangle): CaptureRectangle | null {
-  const x = Math.max(left.x, right.x);
-  const y = Math.max(left.y, right.y);
-  const edgeX = Math.min(left.x + left.width, right.x + right.width);
-  const edgeY = Math.min(left.y + left.height, right.y + right.height);
-  return edgeX > x && edgeY > y ? { x, y, width: edgeX - x, height: edgeY - y } : null;
-}
-
 /**
  * Use the densest intersected display as one output pixel grid. This preserves
  * detail from high-DPI sources while keeping cross-display DIP geometry aligned.
@@ -85,7 +78,7 @@ export function captureCompositePlan(
   )
     return null;
   const intersected = captures.flatMap((capture) => {
-    const area = intersection(selection, capture.display.bounds);
+    const area = intersectCaptureRectangles(selection, capture.display.bounds);
     return area ? [{ capture, area }] : [];
   });
   if (!intersected.length) return null;
@@ -151,7 +144,6 @@ export class CaptureService {
         requested.height < 1 ||
         requested.width > MAX_CAPTURE_DIMENSION ||
         requested.height > MAX_CAPTURE_DIMENSION ||
-        !Number.isSafeInteger(pixels) ||
         pixels > MAX_CAPTURE_PIXELS
       )
         throw new CaptureServiceError(
@@ -192,8 +184,7 @@ export class CaptureService {
     display,
     requested,
   }: CaptureDisplayPreparation): Promise<CapturedDisplayImage> {
-    // Never use desktopCapturer's 150x150 default. Electron does not promise
-    // this exact size, so imageSize below remains the crop authority.
+    // Never use desktopCapturer's 150x150 default; require full display resolution.
     let sources: DesktopCaptureSource[];
     try {
       sources = await this.dependencies.getSources({ types: ['screen'], thumbnailSize: requested });
@@ -216,15 +207,7 @@ export class CaptureService {
       if (error instanceof CaptureServiceError) throw error;
       throw new CaptureServiceError('sources-unavailable', 'The screen capture source could not be read.');
     }
-    if (
-      imageSize.width !== requested.width ||
-      imageSize.height !== requested.height ||
-      imageSize.width < 1 ||
-      imageSize.height < 1 ||
-      imageSize.width > MAX_CAPTURE_DIMENSION ||
-      imageSize.height > MAX_CAPTURE_DIMENSION ||
-      imageSize.width * imageSize.height > MAX_CAPTURE_PIXELS
-    )
+    if (imageSize.width !== requested.width || imageSize.height !== requested.height)
       throw new CaptureServiceError(
         'sources-unavailable',
         'The display capture was not returned at full display resolution.',

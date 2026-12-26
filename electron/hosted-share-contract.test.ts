@@ -10,19 +10,12 @@ import { planHostedShares } from './hosted-share-plan.js';
 import { randomUUID } from 'node:crypto';
 
 // @ts-expect-error Test-only Node fixture helper has no production TypeScript surface.
-import { ShareFixture, ownShareDatabase } from '../scripts/test-support/share-fixture.mjs';
+import { ShareFixture } from '../scripts/test-support/share-fixture.mjs';
 
 vi.mock('node:sqlite', async (importOriginal) => {
-  const original = await importOriginal<typeof import('node:sqlite')>();
-  return {
-    ...original,
-    DatabaseSync: class extends original.DatabaseSync {
-      constructor(...args: ConstructorParameters<typeof original.DatabaseSync>) {
-        super(...args);
-        ownShareDatabase(this);
-      }
-    },
-  };
+  // @ts-expect-error Test-only Node fixture helper has no production TypeScript surface.
+  const { observingShareDatabaseModule } = await import('../scripts/test-support/share-fixture.mjs');
+  return observingShareDatabaseModule(await importOriginal<typeof import('node:sqlite')>());
 });
 
 let activeFixture: ShareFixture | undefined;
@@ -113,11 +106,6 @@ it(
       dataDir,
       publicOrigin: 'https://app.imnota.xyz',
       receiptSecret: Buffer.alloc(32, 7).toString('base64url'),
-      rateLimits: {
-        pairing: { windowMs: 60_000, limit: 100 },
-        upload: { windowMs: 60_000, limit: 100 },
-        publicRead: { windowMs: 60_000, limit: 100 },
-      },
     });
     const realFetch = globalThis.fetch;
 

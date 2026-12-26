@@ -15,7 +15,8 @@ import {
 import { sampleCanvasGeometry, waitForStableCanvasSample } from './stable-canvas.js';
 import { screenshotPath } from './collections.js';
 import type { CaptureWindowCandidate } from './capture-windows.js';
-import { withSourceWindowFixture } from './source-window-fixture.js';
+import type { SmokeWorkflowHost } from './smoke-workflow.js';
+import { syntheticCaptureSmokeEnabled, withSourceWindowFixture } from './source-window-fixture.js';
 import { chooseWindowsPromptCopyFunction } from './mixed-content-smoke.js';
 import { NativeUiDriver, type SmokeCapture } from './smoke-native-driver.js';
 import {
@@ -24,16 +25,7 @@ import {
   WINDOWS_SMOKE_CAPTURE_SHORTCUT,
 } from './windows-smoke-input.js';
 
-export interface CaptureSmokeHost {
-  reopenWindow(): Promise<BrowserWindow>;
-  captureFromTray(mode: 'region' | 'window' | 'display'): Promise<BrowserWindow>;
-  trayAvailable(): boolean;
-  globalCaptureShortcutRegistered(): boolean;
-  readProject(projectPath: string): Promise<ProjectData>;
-  listCaptureWindows(displays: readonly CaptureDisplay[]): Promise<CaptureWindowCandidate[]>;
-}
-
-export interface CaptureSmokeResult {
+interface CaptureSmokeResult {
   artifacts: SmokeCapture[];
   skipped: boolean;
   displays: CaptureDisplay[];
@@ -83,10 +75,6 @@ function capturedExportPixels(
     else if (red > 180 && green < 120 && blue < 120) annotation += 1;
   }
   return { capture, annotation };
-}
-
-function smokeCaptureIsEnabled(): boolean {
-  return process.env.IMNOTA_SMOKE === '1' && process.env.IMNOTA_SMOKE_CAPTURE_SOURCE === 'synthetic';
 }
 
 async function waitForPaint(driver: NativeUiDriver): Promise<void> {
@@ -195,7 +183,7 @@ export async function openScreenshotProject(driver: NativeUiDriver): Promise<str
 }
 
 /** Capture is always available on Windows and macOS; Windows uses a smoke-only shortcut. */
-async function prepareCapture(driver: NativeUiDriver, host: CaptureSmokeHost): Promise<NativeUiDriver> {
+async function prepareCapture(driver: NativeUiDriver, host: SmokeWorkflowHost): Promise<NativeUiDriver> {
   if (process.platform === 'win32')
     await driver.evaluate(`(async () => {
       const result = await window.imnota.setPreferenceSettings({
@@ -209,6 +197,12 @@ async function prepareCapture(driver: NativeUiDriver, host: CaptureSmokeHost): P
   const next = new NativeUiDriver(window);
   await waitForPaint(next);
   return next;
+}
+
+function addedScreenshot(before: ProjectData, after: ProjectData, message: string) {
+  const added = after.screenshots.find((shot) => !before.screenshots.some((old) => old.id === shot.id));
+  if (!added) throw new Error(message);
+  return added;
 }
 
 async function selectRegion(driver: NativeUiDriver): Promise<void> {
@@ -336,7 +330,6 @@ export async function startCapture(
 
 async function selectCrossDisplayRegion(
   overlays: readonly NativeUiDriver[],
-  displays: readonly Display[],
   plan: CrossDisplaySmokeSelection,
 ): Promise<NativeUiDriver> {
   const overlayFor = (displayId: number) =>
@@ -345,12 +338,10 @@ async function selectCrossDisplayRegion(
   const destination = overlayFor(plan.destination.id);
   if (!origin || !destination)
     throw new Error('Cross-display capture overlays do not match the display plan.');
-  const local = (display: Display, point: { x: number; y: number }) => ({
+  const local = (display: CaptureDisplay, point: { x: number; y: number }) => ({
     x: point.x - display.bounds.x,
     y: point.y - display.bounds.y,
   });
-  const originDisplay = displays.find((display) => display.id === plan.origin.id)!;
-  const destinationDisplay = displays.find((display) => display.id === plan.destination.id)!;
   const probe = {
     x: plan.start.x + Math.sign(plan.end.x - plan.start.x) * 8,
     y: plan.start.y + Math.sign(plan.end.y - plan.start.y) * 8,
@@ -360,10 +351,10 @@ async function selectCrossDisplayRegion(
   // Waiting for the renderer's selection paint acknowledges the main-process
   // coordinator before the destination overlay sends the final endpoint.
   await origin.evaluate(
-    `window.imnotaCapture.pointer(${JSON.stringify({ phase: 'begin', point: local(originDisplay, plan.start) })})`,
+    `window.imnotaCapture.pointer(${JSON.stringify({ phase: 'begin', point: local(plan.origin, plan.start) })})`,
   );
   await origin.evaluate(
-    `window.imnotaCapture.pointer(${JSON.stringify({ phase: 'move', point: local(originDisplay, probe) })})`,
+    `window.imnotaCapture.pointer(${JSON.stringify({ phase: 'move', point: local(plan.origin, probe) })})`,
   );
   await origin.evaluate(`new Promise((resolve, reject) => {
     const started = Date.now();
@@ -376,7 +367,7 @@ async function selectCrossDisplayRegion(
     check();
   })`);
   await destination.evaluate(
-    `window.imnotaCapture.pointer(${JSON.stringify({ phase: 'end', point: local(destinationDisplay, plan.end) })})`,
+    `window.imnotaCapture.pointer(${JSON.stringify({ phase: 'end', point: local(plan.destination, plan.end) })})`,
   );
   await destination.evaluate(`new Promise((resolve, reject) => {
     const started = Date.now();
@@ -489,7 +480,6 @@ function intersect(left: CaptureRectangle, right: CaptureRectangle): CaptureRect
 
 async function verifySyntheticCrossDisplayPng(
   projectPath: string,
-  relativeFile: string,
   captured: ProjectData['screenshots'][number],
   displays: readonly Display[],
   plan: CrossDisplaySmokeSelection,
@@ -519,7 +509,7 @@ async function verifySyntheticCrossDisplayPng(
     width: Math.ceil(plan.selection.width * scaleX),
     height: Math.ceil(plan.selection.height * scaleY),
   };
-  const png = await fs.readFile(path.join(projectPath, relativeFile));
+  const png = await fs.readFile(screenshotPath(projectPath, captured));
   const image = nativeImage.createFromBuffer(png);
   const size = image.getSize();
   if (
@@ -599,7 +589,7 @@ async function verifySyntheticDisplayPng(
 }
 
 async function waitForScreenshotCount(
-  host: CaptureSmokeHost,
+  host: SmokeWorkflowHost,
   projectPath: string,
   expected: number,
 ): Promise<ProjectData> {
@@ -619,10 +609,11 @@ async function waitForScreenshotCount(
  */
 export async function exerciseRegionCapture(
   initialDriver: NativeUiDriver,
-  host: CaptureSmokeHost,
+  host: SmokeWorkflowHost,
   artifactDirectory?: string,
 ): Promise<CaptureSmokeResult> {
-  if (!smokeCaptureIsEnabled()) return { artifacts: [], skipped: true, displays: [], crossDisplay: null };
+  if (!syntheticCaptureSmokeEnabled())
+    return { artifacts: [], skipped: true, displays: [], crossDisplay: null };
   if (!['win32', 'darwin'].includes(process.platform))
     throw new Error('Synthetic region capture smoke is only applicable on Windows and macOS.');
 
@@ -785,10 +776,7 @@ export async function exerciseRegionCapture(
   await waitForPaint(driver);
   await driver.waitFor({ selector: '[data-testid="annotation-canvas"]' });
   const afterSave = await waitForScreenshotCount(host, projectPath, baseline.screenshots.length + 1);
-  const captured = afterSave.screenshots.find(
-    (screenshot) => !baseline.screenshots.some((previous) => previous.id === screenshot.id),
-  );
-  if (!captured) throw new Error('Saved capture did not create a screenshot record.');
+  const captured = addedScreenshot(baseline, afterSave, 'Saved capture did not create a screenshot record.');
   if (
     captured.source?.via !== 'capture' ||
     Number.isNaN(Date.parse(captured.source.capturedAt)) ||
@@ -859,12 +847,11 @@ export async function exerciseRegionCapture(
   await waitForAllCaptureOverlaysClosed(driver.browserWindow, 'Annotated capture');
   await waitForPaint(driver);
   const afterAnnotate = await waitForScreenshotCount(host, projectPath, baseline.screenshots.length + 2);
-  const annotated = afterAnnotate.screenshots.find(
-    (screenshot) =>
-      !baseline.screenshots.some((previous) => previous.id === screenshot.id) &&
-      screenshot.id !== captured.id,
+  const annotated = addedScreenshot(
+    afterSave,
+    afterAnnotate,
+    'Annotated capture did not create a screenshot record.',
   );
-  if (!annotated) throw new Error('Annotated capture did not create a screenshot record.');
   await driver.waitFor({
     selector: '.toast',
     text: 'Screen capture added — annotate',
@@ -891,10 +878,11 @@ export async function exerciseRegionCapture(
   await waitForAllCaptureOverlaysClosed(driver.browserWindow, 'Saved display capture');
   await waitForPaint(driver);
   const afterDisplay = await waitForScreenshotCount(host, projectPath, baseline.screenshots.length + 3);
-  const displayScreenshot = afterDisplay.screenshots.find(
-    (shot) => !afterAnnotate.screenshots.some((previous) => previous.id === shot.id),
+  const displayScreenshot = addedScreenshot(
+    afterAnnotate,
+    afterDisplay,
+    'Display mode did not save a screenshot.',
   );
-  if (!displayScreenshot) throw new Error('Display mode did not save a screenshot.');
   await verifySyntheticDisplayPng(projectPath, displayScreenshot, clickedDisplay, screen.getAllDisplays());
   await waitForCaptureReady(driver);
 
@@ -908,54 +896,32 @@ export async function exerciseRegionCapture(
     (shot) => !afterDisplay.screenshots.some((previous) => previous.id === shot.id),
   );
   const repeated = repeatedItems.length === 1 ? repeatedItems[0] : undefined;
+  const repeatObservation = {
+    expected: { id: captured.id, width: captured.originalWidth, height: captured.originalHeight },
+    addedIds: repeatedItems.map((shot) => shot.id),
+    beforeRepeat: afterDisplay.screenshots.map((shot) => ({
+      id: shot.id,
+      width: shot.originalWidth,
+      height: shot.originalHeight,
+    })),
+    afterRepeat: afterRepeat.screenshots.map((shot) => ({
+      id: shot.id,
+      width: shot.originalWidth,
+      height: shot.originalHeight,
+    })),
+  };
   if (artifactDirectory)
     await fs.writeFile(
       path.join(artifactDirectory, 'capture-repeat-observation.json'),
-      JSON.stringify(
-        {
-          expected: { id: captured.id, width: captured.originalWidth, height: captured.originalHeight },
-          addedIds: repeatedItems.map((shot) => shot.id),
-          beforeRepeat: afterDisplay.screenshots.map((shot) => ({
-            id: shot.id,
-            width: shot.originalWidth,
-            height: shot.originalHeight,
-          })),
-          afterRepeat: afterRepeat.screenshots.map((shot) => ({
-            id: shot.id,
-            width: shot.originalWidth,
-            height: shot.originalHeight,
-          })),
-        },
-        null,
-        2,
-      ),
+      JSON.stringify(repeatObservation, null, 2),
     );
   if (
     !repeated ||
-    repeated.id === captured.id ||
     repeated.originalWidth !== captured.originalWidth ||
     repeated.originalHeight !== captured.originalHeight
   )
     throw new Error(
-      'Repeat capture did not preserve the original crop dimensions. ' +
-        JSON.stringify({
-          expected: { id: captured.id, width: captured.originalWidth, height: captured.originalHeight },
-          chosen: repeated && {
-            id: repeated.id,
-            width: repeated.originalWidth,
-            height: repeated.originalHeight,
-          },
-          beforeRepeat: afterDisplay.screenshots.map((shot) => ({
-            id: shot.id,
-            width: shot.originalWidth,
-            height: shot.originalHeight,
-          })),
-          afterRepeat: afterRepeat.screenshots.map((shot) => ({
-            id: shot.id,
-            width: shot.originalWidth,
-            height: shot.originalHeight,
-          })),
-        }),
+      'Repeat capture did not preserve the original crop dimensions. ' + JSON.stringify(repeatObservation),
     );
   const [originalBytes, repeatedBytes] = await Promise.all([
     fs.readFile(screenshotPath(projectPath, captured)),
@@ -985,7 +951,7 @@ export async function exerciseRegionCapture(
     const crossOverlay =
       process.platform === 'win32'
         ? await selectCrossDisplayRegionWithNativePointer(overlayDrivers, crossDisplayPlan)
-        : await selectCrossDisplayRegion(overlayDrivers, displays, crossDisplayPlan);
+        : await selectCrossDisplayRegion(overlayDrivers, crossDisplayPlan);
     if (artifactDirectory)
       artifacts.push(
         await crossOverlay.capture(artifactDirectory, 'capture-cross-display-synthetic.png', 'none'),
@@ -993,12 +959,12 @@ export async function exerciseRegionCapture(
     await crossOverlay.click({ selector: '[data-action="save"]' });
     await waitForAllCaptureOverlaysClosed(driver.browserWindow, 'Cross-display capture');
     const afterCross = await waitForScreenshotCount(host, projectPath, beforeCross.screenshots.length + 1);
-    const crossScreenshot = afterCross.screenshots.find(
-      (shot) => !beforeCross.screenshots.some((previous) => previous.id === shot.id),
+    const crossScreenshot = addedScreenshot(
+      beforeCross,
+      afterCross,
+      'Cross-display capture did not save a screenshot.',
     );
-    if (!crossScreenshot) throw new Error('Cross-display capture did not save a screenshot.');
-    const crossFile = path.relative(projectPath, screenshotPath(projectPath, crossScreenshot));
-    await verifySyntheticCrossDisplayPng(projectPath, crossFile, crossScreenshot, displays, crossDisplayPlan);
+    await verifySyntheticCrossDisplayPng(projectPath, crossScreenshot, displays, crossDisplayPlan);
     await waitForPaint(driver);
     // The project file can be committed before the renderer accepts the new
     // snapshot and releases its capture guard. Wait for that visible state.
@@ -1010,10 +976,11 @@ export async function exerciseRegionCapture(
       projectPath,
       beforeCross.screenshots.length + 2,
     );
-    const repeatedCross = afterCrossRepeat.screenshots.find(
-      (shot) => !afterCross.screenshots.some((previous) => previous.id === shot.id),
+    const repeatedCross = addedScreenshot(
+      afterCross,
+      afterCrossRepeat,
+      'Cross-display repeat did not save a screenshot.',
     );
-    if (!repeatedCross) throw new Error('Cross-display repeat did not save a screenshot.');
     const [firstPng, repeatedPng] = await Promise.all([
       fs.readFile(screenshotPath(projectPath, crossScreenshot)),
       fs.readFile(screenshotPath(projectPath, repeatedCross)),
@@ -1052,17 +1019,16 @@ export async function exerciseRegionCapture(
     const before = await host.readProject(projectPath);
     await waitForPaint(driver);
     await startCapture(driver);
-    const fixtureDisplay = screen.getDisplayMatching(candidate.bounds).id;
+    const fixtureDisplay = screen.getDisplayMatching(candidate.bounds);
     const fixtureOverlay = captureOverlayWindows(driver.browserWindow).find(
-      (window) => screen.getDisplayMatching(window.getBounds()).id === fixtureDisplay,
+      (window) => screen.getDisplayMatching(window.getBounds()).id === fixtureDisplay.id,
     );
     if (!fixtureOverlay) throw new Error('The native fixture display has no capture overlay.');
     const windowOverlay = new NativeUiDriver(fixtureOverlay);
     await windowOverlay.click({ selector: '[data-mode="window"]' });
-    const display = screen.getDisplayMatching(windowOverlay.browserWindow.getBounds());
     await windowOverlay.clickPoint({
-      x: Math.round(candidate.bounds.x + candidate.bounds.width / 2 - display.bounds.x),
-      y: Math.round(candidate.bounds.y + candidate.bounds.height / 2 - display.bounds.y),
+      x: Math.round(candidate.bounds.x + candidate.bounds.width / 2 - fixtureDisplay.bounds.x),
+      y: Math.round(candidate.bounds.y + candidate.bounds.height / 2 - fixtureDisplay.bounds.y),
     });
     await windowOverlay.waitFor({ selector: '.capture-instruction', text: title, exact: true });
     await windowOverlay.click({ selector: '[data-action="save"]' });

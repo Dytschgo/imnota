@@ -68,7 +68,7 @@ describe('project creation queue', () => {
     let markBStarted!: () => void;
     const bStarted = new Promise<void>((resolve) => (markBStarted = resolve));
     let child!: Promise<void>;
-    // Review reproduction: A starts a detached async child and finishes without awaiting it.
+    // A starts a detached async child and finishes without awaiting it.
     await withinProjectCreationQueue(async () => {
       events.push('A');
       child = (async () => {

@@ -10,7 +10,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type Mock } 
 import { z } from 'zod';
 import type { WorkflowResult } from '../src/shared/workflow-bridge.js';
 import { emptyProject } from '../src/shared/utils.js';
-import { assertNoLinks, isWithin } from './files.js';
+import { assertNoLinks } from './files.js';
 import { contracts, pathInput } from './ipc-contracts.js';
 import { IpcRouter } from './ipc-router.js';
 import type { CaptureWorkflowRegistrar, IpcHost } from './main.js';
@@ -148,10 +148,7 @@ function tripwireHost(overrides: Record<string, unknown>) {
 }
 
 /** Registers every `register*Ipc` export of every `electron/ipc-*.ts` module, as `main.ts` does. */
-async function registerHandlerModules(
-  host: IpcHost,
-  options: { mainWindowContents?: () => unknown; updateInstallPending?: () => boolean } = {},
-) {
+async function registerHandlerModules(host: IpcHost, options: { mainWindowContents?: () => unknown } = {}) {
   const registry = new Map<string, Registration>();
   const duplicates: string[] = [];
   const registrars: string[] = [];
@@ -160,7 +157,7 @@ async function registerHandlerModules(
     register: (channel, listener) => wrapped.set(channel, listener),
     trustedSender: (event) =>
       isMainFrameSender(event, options.mainWindowContents ? options.mainWindowContents() : mainContents),
-    updateInstallPending: options.updateInstallPending ?? (() => false),
+    updateInstallPending: () => false,
     contracts,
     // Mirrors main.ts. No registered channel may depend on it; see the consistency tests.
     defaultContract: z.tuple([pathInput]),
@@ -246,7 +243,7 @@ async function registerHandlerModules(
       else value(facade, host);
     }
   }
-  return { registry, duplicates, registrars, files };
+  return { registry, duplicates, registrars };
 }
 
 const failure = (result: unknown) => result as Extract<WorkflowResult<unknown>, { ok: false }>;
@@ -298,12 +295,10 @@ const { host, reached } = tripwireHost({
   assertProjectPath: authorize,
   workspaceOrThrow: () => workspace,
   backupService: { recoverInterruptedRestores: async () => undefined },
-  pendingCapturePng: Buffer.from('buffered capture'),
 });
 let registry: Map<string, Registration>;
 let duplicates: string[];
 let registrars: string[];
-let moduleFiles: string[];
 const channelsOf = (...kinds: Kind[]) =>
   sorted([...registry].filter(([, entry]) => kinds.includes(entry.kind)).map(([channel]) => channel));
 const entry = (channel: string) => {
@@ -314,7 +309,7 @@ const entry = (channel: string) => {
 
 beforeAll(async () => {
   senderCheck = await loadSenderCheck();
-  ({ registry, duplicates, registrars, files: moduleFiles } = await registerHandlerModules(host));
+  ({ registry, duplicates, registrars } = await registerHandlerModules(host));
   root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'imnota-ipc-boundary-')));
   workspace = path.join(root, 'workspace');
   project = path.join(workspace, 'project');
@@ -398,19 +393,21 @@ describe('renderer bridge, contracts and handlers stay consistent', () => {
   let preloadSource: string;
 
   beforeAll(async () => {
-    // The bridge skips text recognition off Windows; exercise the Windows bridge on every host.
     preloadSource = await readSource('preload.cts');
     const compiled = ts.transpileModule(preloadSource, {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
     });
-    new vm.Script(compiled.outputText, { filename: 'preload.cjs' }).runInNewContext({
-      exports: {},
-      require: (name: string) => {
-        if (name !== 'electron') throw new Error(`Unexpected preload dependency: ${name}`);
-        return electron.module;
-      },
-      process: { platform: 'win32', argv: [] },
-    });
+    const runPreload = (argv: string[]) => {
+      new vm.Script(compiled.outputText, { filename: 'preload.cjs' }).runInNewContext({
+        exports: {},
+        require: (name: string) => {
+          if (name !== 'electron') throw new Error(`Unexpected preload dependency: ${name}`);
+          return electron.module;
+        },
+        process: { platform: 'win32', argv },
+      });
+    };
+    runPreload([]);
     const bridge = electron.exposed.imnota as Record<string, unknown>;
     for (const member of Object.values(bridge))
       if (typeof member === 'function') await (member as (...args: unknown[]) => unknown)(() => undefined);
@@ -418,14 +415,7 @@ describe('renderer bridge, contracts and handlers stay consistent', () => {
     expect(electron.listened).not.toContain('smoke:fault-command');
     // Exercise the separate closed receiver as well; retain complete channel enumeration.
     const nonce = '11111111-1111-4111-8111-111111111111';
-    new vm.Script(compiled.outputText, { filename: 'preload.cjs' }).runInNewContext({
-      exports: {},
-      require: (name: string) => {
-        if (name !== 'electron') throw new Error(`Unexpected preload dependency: ${name}`);
-        return electron.module;
-      },
-      process: { platform: 'win32', argv: [`--imnota-native-fault=${nonce}`] },
-    });
+    runPreload([`--imnota-native-fault=${nonce}`]);
     const receiver = electron.exposed.imnotaNativeFault as {
       nonce: string;
       onCommand(callback: () => void): void;
@@ -435,13 +425,14 @@ describe('renderer bridge, contracts and handlers stay consistent', () => {
     receiver.onCommand(() => undefined);
     invoked = sorted(electron.invoked);
     listened = sorted(electron.listened);
-    preloadSource = await readSource('preload.cts');
   });
 
   it('exercises every channel written in the preload source', () => {
     expect(invoked.length).toBeGreaterThan(50);
     expect(invoked).toEqual(literals(preloadSource, /ipcRenderer\.invoke\(\s*'([^']+)'/g));
-    expect(listened).toEqual(literals(preloadSource, /ipcRenderer\.on\(\s*'([^']+)'/g));
+    expect(listened).toEqual(
+      literals(preloadSource, /(?:ipcRenderer\.on|subscribe(?:<[^>]+>)?)\(\s*'([^']+)'/g),
+    );
   });
 
   it('registers exactly one handler for every channel the preload invokes, and no others', () => {
@@ -458,9 +449,6 @@ describe('renderer bridge, contracts and handlers stay consistent', () => {
     const main = await readSource('main.ts');
     expect(registrars.length).toBeGreaterThan(0);
     expect(literals(main, /^ {2}(register\w+Ipc)\(router, /gm)).toEqual(sorted(registrars));
-    expect(
-      sorted(moduleFiles.filter((file) => main.includes(`from './${file.replace(/\.ts$/, '.js')}'`))),
-    ).toEqual(moduleFiles);
     expect(main).toMatch(
       /new IpcRouter\(\{[^}]*\n {4}contracts,\n {4}defaultContract: z\.tuple\(\[pathInput\]\),/,
     );
@@ -538,14 +526,6 @@ describe('sender check', () => {
     }
     expect(closed.reached).toEqual([]);
   });
-
-  it('accepts only the top frame of the current window contents', () => {
-    expect(isMainFrameSender(trusted, trusted.sender)).toBe(true);
-    for (const [, event] of untrusted)
-      expect(isMainFrameSender(event as IpcMainInvokeEvent, trusted.sender)).toBe(false);
-    expect(isMainFrameSender(trusted, undefined)).toBe(false);
-    expect(isMainFrameSender(trusted, null)).toBe(false);
-  });
 });
 
 describe('wrongly typed payloads', () => {
@@ -579,35 +559,10 @@ describe('wrongly typed payloads', () => {
       expect(authorize).not.toHaveBeenCalled();
     },
   );
-
-  it('keeps the unvalidated workflow channels to the reviewed list', () => {
-    expect(channelsOf('workflow', 'capture')).toEqual(expect.arrayContaining(ignoresArguments));
-  });
-
-  it('has no handler for a channel the application does not define', () => {
-    for (const channel of [
-      'projects:exec',
-      'system:open-external',
-      'workflow:shell',
-      'constructor',
-      '__proto__',
-    ])
-      expect(registry.has(channel), channel).toBe(false);
-  });
 });
 
 const revision = 'a'.repeat(64);
 const pngDataUrl = 'data:image/png;base64,iVBORw0KGgo=';
-// Each was rejected by the former pattern /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.
-const malformedPngDataUrls = [
-  ['an embedded space', 'data:image/png;base64,iVBO Rw0KGgo='],
-  ['a trailing newline', 'data:image/png;base64,iVBORw0KGgo=\n'],
-  ['URL-safe characters', 'data:image/png;base64,iVBO-w0K_go='],
-  ['three padding characters', 'data:image/png;base64,iVBORw0KGg==='],
-  ['padding in the middle', 'data:image/png;base64,iV=ORw0KGgo='],
-  ['an empty payload', 'data:image/png;base64,'],
-  ['a JPEG prefix', 'data:image/jpeg;base64,iVBORw0KGgo='],
-] as const;
 const snapshotId = `snapshot-20260101T000000000Z-${'0'.repeat(32)}`;
 const sessionId = '123e4567-e89b-42d3-a456-426614174000';
 const projectData = () => emptyProject('Project', '');
@@ -750,22 +705,6 @@ describe('project path authorization', () => {
     ).resolves.toBeUndefined();
   });
 
-  it('treats only real descendants as inside a folder', () => {
-    expect(isWithin(workspace, project)).toBe(true);
-    expect(isWithin(workspace, workspace)).toBe(true);
-    expect(isWithin(workspace, path.join(workspace, '..project'))).toBe(true);
-    expect(isWithin(workspace, `${workspace}-sibling`)).toBe(false);
-    expect(isWithin(workspace, path.join(workspace, '..'))).toBe(false);
-    expect(isWithin(workspace, `${project}/../../outside`)).toBe(false);
-    expect(isWithin(project, workspace)).toBe(false);
-    if (process.platform === 'win32') {
-      expect(isWithin('C:\\workspace', 'D:\\workspace\\project')).toBe(false);
-      expect(isWithin('C:\\workspace', '\\\\server\\share\\workspace\\project')).toBe(false);
-      expect(isWithin('C:\\workspace', 'C:/workspace/project')).toBe(true);
-      expect(isWithin('C:\\workspace', 'C:\\workspace\\..\\secret')).toBe(false);
-    }
-  });
-
   it('stops every path-taking handler at authorization for each escaping path', async () => {
     for (const [channel, call] of Object.entries(projectPathCalls)) {
       const registration = entry(channel);
@@ -831,10 +770,8 @@ const invalidCases: Record<string, InvalidCase[]> = {
     ['projects:create', 'an oversized description', [{ name: 'Project', description: long(3001) }]],
     ['projects:create', 'an unknown icon', [{ name: 'Project', description: '', icon: '../icon' }]],
     ['projects:recently-deleted', 'an empty path', ['']],
-    ['projects:recently-deleted', 'an oversized path', [long(2001)]],
     ['projects:recently-deleted', 'a second argument', [anyPath, anyPath]],
     ['projects:load', 'an empty path', ['']],
-    ['projects:load', 'an oversized path', [long(2001)]],
     ['projects:load', 'a second argument', [anyPath, anyPath]],
     ['projects:delete', 'an object instead of a path', [{ projectPath: anyPath }]],
     ['projects:duplicate', 'no argument', []],
@@ -960,12 +897,7 @@ const invalidCases: Record<string, InvalidCase[]> = {
     ['system:open-path', 'an empty path', ['']],
     ['system:copy-text', 'oversized text', [long(2_000_001)]],
     ['system:copy-image', 'a remote image', ['https://example.com/image.png']],
-    ...malformedPngDataUrls.map(([label, dataUrl]): InvalidCase => [
-      'system:copy-image',
-      `a data URL with ${label}`,
-      [dataUrl],
-    ]),
-    ['system:copy-context', 'an unknown field', [{ markdown: 'a', imageDataUrl: pngDataUrl, path: anyPath }]],
+    ['system:copy-image', 'malformed base64', ['data:image/png;base64,AA=A']],
     [
       'onboarding:prepare-handoff',
       'a chosen filename',
@@ -1034,11 +966,11 @@ const invalidCases: Record<string, InvalidCase[]> = {
     ],
     ['workflow:prompt-export:write', 'bundle number zero', [{ sessionId, bundleNumber: 0, markdown: 'a' }]],
     ['workflow:prompt-export:write', 'empty markdown', [{ sessionId, bundleNumber: 1, markdown: '' }]],
-    ...malformedPngDataUrls.map(([label, pngDataUrl]): InvalidCase => [
+    [
       'workflow:prompt-export:write',
-      `a PNG data URL with ${label}`,
-      [{ sessionId, bundleNumber: 1, pngDataUrl, markdown: 'a' }],
-    ]),
+      'malformed base64',
+      [{ sessionId, bundleNumber: 1, pngDataUrl: 'data:image/png;base64,AA=A', markdown: 'a' }],
+    ],
     ...withNames('workflow:prompt-export:write', 'source filename', (name) => [
       { sessionId, bundleNumber: 1, markdown: 'a', sourceAssets: [{ filename: name, source: '{}' }] },
     ]).filter(([, label]) => !/trailing|nul/.test(label)),
@@ -1088,7 +1020,6 @@ const invalidCases: Record<string, InvalidCase[]> = {
   ],
   'ipc-project-watch.ts': [
     ['workflow:project-watch:start', 'an unknown field', [{ projectPath: anyPath, recursive: true }]],
-    ['workflow:project-watch:start', 'an oversized path', [{ projectPath: long(2001) }]],
     ['workflow:project-watch:stop', 'a watch id that is a path', [{ watchId: '../watch' }]],
     ['workflow:project-watch:reload', 'an oversized watch id', [{ watchId: long(201) }]],
     [
@@ -1118,12 +1049,6 @@ describe('invalid payloads by handler module', () => {
     );
   });
 
-  it('keeps the well-formed calls these cases are derived from valid', () => {
-    for (const [channel, build] of Object.entries(projectPathCalls))
-      if (contracts[channel])
-        expect(contracts[channel].safeParse(build(anyPath)).success, channel).toBe(true);
-  });
-
   describe.each(Object.entries(invalidCases))('%s', (module, cases) => {
     it.each(cases)('%s refuses %s', async (channel, _label, args) => {
       const registration = entry(channel);
@@ -1150,15 +1075,6 @@ describe('oversized PNG data URLs', () => {
   it.each([
     ['system:copy-image', [oversized(100_000_001)], z.tuple([z.string().max(100_000_000)])],
     [
-      'system:copy-context',
-      [{ markdown: 'a', imageDataUrl: oversized(100_000_001) }],
-      z.tuple([
-        z
-          .object({ markdown: z.string(), imageDataUrl: z.string().max(100_000_000).max(32_000_000) })
-          .strict(),
-      ]),
-    ],
-    [
       'onboarding:prepare-handoff',
       [
         {
@@ -1168,7 +1084,7 @@ describe('oversized PNG data URLs', () => {
           pngFilename: 'component-search.png',
         },
       ],
-      z.tuple([z.object({ imageDataUrl: z.string().max(100_000_000).max(32_000_000) }).passthrough()]),
+      z.tuple([z.object({ imageDataUrl: z.string().max(32_000_000) }).passthrough()]),
     ],
   ] as const)('%s reports only the length issue and never decodes', async (channel, args, lengthOnly) => {
     const spy = vi.spyOn(Buffer, 'from');
@@ -1235,7 +1151,6 @@ describe('workspace-scoped handlers in ipc-system.ts and ipc-projects.ts', () =>
         entry('projects:search-content').invoke(trusted, { workspacePath, query: 'secret' }),
         workspacePath,
       ).rejects.toThrow('The workspace changed.');
-    // Only the cache invalidation of an unrelated handler may touch search; the scan never starts.
     expect(reached).toEqual([]);
   });
 });

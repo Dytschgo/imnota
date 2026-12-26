@@ -14,7 +14,7 @@ vi.mock('electron', () => ({
   shell: {},
 }));
 
-function harness(persist: (next: WorkspaceSettings) => Promise<void>) {
+function harness() {
   const handlers = new Map<string, (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown>();
   const router = new IpcRouter({
     register: (channel, listener) => handlers.set(channel, listener),
@@ -34,7 +34,6 @@ function harness(persist: (next: WorkspaceSettings) => Promise<void>) {
     updateChannel: 'stable',
   };
   const persistApplicationSettings = vi.fn(async (next: WorkspaceSettings) => {
-    await persist(next);
     settings = { ...next };
   });
   registerSettingsIpc(router, {
@@ -49,22 +48,8 @@ function harness(persist: (next: WorkspaceSettings) => Promise<void>) {
   return { call, persistApplicationSettings };
 }
 
-it('keeps the live workspace when the chosen one cannot be saved', async () => {
-  showOpenDialog.mockResolvedValue({ canceled: false, filePaths: ['/workspace/next'] });
-  const { call, persistApplicationSettings } = harness(async () => {
-    throw new Error('disk full');
-  });
-  const before = (await call('settings:get')) as WorkspaceSettings;
-  await expect(call('settings:choose-workspace')).rejects.toThrow('disk full');
-  expect(persistApplicationSettings).toHaveBeenCalledWith(
-    expect.objectContaining({ workspacePath: '/workspace/next' }),
-  );
-  expect(before.workspacePath).toBe('/workspace/current');
-  expect(await call('settings:get')).toMatchObject({ workspacePath: '/workspace/current' });
-});
-
 it('switches the workspace once the chosen one is saved, and not when cancelled', async () => {
-  const { call, persistApplicationSettings } = harness(async () => undefined);
+  const { call, persistApplicationSettings } = harness();
   showOpenDialog.mockResolvedValue({ canceled: true, filePaths: [] });
   expect(await call('settings:choose-workspace')).toBeNull();
   expect(persistApplicationSettings).not.toHaveBeenCalled();

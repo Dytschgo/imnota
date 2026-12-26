@@ -41,12 +41,30 @@ async function verifyTerminalPaste(driver: NativeUiDriver, expected: string): Pr
   }
 }
 
+export async function openPromptAndCopyMarkdown(driver: NativeUiDriver): Promise<void> {
+  await driver.click({ selector: '[data-testid="share-prompt-bundles"]' });
+  await driver.waitFor({
+    selector: '[data-testid="prompt-sharing-dialog"][aria-busy="false"] [data-testid="copy-bundle-1"]',
+  });
+  await driver.click({ selector: '[aria-label="Copy options"]' });
+  await driver.click({
+    selector: '[role="menuitem"]',
+    text: 'Copy Markdown',
+    exact: true,
+  });
+  await driver.waitFor({
+    selector: '.prompt-bundle-state-success',
+    text: 'Last copied: Markdown',
+    exact: true,
+  });
+}
+
 /** Runs only from the isolated native verification workflow, with disposable projects. */
 export async function exerciseNextFeatures(
   driver: NativeUiDriver,
   host: SmokeWorkflowHost,
-  artifactDirectory?: string,
-  checkpoint: SmokeCheckpoint = async () => undefined,
+  artifactDirectory: string | undefined,
+  checkpoint: SmokeCheckpoint,
 ): Promise<SmokeCapture[]> {
   const captures: SmokeCapture[] = [];
   const capture = async (
@@ -82,21 +100,7 @@ export async function exerciseNextFeatures(
     { selector: '[data-testid="markdown-input"]' },
     '# Reproducible issue\n\nUnique scene: orbital lantern.',
   );
-  await driver.click({ selector: '[data-testid="share-prompt-bundles"]' });
-  await driver.waitFor({
-    selector: '[data-testid="prompt-sharing-dialog"][aria-busy="false"] [data-testid="copy-bundle-1"]',
-  });
-  await driver.click({ selector: '[aria-label="Copy options"]' });
-  await driver.click({
-    selector: '[role="menuitem"]',
-    text: 'Copy Markdown',
-    exact: true,
-  });
-  await driver.waitFor({
-    selector: '.prompt-bundle-state-success',
-    text: 'Last copied: Markdown',
-    exact: true,
-  });
+  await openPromptAndCopyMarkdown(driver);
   if (
     !(await nativeClipboard.readText()).includes('orbital lantern') ||
     !(await nativeClipboard.readImage()).isEmpty()
@@ -236,21 +240,7 @@ export async function captureNextFeatureLightViews(
   await driver.click({ selector: '[role="dialog"] button', text: 'Cancel', exact: true });
   await driver.click({ selector: '.content-search-result', text: 'Feature verification' });
   await driver.waitFor({ selector: '[data-testid="markdown-input"]:focus' });
-  await driver.click({ selector: '[data-testid="share-prompt-bundles"]' });
-  await driver.waitFor({
-    selector: '[data-testid="prompt-sharing-dialog"][aria-busy="false"] [data-testid="copy-bundle-1"]',
-  });
-  await driver.click({ selector: '[aria-label="Copy options"]' });
-  await driver.click({
-    selector: '[role="menuitem"]',
-    text: 'Copy Markdown',
-    exact: true,
-  });
-  await driver.waitFor({
-    selector: '.prompt-bundle-state-success',
-    text: 'Last copied: Markdown',
-    exact: true,
-  });
+  await openPromptAndCopyMarkdown(driver);
   await capture('next-clipboard-light.png');
   await driver.click({ selector: '[data-testid="prompt-sharing-close"]' });
   return captures;
