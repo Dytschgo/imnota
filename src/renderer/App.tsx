@@ -2,7 +2,8 @@ import { isCommittedWriteWarning, isUnconfirmedRestore } from '../shared/write-o
 import { refreshCommittedSettings } from './settings/sharing-preferences';
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import type Konva from 'konva';
-import { CircleAlert, Check, X } from 'lucide-react';
+import { CircleAlert, X } from 'lucide-react';
+import { useToast } from './app/useToast';
 import { useShallow } from 'zustand/react/shallow';
 import { shouldShowOnboarding } from '../shared/preferences';
 import {
@@ -89,8 +90,6 @@ import { WhatsNewDialog, type WhatsNewAction } from './components/WhatsNew';
 import { findWhatsNewRelease, shouldShowWhatsNew } from '../shared/whats-new';
 import { reasonMessage, splitDiagnosticReference, userFacingErrorMessage } from './user-facing-error';
 
-export { CollectionControls } from './collection/CollectionRail';
-
 interface SnapshotNotice {
   projectPath: string;
   warnings: string[];
@@ -106,21 +105,6 @@ type PendingDeletion = {
   itemId: string;
   title: string;
 };
-
-/** Plain confirmations. Long enough to read one short sentence, then gone. */
-export const TOAST_STATUS_MS = 2000;
-/** Undo confirmations. Longer than a plain confirmation, then gone on their own. */
-export const TOAST_ACTION_MS = 4000;
-
-type ToastNotification = {
-  message: string;
-  action?: { label: string; run(): void };
-  durationMs: number;
-  generation: number;
-  projectPath: string | null;
-};
-
-export { userFacingErrorMessage };
 
 export default function App() {
   const store = useAppStore(
@@ -169,19 +153,17 @@ export default function App() {
     step: 'repair' | 'restart';
     message: string;
   } | null>(null);
-  const [toast, setToast] = useState<ToastNotification | null>(null);
-  const toastTimer = useRef<number | null>(null);
-  const toastGeneration = useRef(0);
-  const toastHold = useRef(0);
-  const toastErrorPaused = useRef(false);
-  const toastLifetime = useRef<{ generation: number; durationMs: number } | null>(null);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [showWhatsNew, setShowWhatsNew] = useState(false);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
   const [snapshotNotice, setSnapshotNotice] = useState<SnapshotNotice | null>(null);
   const [searchDialogOpen, setSearchDialogOpen] = useState(false);
   const [searchScope, setSearchScope] = useState<ProjectSearchScope>('active');
-  const [pendingSearchAnnotationId, setPendingSearchAnnotationId] = useState<string | null>(null);
+  const [pendingAnnotation, setPendingAnnotation] = useState<{
+    target: ProjectSearchTarget;
+    identity: number;
+  } | null>(null);
+  const [revealedAnnotationId, setRevealedAnnotationId] = useState<string | null>(null);
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategory>('Appearance');
   const [navigationStack, setNavigationStack] = useState({
     back: [] as NavigationLocation[],
@@ -299,6 +281,23 @@ export default function App() {
   }, [persistence, contentPersistence]);
   const promptBundles = usePromptBundleController({
     getSavedContext: getSavedPromptContext,
+    preload:
+      store.view === 'workspace' &&
+      store.snapshot &&
+      persistence.projectRevision &&
+      !persistence.hasUnresolvedExternalChange() &&
+      !persistence.hasUnsavedChanges &&
+      !contentPersistence.hasUnsavedChanges &&
+      persistence.saveState === 'saved' &&
+      contentPersistence.saveState === 'saved'
+        ? {
+            snapshot: store.snapshot,
+            collectionId: store.activeCollectionId,
+            revision: persistence.projectRevision,
+            includeRecognisedText: preferences.settings.promptExport.includeRecognisedText,
+            includeSourceContext: preferences.settings.promptExport.includeSourceContext,
+          }
+        : undefined,
     getIncludeRecognisedText: () => preferences.settings.promptExport.includeRecognisedText,
     getIncludeSourceContext: () => preferences.settings.promptExport.includeSourceContext,
   });
@@ -310,80 +309,8 @@ export default function App() {
     [promptBundles],
   );
 
-  const clearToastTimer = useCallback(() => {
-    if (toastTimer.current !== null) {
-      window.clearTimeout(toastTimer.current);
-      toastTimer.current = null;
-    }
-  }, []);
-  const armToastTimer = useCallback(
-    (generation: number, durationMs: number) => {
-      clearToastTimer();
-      toastTimer.current = window.setTimeout(() => {
-        if (toastGeneration.current !== generation) return;
-        toastTimer.current = null;
-        toastLifetime.current = null;
-        toastHold.current = 0;
-        setToast(null);
-      }, durationMs);
-    },
-    [clearToastTimer],
-  );
-  useEffect(() => clearToastTimer, [clearToastTimer]);
-  const showToast = useCallback(
-    (message: string, action?: ToastNotification['action']) => {
-      const generation = ++toastGeneration.current;
-      const durationMs = action ? TOAST_ACTION_MS : TOAST_STATUS_MS;
-      toastHold.current = 0;
-      toastLifetime.current = { generation, durationMs };
-      setToast({
-        message,
-        action,
-        durationMs,
-        generation,
-        projectPath: useAppStore.getState().snapshot?.projectPath ?? null,
-      });
-      armToastTimer(generation, durationMs);
-    },
-    [armToastTimer],
-  );
-  const holdToast = useCallback(() => {
-    toastHold.current += 1;
-    clearToastTimer();
-  }, [clearToastTimer]);
-  const releaseToast = useCallback(() => {
-    toastHold.current = Math.max(0, toastHold.current - 1);
-    const lifetime = toastLifetime.current;
-    if (toastHold.current > 0 || toastErrorPaused.current || !lifetime) return;
-    armToastTimer(lifetime.generation, lifetime.durationMs);
-  }, [armToastTimer]);
-  const dismissToast = useCallback(
-    (generation?: number) => {
-      if (generation !== undefined && toastGeneration.current !== generation) return;
-      toastHold.current = 0;
-      toastLifetime.current = null;
-      clearToastTimer();
-      setToast(null);
-    },
-    [clearToastTimer],
-  );
-  // An error notice covers the toast. Keep an Undo offer alive until it can be seen again.
-  const errorVisible = Boolean(error || contentPersistence.error || persistence.error || preferences.error);
-  const hiddenActionToast = errorVisible && toast?.action ? toast.generation : null;
-  useEffect(() => {
-    toastErrorPaused.current = hiddenActionToast !== null;
-    // Removing the toast does not emit mouseleave. Discard holds from its old DOM node.
-    toastHold.current = 0;
-    if (hiddenActionToast !== null) clearToastTimer();
-    else if (toastLifetime.current) {
-      const { generation, durationMs } = toastLifetime.current;
-      armToastTimer(generation, durationMs);
-    }
-  }, [hiddenActionToast, clearToastTimer, armToastTimer]);
-  useEffect(() => {
-    if (toast?.action && toast.projectPath !== (store.snapshot?.projectPath ?? null))
-      dismissToast(toast.generation);
-  }, [store.snapshot?.projectPath, toast, dismissToast]);
+  const visibleError = error || contentPersistence.error || persistence.error || preferences.error;
+  const { showToast, notification } = useToast(store.snapshot?.projectPath, Boolean(visibleError));
   const refreshProjects = useCallback(async () => {
     useAppStore.getState().set({ projects: await window.imnota.listProjects() });
   }, []);
@@ -519,7 +446,46 @@ export default function App() {
     annotationUndoKey.current = null;
     setRedo([]);
     setSelectedAnnotationId(null);
+    setRevealedAnnotationId(null);
   }, [persistence.loadedScreenshotId]);
+
+  const selectOnCanvas = useCallback((id: string | null) => {
+    setRevealedAnnotationId(null);
+    setSelectedAnnotationId(id);
+  }, []);
+
+  // The editor loads annotations after navigation. Resolve the match once, after the
+  // screenshot change above has cleared the previous selection.
+  useEffect(() => {
+    if (!pendingAnnotation) return;
+    const { target, identity } = pendingAnnotation;
+    if (
+      navigationIdentity.current !== identity ||
+      store.snapshot?.projectPath !== target.projectPath ||
+      store.snapshot.project.id !== target.projectId ||
+      store.activeCollectionId !== target.collectionId ||
+      store.activeScreenshotId !== target.itemId
+    ) {
+      setPendingAnnotation(null);
+      return;
+    }
+    if (persistence.loadedScreenshotId !== target.itemId) return;
+    setPendingAnnotation(null);
+    const match = persistence.annotations.find((mark) => mark.id === target.annotationId);
+    if (!match) {
+      setError('This annotation is no longer available. Search again to refresh the results.');
+      return;
+    }
+    setSelectedAnnotationId(match.id);
+    setRevealedAnnotationId(match.id);
+  }, [
+    pendingAnnotation,
+    store.snapshot,
+    store.activeCollectionId,
+    store.activeScreenshotId,
+    persistence.loadedScreenshotId,
+    persistence.annotations,
+  ]);
 
   const flushAll = useCallback(async (): Promise<boolean> => {
     if (metadataTimer.current !== null) {
@@ -727,7 +693,8 @@ export default function App() {
 
   function clearSearchSelection() {
     setSelectedAnnotationId(null);
-    setPendingSearchAnnotationId(null);
+    setPendingAnnotation(null);
+    setRevealedAnnotationId(null);
   }
 
   const guardedSnapshot = useCallback(
@@ -2067,7 +2034,8 @@ export default function App() {
       return;
     }
     if (!(await flushAll())) return;
-    setPendingSearchAnnotationId(null);
+    setPendingAnnotation(null);
+    setRevealedAnnotationId(null);
     setSearchScope(useAppStore.getState().view === 'archived' ? 'archived' : 'active');
     setSearchDialogOpen(true);
   }
@@ -2105,8 +2073,9 @@ export default function App() {
     const state = useAppStore.getState();
     if (target.collectionId) state.setActiveCollection(target.collectionId);
     if (target.itemId) state.set({ activeScreenshotId: target.itemId });
-    setSelectedAnnotationId(target.annotationId ?? null);
-    setPendingSearchAnnotationId(target.annotationId ?? null);
+    clearSearchSelection();
+    if (target.annotationId && target.itemId)
+      setPendingAnnotation({ target, identity: navigationIdentity.current });
     setNavigationStack((stack) =>
       pushNavigationLocation(replaceNavigationLocation(stack, previousLocation), currentLocation()),
     );
@@ -2267,7 +2236,6 @@ export default function App() {
         <span>Preparing your workspace…</span>
       </div>
     );
-  const visibleError = error || contentPersistence.error || persistence.error || preferences.error;
   const creationColorTool: ToolChoice = tool === 'select' ? 'text' : tool;
   const creationKind: Annotation['kind'] = creationColorTool;
   const annotationColor =
@@ -2482,7 +2450,6 @@ export default function App() {
           <Library
             onOpenCollection={openCollection}
             onNew={() => setDialog('new-project')}
-            onOpen={openProjectDialog}
             onSelect={openProject}
             onEdit={beginProjectEdit}
             onArchive={(path) => void setProjectArchived(path, true)}
@@ -2532,7 +2499,7 @@ export default function App() {
             onRetryImageLoad={persistence.retryImageLoad}
             annotations={persistence.annotations}
             selectedAnnotationId={selectedAnnotationId}
-            revealAnnotationId={pendingSearchAnnotationId}
+            revealAnnotationId={selectedAnnotationId === revealedAnnotationId ? revealedAnnotationId : null}
             tool={tool}
             annotationColor={annotationColor}
             paletteColor={paletteColor}
@@ -2588,7 +2555,7 @@ export default function App() {
                 );
             }}
             onChangeAnnotations={changeAnnotations}
-            onSelectAnnotation={setSelectedAnnotationId}
+            onSelectAnnotation={selectOnCanvas}
             onUndo={undoAnnotations}
             onRedo={redoAnnotations}
             onFit={() => dispatchCanvasCommand(stageRef.current, 'fit')}
@@ -2641,47 +2608,7 @@ export default function App() {
           }}
         />
       </AppShell>
-      {toast && !visibleError && (
-        <div
-          className="toast"
-          {...(nativeFaultReceiverPresent
-            ? {
-                'data-fault-generation': toast.generation,
-                'data-fault-duration': toast.durationMs,
-                'data-fault-holds': toastHold.current,
-              }
-            : {})}
-          role="status"
-          onMouseOver={(event) => {
-            // A native mouseover can arrive without the paired mouseout that
-            // React's synthesized enter expects. Ignore moves within the toast.
-            if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)))
-              holdToast();
-          }}
-          onMouseOut={(event) => {
-            if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)))
-              releaseToast();
-          }}
-          onFocus={holdToast}
-          onBlur={releaseToast}
-        >
-          <Check size={14} aria-hidden="true" />
-          <span>{toast.message}</span>
-          {toast.action && (
-            <button
-              type="button"
-              className="toast-action"
-              onClick={() => {
-                const generation = toast.generation;
-                toast.action?.run();
-                dismissToast(generation);
-              }}
-            >
-              {toast.action.label}
-            </button>
-          )}
-        </div>
-      )}
+      {notification}
       {visibleError && (
         <div className="toast error-toast" role="alert" data-testid="error-toast">
           <CircleAlert size={16} aria-hidden="true" />

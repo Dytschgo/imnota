@@ -61,13 +61,7 @@ export const ScreenshotInspector = memo(function ScreenshotInspector({
         {headerAction}
       </div>
       <div className="inspector-scroll">
-        <section className="inspector-section context-section" aria-labelledby="context-heading">
-          <span className="section-label" id="context-heading">
-            Context
-          </span>
-          <p className="section-intro">
-            Give the agent a clear reading of this evidence before it sees the details.
-          </p>
+        <section className="inspector-section context-section" aria-label="Context">
           <TextInput
             label="Title"
             value={shot.title}
@@ -75,7 +69,7 @@ export const ScreenshotInspector = memo(function ScreenshotInspector({
           />
           <div className="description-field">
             <div className="field-heading">
-              <span className="field-label">What should change or stay?</span>
+              <span className="field-label">Description</span>
               <Button
                 variant="ghost"
                 aria-label="Undo description"
@@ -89,7 +83,7 @@ export const ScreenshotInspector = memo(function ScreenshotInspector({
             <TextArea
               aria-label="Description"
               rows={6}
-              placeholder="What should the agent notice, change, or preserve?"
+              placeholder="What should change or stay?"
               value={shot.description}
               onChange={(event) => onDescriptionChange(event.target.value)}
             />
