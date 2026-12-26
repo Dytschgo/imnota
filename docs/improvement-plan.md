@@ -2,6 +2,12 @@
 
 Goal: shorten the time from a reviewed change to a verified release while preserving data integrity and platform coverage. Work in small, complete PRs under [AGENTS.md](../AGENTS.md). This plan distinguishes completed work, the next measured experiment, and later candidates; listing a task does not authorize its implementation.
 
+## Current decisions
+
+- Use [local test selection](development.md#testing-local-changes) during edits. The [platform policy](pr-test-coverage.md) governs package jobs.
+- Keep native verification, recovery drills and user acceptance open until observed on the relevant builds.
+- The dated audits below record prior decisions. Check [implementation status](implementation-plan.md) before starting a proposal.
+
 ## Completed baseline
 
 [PR #34](https://github.com/Dytschgo/imnota/pull/34) delivered:
@@ -26,7 +32,7 @@ Acceptance: both documents agree, commands and local links are valid, and it is 
 
 ## 2. Completed: remove redundant PR test execution
 
-[PR #36](https://github.com/Dytschgo/imnota/pull/36) mapped all tests and retained the full suite in Linux quality. Each package job now repeats the 37 unexcluded application test files and all script tests. The 41 exact renderer exclusions were reviewed for simulated or platform-independent behavior; new or unlisted test files remain in platform runs by default. Cases added to an excluded file follow its existing policy until review reclassifies it. See the [coverage map](pr-test-coverage.md).
+[PR #36](https://github.com/Dytschgo/imnota/pull/36) mapped all tests and retained the full suite in Linux quality. At introduction, each package job repeated the 37 unexcluded application test files and all script tests. The 41 exact renderer exclusions were reviewed for simulated or platform-independent behavior; new or unlisted test files remain in platform runs by default. Cases added to an excluded file follow its existing policy until review reclassifies it. See the [coverage map](pr-test-coverage.md).
 
 In one successful PR-run comparison ([before](https://github.com/Dytschgo/imnota/actions/runs/34276483712), [after](https://github.com/Dytschgo/imnota/actions/runs/34277727340)), the package test step fell from 82s to 36s on Windows, 85s to 52s on macOS, and 42s to 20s on Linux. All native, visual, security, and quality checks passed. Workflow-level queue delay was zero at API timestamp resolution in both runs; runner scheduling and total job times vary. No test cases were deleted and release gates were unchanged.
 
@@ -68,8 +74,8 @@ These are candidates for focused investigation, not prerequisites for releasing 
 The September 22 memory/data-loss audit identified three concrete stability follow-ups beyond the measured image-memory changes:
 
 - **Bound autosave postponement.** Active screenshot edits and Markdown text blocks schedule a checkpoint after at most 1.2 seconds of continued editing, with the existing debounce for quiet edits. Drawing and project metadata scheduling remain separate follow-ups if evidence warrants a change.
-- **Make import interruption recoverable.** `importOne` copies the original and sidecars before updating project metadata, without one transaction. Main-process interruption can leave files present but unlisted. Journal import and test interruption at each boundary before considering any orphan-file recovery UI. Never automatically remove unlisted files.
-- **Check source size before decoding.** Thumbnail and image loading still decode original files natively. A bounded preview/cache does not protect against a single oversized compressed image. Validate supported-format dimensions before native allocation, preserving originals and reporting an actionable limit; cover malformed headers and supported OS decoders.
+- **Make import interruption recoverable.** Import uses the capture save journal in the current working tree, pending independent review. An interrupted import rolls back or is offered for recovery when the project opens. **Duplicate** still copies files before updating metadata without a journal. Never automatically remove unlisted files.
+- **Check source size before decoding.** In the current working tree, pending independent review, import, thumbnails and image loading read PNG, JPEG and WebP dimensions first and refuse more than 268,435,456 pixels, Chromium's canvas limit. Unrecognised headers still go to the decoder. Clipboard images arrive already decoded and are not covered.
 
 These are follow-up proposals, not demonstrated causes of the reported user's loss. Ordinary screenshot-save transactions do not remove original images; renderer memory exhaustion can interrupt unsaved edits, while already admitted native saves may finish.
 
@@ -146,7 +152,7 @@ Not recommended, based on measurements:
 
 - `isolate: false` leaks state between files.
 - `pool: 'threads'` breaks the Windows exclusive-handle test.
-- Disabling fsync saves only about 5 s and weakens durability coverage.
+- Disabling fsync on Windows or Linux saves only about 5 s and weakens durability coverage. macOS is different: see [local macOS runs](development.md#disk-flushes-in-local-macos-runs).
 - Keep the 100-screenshot transaction test; it covers a large-workload correctness case.
 
 ### Phase 3: Application runtime
@@ -249,6 +255,9 @@ Deferred, each with its own gate:
 - Apple Silicon-only packaging, part 2: only after a bridge release (#328) has been published and confirmed (see [release readiness](release-readiness.md)).
 - Thumbnails outside the snapshot (Phase 3, item 5): needs a short design first.
 - Recovery helper unification (Phase 4, item 5): waits for approval of the [recovery unification design](recovery-unification-design.md).
+
+Completed after the audit
+
 - WebP artwork conversion, completed in [PR #350](https://github.com/Dytschgo/imnota/pull/350): eight backdrops and the three large 0.4.0 What's New illustrations use lossless WebP; smaller screenshots remain PNGs. Asset bytes fall from 17,372,801 to 12,693,530 (4,679,271 bytes, 26.9%). Both artwork documents retain original provenance and add source/derived SHA-256 pairs, dimensions and encoder settings. Pillow and the application's Electron 45.3.2 / Chromium 156 decoder both produce identical RGBA pixels for all 11 source/derived pairs; independent review confirmed the pixels, hashes and references with no findings. Windows lint/typecheck, 18 focused tests and the full suite passed (2,901 application and 345 script tests; 7 and 21 skipped). Both clean Windows builds and native walkthroughs passed (39 assertion groups). Same-machine comparison against main passed 13/14 approved captures, including both backdrop views; four generic-backdrop settings captures are byte-identical. The remaining onboarding-intro mismatch is a roughly one-pixel content shift in an unchanged screen. Local comparison against committed CI baselines fails 8/14 captures on main and 9/14 on this branch, including that additional onboarding mismatch. All required platform and security gates passed on combined head `33770e9`, including all 14 unchanged Windows visual baselines, before merge as `4a56f38`. The merged tree is identical to that tested head. The combined Windows suite also passed 2,903 application and 345 script tests, followed by build and all 39 native assertion groups. No baseline or tolerance was updated.
 - Markdown preview dependencies, completed in [PR #349](https://github.com/Dytschgo/imnota/pull/349): `TextBlockEditor` imports its parser/sanitizer only when Preview opens. Editing remains immediate; a failed preview leaves Edit available and preserves the controlled note. The original parsing and sanitization policy is unchanged. Two clean Windows `corepack pnpm build` runs on the same checkout measured the static startup module closure (HTML module entries/preloads plus recursive static imports): 1,014,075 → 943,254 bytes, or 309,478 → 284,878 bytes with each chunk gzipped separately. `main` fell from 407,087 to 336,266 bytes. Neither `marked` nor DOMPurify remains in that closure; the deferred preview and sanitizer chunks are 40,075 and 30,463 bytes. These are bundle measurements, not a measured startup-time improvement. Five focused editor tests, lint/typecheck, the full Windows suite (2,903 application and 345 script tests; 7 and 21 skipped), build and native smoke (38 assertion groups, including Markdown preview) passed. Independent source review found no standards/spec issues. All required platform and security gates passed on final head `916cada` before merge as `8b47a10`; the merged tree is identical to that tested head.
 

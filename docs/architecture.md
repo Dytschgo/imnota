@@ -38,6 +38,8 @@ Failed content-save journals are not hidden merely because their metadata baseli
 
 Export is scoped to the current collection. The renderer captures one immutable prompt input snapshot, including the saved content revisions and export preferences, before planning. A versioned in-memory fingerprint identifies that exact input when deciding whether finalized files can be reused. Snapshot capture is separate from the renderer pipeline that plans, renders, settles actual encoded-size splits and validates source revisions. The main process writes a fresh timestamped `.png` + `.md` set into that collection's `exports` directory.
 
+A visible, saved collection can prepare bounded PNGs in memory during idle time. Opening Bundles can start preparation sooner. Copy validates the saved input and can join that work. Closing cancels unfinished preparation and avoids scheduling another read for the same unchanged collection. Idle work never writes export files or uses the clipboard.
+
 Prompt PNGs use a neutral white background and export-only contrast correction. Source screenshots and saved annotation colors are never rewritten. Excluded screenshots are absent from PNGs but retained as explicit Markdown exclusions with their original export-time Picture numbers.
 
 The clipboard bridge can write Markdown and an image representation together. This confirms only that Imnota prepared clipboard formats. The receiving application decides which formats to accept, so separate text, image and file/folder fallbacks remain part of the product contract.

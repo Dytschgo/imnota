@@ -40,6 +40,7 @@ Use existing commands rather than inventing duplicate check runners:
 
 - Format touched files: `corepack pnpm exec prettier --check <files>`; use `--write` on those files when fixing formatting. `corepack pnpm format` formats the entire repository.
 - Static checks: `corepack pnpm lint` and `corepack pnpm typecheck`.
+- During local edits, start with `corepack pnpm test:quick` for nearby tests, then `corepack pnpm test:changed` for related tests across imports. Both discover staged, unstaged and untracked files. In a tree with unrelated work, pass the files you changed. For a single app journey, pass its `src/renderer/App.<feature>.test.tsx` file. Use `--list` to inspect the plan or `--since main` to include branch commits. [Selection limits](docs/development.md#testing-local-changes) apply. Keep the full pre-merge checks above.
 - Tests: `corepack pnpm exec vitest run <test-files>` for targeted application tests, `node --test <script-tests>` for script tests, and `corepack pnpm test` for the full application/script suite.
 - Build and walkthrough: `corepack pnpm build`, then `corepack pnpm smoke`; use the existing platform verification scripts for packaged applications.
 - Sharing changes: run the relevant service tests, `corepack pnpm typecheck:share-service` and `corepack pnpm test:share-contract` with the service dependencies installed.

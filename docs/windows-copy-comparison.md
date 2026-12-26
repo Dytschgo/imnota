@@ -23,11 +23,11 @@ Use this sheet to verify the Windows copy format that feels best in your apps. C
 
 Keep chat messages as drafts. You do not need to send anything to compare the pasted text, image preview, or attachments.
 
-After choosing a favorite, repeat that option with a disposable project called **Copy comparison**, one harmless screenshot, an annotation, and the same explanation. This checks the normal **Copy Bundle** flow as well as the guide.
+After choosing a favorite, repeat that option with a disposable project called **Copy comparison**, one harmless screenshot, an annotation, and the same explanation. This checks the normal **Bundles** flow as well as the guide.
 
 ## Try each copy variant
 
-Open **Copy Bundle**, then use the copy choices on the image bundle. The interactive guide offers the same choices on its copy step if you prefer a disposable sample.
+Open **Bundles**, then use the copy choices on the image bundle. The interactive guide offers the same choices on its copy step if you prefer a disposable sample.
 
 | Option                                   | What it puts on the clipboard                                       | What to compare                                                 |
 | ---------------------------------------- | ------------------------------------------------------------------- | --------------------------------------------------------------- |
