@@ -773,7 +773,10 @@ test('fully validates, bounds, and re-encodes PNGs before private storage', asyn
         images: [{ filename: name, dataBase64: data.toString('base64') }],
       })
       .expect(400)
-      .expect(({ body }) => assert.equal(body.error.code, 'invalid_request'));
+      .expect(({ body }) => {
+        assert.equal(body.error.code, 'invalid_request');
+        if (name === 'oversized-area.png') assert.match(body.error.message, /pixel area must not exceed/);
+      });
   }
 
   const privateText = Buffer.from('Comment\0C:\\Users\\Dylan\\private-project', 'latin1');
@@ -933,7 +936,11 @@ test('startup reconciliation removes crash artifacts and reservations while pres
   assert.ok(before.body.storageBytes > before.body.recordedBytes);
   assert.equal(before.body.reservedBytes, 4096);
 
-  const result = await reconcileArtifacts({ db: instance.db, config: instance.config, aggressive: true });
+  const result = await reconcileArtifacts({
+    db: instance.db,
+    config: instance.config,
+    now: Date.now() + instance.config.cleanupGraceMs + 1_000,
+  });
   assert.ok(result.deletedDirectories >= 2);
   assert.equal(result.deletedReservations, 1);
   assert.equal(fs.existsSync(path.join(instance.config.uploadsDir, active.body.id)), true);
@@ -1113,8 +1120,8 @@ test('rejects expired pairing, unsafe names, non-PNG data, oversized content and
   const instance = await fixture({
     pairingTtlMs: 1_000,
     maxMarkdownBytes: 8,
-    maxBundleBytes: 64,
-    maxImageBytes: 48,
+    maxBundleBytes: 128,
+    maxImageBytes: 128,
   });
   t.after(() => instance.destroy());
   const expiredToken = await pair(instance);
@@ -1149,6 +1156,8 @@ test('rejects expired pairing, unsafe names, non-PNG data, oversized content and
       .set('Authorization', `Bearer ${token}`)
       .send(body);
     assert.ok([400, 413].includes(response.status), response.text);
+    if (body.title === 'Unsafe')
+      assert.match(response.body.error.message, /safe \.png filename without a path/);
   }
   await instance.api.get('/s/sequential-id').expect(404);
   await instance.api.get('/s/not-a-token/assets/%2e%2e%2fshares.sqlite').expect(404);
@@ -1284,4 +1293,23 @@ test('every service HTML entry uses byte-versioned assets while private pages re
       assert.equal(asset.text, bytes.toString('utf8'));
     }
   }
+});
+
+test('split shares keep original bundle numbers without a misleading local total', async (t) => {
+  const instance = await fixture();
+  t.after(() => instance.destroy());
+  const created = await share(instance, {
+    images: [],
+    includeArchive: false,
+    bundles: [
+      { bundleNumber: 21, markdown: 'Part 21', imageFilename: null },
+      { bundleNumber: 22, markdown: 'Part 22', imageFilename: null },
+    ],
+  });
+  assert.equal(created.status, 201, created.text);
+  const token = created.body.url.split('/').at(-1);
+  const page = await instance.api.get(`/s/${token}`).expect(200);
+  assert.match(page.text, /<h2>Bundle 21<\/h2>/);
+  assert.match(page.text, /<h2>Bundle 22<\/h2>/);
+  assert.doesNotMatch(page.text, /Bundle 21 <span>of 2/);
 });

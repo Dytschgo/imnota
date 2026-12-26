@@ -52,6 +52,7 @@ export function mountOwnerConsole(root = document) {
     if (generation !== undefined && !isCurrent(generation)) return;
     dashboard.setAttribute('aria-busy', String(busy));
     refreshButton.disabled = busy;
+    loadMore.disabled = busy;
     if (label) refreshedAt.textContent = label;
   }
 
@@ -72,8 +73,9 @@ export function mountOwnerConsole(root = document) {
   function duration(value) {
     const minutes = Math.round(value / 60_000);
     if (minutes < 60) return `${minutes} min`;
-    if (minutes < 24 * 60) return `${Math.round(minutes / 60)} hours`;
-    return `${Math.round(minutes / (24 * 60))} days`;
+    const count = Math.round(minutes / (minutes < 24 * 60 ? 60 : 24 * 60));
+    const unit = minutes < 24 * 60 ? 'hour' : 'day';
+    return `${count} ${unit}${count === 1 ? '' : 's'}`;
   }
 
   function date(value) {
@@ -213,7 +215,7 @@ export function mountOwnerConsole(root = document) {
   function renderOverviewUnavailable(message) {
     const status = root.querySelector('[data-overview-status]');
     status.replaceChildren(
-      el('div', 'status-rail'),
+      el('div', 'status-rail is-warning'),
       el('div', 'service-state is-warning', 'Service data unavailable'),
       el('p', 'service-copy', `Storage usage could not be refreshed: ${message}`),
     );
@@ -478,7 +480,7 @@ export function mountOwnerConsole(root = document) {
   }
 
   async function loadMoreShares() {
-    if (!nextCursor || signingOut) return;
+    if (!nextCursor || signingOut || refreshButton.disabled) return;
     const generation = beginRequest();
     const operation = ++loadMoreOperation;
     dashboardError.textContent = '';
