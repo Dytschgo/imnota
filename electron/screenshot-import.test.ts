@@ -15,12 +15,12 @@ import {
 } from './screenshot-transactions.js';
 import { importScreenshot } from './screenshot-import.js';
 
-const { createFromPath } = vi.hoisted(() => ({ createFromPath: vi.fn() }));
-vi.mock('electron', () => ({ nativeImage: { createFromPath } }));
+const { createFromBuffer } = vi.hoisted(() => ({ createFromBuffer: vi.fn() }));
+vi.mock('electron', () => ({ nativeImage: { createFromBuffer } }));
 
 const roots: string[] = [];
 beforeEach(() =>
-  createFromPath
+  createFromBuffer
     .mockReset()
     .mockReturnValue({ isEmpty: () => false, getSize: () => ({ width: 2, height: 3 }) }),
 );
@@ -176,7 +176,7 @@ it('refuses an oversized image before the native decoder runs', async () => {
   await expect(importScreenshot(host, projectPath, source)).rejects.toThrow(
     'picked.png is 100000 × 100000 pixels',
   );
-  expect(createFromPath).not.toHaveBeenCalled();
+  expect(createFromBuffer).not.toHaveBeenCalled();
   await fs.writeFile(source, 'picked image');
   expect(await expectConsistent('refused')).toBe(0);
 });

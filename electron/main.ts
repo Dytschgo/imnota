@@ -114,7 +114,7 @@ import { registerPromptExportIpc } from './ipc-prompt-export.js';
 import { registerPreferenceIpc } from './ipc-preferences.js';
 import { registerSystemIpc } from './ipc-system.js';
 import { registerContentIpc } from './ipc-content.js';
-import { assertDecodableImageFile } from './image-dimensions.js';
+import { annotationImageSize, decodeImageFile } from './decode-image-file.js';
 import { importScreenshot } from './screenshot-import.js';
 import { registerScreenshotIpc } from './ipc-screenshots.js';
 import { registerProjectIpc } from './ipc-projects.js';
@@ -691,8 +691,7 @@ function imageType(filename: string): string {
 }
 
 const thumbnailCache = new ThumbnailCache(async (filePath) => {
-  await assertDecodableImageFile(filePath, 'This image');
-  const image = nativeImage.createFromPath(filePath);
+  const { image } = await decodeImageFile(filePath, 'This image');
   if (image.isEmpty()) throw new Error('The image preview could not be loaded.');
   return image.resize({ ...thumbnailSize(image.getSize()), quality: 'good' }).toDataURL();
 });
@@ -972,15 +971,13 @@ async function loadImage(projectPath: string, screenshot: ScreenshotRecord): Pro
   const filePath = screenshotPath(projectPath, screenshot);
   await assertNoLinks(filePath);
   if (!isWithin(projectPath, filePath)) throw new Error('Image path is outside the project.');
-  await assertDecodableImageFile(filePath, screenshot.originalFilename);
-  const image = nativeImage.createFromPath(filePath);
+  const { image, bytes } = await decodeImageFile(filePath, screenshot.originalFilename);
   if (image.isEmpty()) throw new Error('The screenshot could not be loaded.');
-  const buffer = await fs.readFile(filePath);
+  const recorded = { width: screenshot.originalWidth, height: screenshot.originalHeight };
   return {
     filename: screenshot.storedFilename,
-    dataUrl: `data:${imageType(screenshot.storedFilename)};base64,${buffer.toString('base64')}`,
-    width: image.getSize().width,
-    height: image.getSize().height,
+    dataUrl: `data:${imageType(screenshot.storedFilename)};base64,${bytes.toString('base64')}`,
+    ...annotationImageSize(screenshot.storedFilename, recorded, image.getSize()),
   };
 }
 

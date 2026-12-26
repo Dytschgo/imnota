@@ -18,7 +18,9 @@ import { importTransactions } from '../src/test/import-transactions.js';
 vi.mock('electron', () => ({
   app: {},
   shell: {},
-  nativeImage: { createFromPath: () => ({ isEmpty: () => false, getSize: () => ({ width: 1, height: 1 }) }) },
+  nativeImage: {
+    createFromBuffer: () => ({ isEmpty: () => false, getSize: () => ({ width: 1, height: 1 }) }),
+  },
 }));
 vi.mock('./native-clipboard.js', () => ({ nativeClipboard: {} }));
 
