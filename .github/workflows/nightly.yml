@@ -288,7 +288,7 @@ jobs:
       - name: Validate nightly manifests and assets
         run: node scripts/stage-release-assets.mjs release-assets '${{ needs.guard.outputs.version }}' nightly nightly
       - name: Create draft prerelease with verified assets
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           tag_name: ${{ needs.guard.outputs.tag }}
           target_commitish: ${{ needs.guard.outputs.sha }}
@@ -299,7 +299,7 @@ jobs:
           files: release-assets/*
           fail_on_unmatched_files: true
       - name: Publish the verified prerelease
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           tag_name: ${{ needs.guard.outputs.tag }}
           target_commitish: ${{ needs.guard.outputs.sha }}
