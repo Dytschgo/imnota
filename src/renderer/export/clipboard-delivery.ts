@@ -1,5 +1,6 @@
 import type { ClipboardFormatsReport, WindowsCopyVariantId } from '../../shared/workflow-bridge';
-import type { PromptDeliveryOutcome } from './PromptBundleCard';
+import { detectShortcutPlatform } from '../../shared/shortcuts';
+import type { PromptDeliveryOutcome, BundleDeliveryOutcome } from './PromptBundleCard';
 
 export interface CombinedDeliveryDescription {
   outcome?: PromptDeliveryOutcome;
@@ -77,6 +78,24 @@ export function describeCopyDelivery(
   return {
     warning: `${confirmed} ${missingRichGuidance(placed)}`,
   };
+}
+
+// The onboarding comparison explains even a successful pasteboard write.
+// In the bundle dialog only an incomplete result needs recovery actions.
+export function describeBundleDelivery(
+  variant: WindowsCopyVariantId,
+  placed: ClipboardFormatsReport | undefined,
+  hasImage: boolean,
+  platform = detectShortcutPlatform(),
+): { outcome?: BundleDeliveryOutcome; warning?: string } {
+  if (hasImage && placed?.files) {
+    if (variant === 'files') return { outcome: 'files' };
+    if (variant === 'files-rich' && placed.text) {
+      if (platform === 'mac') return { outcome: 'files-text' };
+      if (placed.html && placed.image) return { outcome: 'files-rich' };
+    }
+  }
+  return describeCopyDelivery(variant, placed, hasImage);
 }
 
 export function describeCopyMessage(variant: WindowsCopyVariantId, placed: ClipboardFormatsReport): string {

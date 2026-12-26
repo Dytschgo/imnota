@@ -1,13 +1,10 @@
 import type { TextWidthMeasurer } from '../../shared/annotation-geometry';
-import { comparisonRole, comparisonSummary } from '../../shared/screenshot-comparison';
 import { EXPORT_SAFETY_MARGIN, expandedExportBounds } from '../../shared/crop';
 import {
   type MeasuredPromptScreenshot,
   type PromptBundle,
   type PromptBundlePlan,
   type PromptCollectionInput,
-  type PromptDrawingInput,
-  type PromptScreenshotInput,
 } from '../../shared/prompt-bundles';
 import type {
   PromptExportBundleGrant,
@@ -228,93 +225,6 @@ export function assertBundleRenderLimit(bundle: PromptBundle): void {
     width * height > HARD_BUNDLE_MAX_PIXELS
   )
     throw failure('render-limit', renderLimitMessage(bundle), true);
-}
-
-export function plainHeading(value: string, fallback: string): string {
-  return value.replace(/[\r\n]+/g, ' ').trim() || fallback;
-}
-
-export function normalizedMarkdown(value: string): string {
-  return value.replace(/\r\n?/g, '\n');
-}
-
-export function masterMarkdown(
-  plan: PromptBundlePlan,
-  input: PromptCollectionInput,
-  setName: string,
-): string {
-  const lines = [
-    `# ${plainHeading(plan.collectionName, 'Untitled collection')}`,
-    '',
-    `Export set: ${plainHeading(setName, 'Prompt export')}`,
-    '',
-  ];
-  const context = normalizedMarkdown(plan.overallContext);
-  if (context.trim()) lines.push('## Overall context', '', context, '');
-  if (input.comparison) {
-    const visuals = (input.items ?? input.screenshots)
-      .filter((item) => item.kind !== 'text')
-      .slice()
-      .sort((a, b) => a.position - b.position);
-    lines.push(comparisonSummary(input.comparison, visuals), '');
-  }
-  lines.push('## Prompt bundles', '');
-  for (const bundle of plan.bundles)
-    lines.push(
-      `- ${bundle.reference ?? `Bundle ${bundle.number}`}: ${bundle.pictureNumbers.map((number) => `Picture ${number}`).join(', ')}`,
-    );
-  lines.push('');
-  lines.push('## Collection content', '');
-  const ordered = (input.items ?? input.screenshots)
-    .map((item, sourceIndex) => ({ item, sourceIndex }))
-    .sort((left, right) => left.item.position - right.item.position || left.sourceIndex - right.sourceIndex);
-  const includedById = new Map(
-    plan.bundles.flatMap((bundle) =>
-      bundle.pictures.map((picture) => [picture.screenshotId, picture] as const),
-    ),
-  );
-  let visualNumber = 0;
-  for (const { item } of ordered) {
-    if (item.kind === 'text') {
-      if (item.includeInExport && item.markdown.trim()) lines.push(normalizedMarkdown(item.markdown), '');
-      else if (!item.includeInExport)
-        lines.push('A text block was intentionally excluded from this export.', '');
-      continue;
-    }
-    const pictureNumber = ++visualNumber;
-    const screenshot = item as PromptScreenshotInput | PromptDrawingInput;
-    const visualLabel = item.kind === 'drawing' ? 'Drawing' : 'Picture';
-    lines.push(
-      `### ${visualLabel} ${pictureNumber} — ${plainHeading(screenshot.title, screenshot.originalFilename)}`,
-      '',
-    );
-    if (item.kind === 'screenshot') {
-      const role = comparisonRole(input.comparison, item.id);
-      if (role) lines.push(`Comparison role: ${role}`, '');
-      const screenshotItem = item as PromptScreenshotInput;
-      lines.push(
-        `Priority for agent: ${screenshotItem.priority[0].toUpperCase()}${screenshotItem.priority.slice(1)}`,
-        '',
-      );
-      const description = normalizedMarkdown(screenshotItem.description);
-      if (description.trim()) lines.push(description, '');
-    }
-    if (!screenshot.includeInExport) {
-      lines.push(`${visualLabel} ${pictureNumber} was intentionally excluded from this export.`, '');
-      continue;
-    }
-    if (item.kind === 'drawing') {
-      const description = normalizedMarkdown(item.description ?? '');
-      if (description.trim()) lines.push(description, '');
-    }
-    const included = includedById.get(screenshot.id);
-    for (const note of included?.notes ?? [])
-      lines.push(`#### Picture ${pictureNumber} / Note ${note.number}`, '', note.text, '');
-    if (included?.marks.length)
-      lines.push(`#### Picture ${pictureNumber} / Marks`, '', ...included.marks, '');
-    if (included?.visibleText) lines.push('#### Visible text', '', included.visibleText, '');
-  }
-  return `${lines.join('\n').replace(/\n+$/g, '')}\n`;
 }
 
 export function cardsForPlan(

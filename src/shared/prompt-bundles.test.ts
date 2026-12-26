@@ -7,6 +7,7 @@ import {
   applyPromptBundleMarkdownIdentity,
   mapPromptTextNotes,
   planPromptBundles,
+  promptOverviewMarkdown,
   type PromptCollectionInput,
   type PromptScreenshotInput,
   type MeasuredPromptScreenshot,
@@ -137,13 +138,59 @@ describe('prompt bundle planning', () => {
     if (result.kind !== 'ready') return;
     expect(result.bundles).toHaveLength(2);
     expect(result.bundles.map((bundle) => bundle.pictureNumbers)).toEqual([[1], [3]]);
-    expect(
-      result.bundles.every((bundle) => bundle.markdown.includes('Picture 2 was intentionally excluded')),
-    ).toBe(true);
+    expect(result.bundles.every((bundle) => bundle.markdown.includes('Excluded: Picture 2'))).toBe(true);
     expect(result.bundles[1].markdown).toContain('Picture 3 / Note 1\n\nFirst note');
     expect(result.bundles[1].markdown).toContain('Picture 3 / Note 2\n\nSecond note');
-    expect(result.bundles[0].markdown).toContain('## Overall context');
-    expect(result.bundles[1].markdown).toContain('Shared collection context is included in Bundle 1.');
+    expect(result.bundles[0].markdown).toContain('## Context');
+    expect(result.bundles[1].markdown).toContain('See Bundle 1 for context.');
+  });
+
+  it('keeps excluded content out of both files and groups omissions by original number', () => {
+    const input = collection([]);
+    input.items = [
+      screenshot('one', 0, { description: 'Check this.' }),
+      {
+        kind: 'drawing',
+        id: 'draft',
+        title: 'PRIVATE DRAFT',
+        description: 'Hidden sketch',
+        originalFilename: 'draft.png',
+        sourceFilename: 'draft.json',
+        position: 1,
+        contentRevision: 'd',
+        includeInExport: false,
+        nativeWidth: 20,
+        nativeHeight: 20,
+      },
+      screenshot('hidden', 2, { includeInExport: false, description: 'Private address' }),
+      ...[3, 4].map((position) => ({
+        kind: 'text' as const,
+        id: 'text-' + position,
+        position,
+        includeInExport: false,
+        markdown: 'Internal note',
+        contentRevision: 't',
+      })),
+      screenshot('last', 5, { visibleText: 'Place order' }),
+    ];
+    const result = planPromptBundles(input, [rendered('one'), rendered('last')], {
+      breakBeforeScreenshotIds: new Set(['last']),
+    });
+    if (result.kind !== 'ready') throw Error('Missing plan');
+    const plan = applyPromptBundleMarkdownIdentity(result, { setName: 'Review - 260907-184205' });
+    const overview = promptOverviewMarkdown(plan, 'Review - 260907-184205');
+    expect(plan.bundles).toHaveLength(2);
+    for (const markdown of [overview, ...plan.bundles.map((b) => b.markdown)]) {
+      expect(markdown.match(/^Excluded: .*$/gm)).toEqual(['Excluded: Drawing 2, Picture 3, 2 text blocks']);
+      expect(markdown).not.toMatch(
+        /PRIVATE|Hidden sketch|hidden title|Private address|Internal note|draft\.png/,
+      );
+    }
+    expect(overview).toContain('#### Visible text\n\nPlace order');
+    expect(overview.match(/Preserve the existing checkout flow\./g)).toHaveLength(1);
+    expect(overview).toMatch(
+      /Review - 260907-184205 - 01[\s\S]*Picture 1 — one title[\s\S]*Check this\.[\s\S]*Review - 260907-184205 - 02[\s\S]*Picture 4 — last title/,
+    );
   });
 
   it('splits at native dimensions and never silently resizes', () => {
@@ -205,6 +252,8 @@ describe('prompt bundle planning', () => {
       'Bundle reference: Checkout Collection - 260907-184205 - 01',
     );
     expect(stamped.bundles[0].markdown).toContain('Source size: 100×100');
+    expect(stamped.bundles[0].markdown).not.toMatch(/Export set:|Bundle 1 of 1|Excluded:/);
+    expect(stamped.bundles[0].markdown.match(/260907-184205/g)).toHaveLength(1);
   });
 
   it('includes source pixel size from native dimensions, not composed layout size', () => {
@@ -219,10 +268,10 @@ describe('prompt bundle planning', () => {
     expect(result.kind).toBe('ready');
     if (result.kind !== 'ready') return;
     expect(result.bundles[0].markdown).toContain(
-      '## Picture 1 — captured title\n\nPriority for agent: Medium\n\nSource size: 1920×1080',
+      '## Picture 1 — captured title\n\nPriority: Medium · Source size: 1920×1080',
     );
     expect(result.bundles[0].markdown).toContain(
-      '## Picture 2 — imported title\n\nPriority for agent: Medium\n\nSource size: 800×600',
+      '## Picture 2 — imported title\n\nPriority: Medium · Source size: 800×600',
     );
     expect(result.bundles[0].markdown).not.toContain('Source size: 3840×2160');
     expect(result.bundles[0].markdown).not.toContain('Source size: 1600×1200');
@@ -264,6 +313,27 @@ describe('prompt bundle planning', () => {
     expect(result.bundles[0].markdown).toContain('Context:\n\n    setup()');
     expect(result.bundles[0].markdown).toContain('Description:\n\n    code()');
     expect(result.bundles[0].markdown).toContain('### Picture 1 / Note 1\n\n    noteCode()');
+  });
+
+  it('separates plain opening instructions from context only when needed', () => {
+    const input = collection([]);
+    input.items = ['', 'Check the total.'].map((markdown, position) => ({
+      kind: 'text',
+      id: String(position),
+      position,
+      includeInExport: true,
+      markdown,
+      contentRevision: 'rev',
+    }));
+    for (const overallContext of ['Desktop checkout', '']) {
+      const plan = planPromptBundles({ ...input, overallContext }, []);
+      if (plan.kind !== 'ready') throw Error('Missing plan');
+      for (const markdown of [plan.bundles[0].markdown, promptOverviewMarkdown(plan, 'Checkout')]) {
+        if (overallContext)
+          expect(markdown).toContain('## Context\n\nDesktop checkout\n\n## Content\n\nCheck the total.');
+        else expect(markdown).not.toMatch(/^## (Context|Content)$/m);
+      }
+    }
   });
 
   it('keeps mixed content interleaved, numbers only visuals, and supports text-only bundles', () => {
@@ -311,14 +381,19 @@ describe('prompt bundle planning', () => {
     expect(mixed.bundles[0].markdown).toContain('Queue sits in front of the workers.');
     expect(mixed.bundles[0].markdown).toContain('## User heading');
     expect(mixed.bundles[0].markdown).not.toContain('## Text');
-    expect(mixed.bundles[0].markdown).toContain('Picture 3 was intentionally excluded');
-    expect(mixed.bundles[0].markdown).toContain('A text block was intentionally excluded');
+    const overview = promptOverviewMarkdown(mixed, 'Checkout');
+    expect(overview).toMatch(/Start with this\.[\s\S]*## Picture 1[\s\S]*## Drawing 2/);
+    expect(overview).toContain('Queue sits in front of the workers.');
+    expect(overview).not.toContain('## Prompt bundles');
+    expect(mixed.bundles[0].markdown).toContain('Excluded: Picture 3, 1 text block');
 
     const textOnly = planPromptBundles({ ...collection([]), items: [input.items![0]] }, []);
     expect(textOnly).toMatchObject({ kind: 'ready' });
     if (textOnly.kind === 'ready') {
       expect(textOnly.bundles[0]).toMatchObject({ pictureNumbers: [], layout: { width: 0, height: 0 } });
       expect(textOnly.bundles[0].markdown).toContain('Start with this.');
+      expect(promptOverviewMarkdown(textOnly, 'Notes')).toContain('Start with this.');
+      expect(promptOverviewMarkdown(textOnly, 'Notes')).not.toContain('## Content');
     }
 
     const drawingOnly = planPromptBundles(
@@ -394,7 +469,7 @@ describe('prompt bundle planning', () => {
         '- text `t1` note 1 at 10.0%,20.0% 20.0%×4.0%',
       ].join('\n'),
     );
-    expect(result.bundles[0].markdown).toContain('Picture 3 was intentionally excluded');
+    expect(result.bundles[0].markdown).toContain('Excluded: Picture 3');
     expect(result.bundles[0].markdown).not.toContain('### Picture 3 / Marks');
     expect(result.bundles[0].markdown).not.toContain('### Picture 1 / Marks');
 

@@ -61,7 +61,10 @@ it('sends plan and artifact freshness identity with the primary action', () => {
   });
   expect(screen.getByRole('heading', { name: 'Bundle 2' })).toBeInTheDocument();
   expect(screen.getByText('Pictures 3, 4')).toBeInTheDocument();
-  expect(screen.getByText('2.0 MB estimated')).toBeInTheDocument();
+  expect(screen.getByText('2.0 MB estimated')).not.toBeVisible();
+  fireEvent.click(screen.getByText('Pictures 3, 4'));
+  expect(screen.getByText('2.0 MB estimated')).toBeVisible();
+  expect(screen.getByText('1952 × 2300')).toBeVisible();
 });
 
 it('uses the saved Windows function for the primary action and keeps every variant in its dropdown', () => {
@@ -86,7 +89,7 @@ it('uses the saved Windows function for the primary action and keeps every varia
 
   fireEvent.click(screen.getByRole('button', { name: 'Copy options' }));
   expect(screen.getByText('Default copy format')).toBeVisible();
-  expect(screen.getByText('Changes the main button')).toBeVisible();
+  expect(screen.queryByText('Changes the main button')).not.toBeInTheDocument();
   expect(screen.getByRole('separator')).toBeVisible();
   const enabledItems = screen.getAllByRole('menuitem').filter((item) => !item.hasAttribute('disabled'));
   expect(enabledItems[0]).toHaveFocus();
@@ -353,14 +356,14 @@ it('uses a native top-layer popover inside the dialog and keeps it within the vi
   const menu = screen.getByRole('menu', { name: 'Bundle 2 options' });
   expect(dialog).toContainElement(menu);
   expect(menu).toHaveAttribute('popover', 'manual');
-  await waitFor(() => expect(menu).toHaveStyle({ left: '136px', top: '26px' }));
+  await waitFor(() => expect(menu).toHaveStyle({ left: '100px', top: '26px' }));
   expect(menu).toHaveClass('prompt-bundle-options-menu');
   expect(showPopover).toHaveBeenCalledOnce();
   expect(order.indexOf('show')).toBeLessThan(order.indexOf('measure'));
 
   triggerTop = 28;
   fireEvent.scroll(dialog);
-  await waitFor(() => expect(menu).toHaveStyle({ top: '20px' }));
+  await waitFor(() => expect(menu).toHaveStyle({ left: '140px', top: '66px', maxHeight: '106px' }));
 
   fireEvent.keyDown(menu, { key: 'Escape' });
   await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
@@ -490,11 +493,25 @@ it('keeps a healthy clipboard bundle to one action and its menu, without inline 
   expect(screen.queryByRole('button', { name: /markdown only/i })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /^open files$/i })).not.toBeInTheDocument();
   expect(screen.getByText('Pictures 3, 4')).toBeInTheDocument();
-  expect(screen.getByText('2 text')).toBeInTheDocument();
+  expect(screen.getByText('2 text blocks')).toBeVisible();
   expect(screen.queryByText(/excluded/)).not.toBeInTheDocument();
   expect(screen.getByText('1952 × 2300')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Copy options' }));
   expect(screen.getByRole('menuitem', { name: 'Open files' })).toBeEnabled();
+});
+
+it('keeps gaps in the picture range and exposes filenames on demand', () => {
+  render(
+    <PromptBundleCard
+      bundle={model({ pictureNumbers: [1, 2, 3, 5, 7, 8, 9], filenames: ['Review.md', 'Review.png'] })}
+      onCopyFresh={vi.fn()}
+      onPrepareFreshFiles={vi.fn()}
+    />,
+  );
+  expect(screen.getByText('Review.md')).not.toBeVisible();
+  fireEvent.click(screen.getByText('Pictures 1–3, 5, 7–9'));
+  expect(screen.getByText('Review.md')).toBeVisible();
+  expect(screen.getByText('Review.png')).toBeVisible();
 });
 
 it('separates the saved export, the last Open action and the last copy', () => {

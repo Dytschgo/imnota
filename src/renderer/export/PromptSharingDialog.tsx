@@ -8,7 +8,7 @@ import {
   type PromptBundleActionRequest,
   type PromptBundleCardModel,
 } from './PromptBundleCard';
-import type { PromptBundleControllerError } from './prompt-export-controller-core';
+import type { PromptBundleControllerError, SavedHandoffReceipt } from './prompt-export-controller-core';
 import './prompt-bundles.css';
 
 export interface PromptSharingDialogProps {
@@ -42,8 +42,7 @@ export interface PromptSharingDialogProps {
   onRetry?(): void | Promise<void>;
   onRetryCleanup?(): void | Promise<void>;
   onShareHosted?(): void | Promise<void>;
-  savedHandoffLabel?: string;
-  onSavedAgentHandoff?(): void | Promise<void>;
+  savedHandoff?: SavedHandoffReceipt;
   onAgentHandoff?(request: PromptBundleActionRequest): void | Promise<void>;
 }
 
@@ -53,8 +52,9 @@ function collectionSummary(bundles: readonly PromptBundleCardModel[]): string {
     0,
   );
   const items = included === 1 ? '1 item' : `${included} items`;
-  const parts = bundles.length === 1 ? '1 bundle' : `${bundles.length} bundles`;
-  return `${items} in ${parts} · ${bundles[0].excludedCount} excluded`;
+  const scope = bundles.length === 1 ? items : `${items} in ${bundles.length} bundles`;
+  const excluded = bundles[0].excludedCount;
+  return excluded ? `${scope} · ${excluded} excluded` : scope;
 }
 
 function progressLabel(progress: PromptBundleProgress): string {
@@ -103,13 +103,24 @@ export function PromptSharingDialog({
   onRebuild,
   onRetry,
   onShareHosted,
-  savedHandoffLabel,
-  onSavedAgentHandoff,
+  savedHandoff,
   onAgentHandoff,
 }: PromptSharingDialogProps) {
   const busy = progress
     ? ['checking', 'planning', 'rendering', 'writing', 'copying'].includes(progress.phase)
     : false;
+  const saved = savedHandoff?.selection;
+  const singleHandoff =
+    bundles.length === 1 &&
+    saved?.artifactSessionId &&
+    saved.artifactSessionId === bundles[0].artifactSessionId &&
+    saved.bundleNumber === bundles[0].bundleNumber &&
+    saved.planId === bundles[0].planId;
+  const summary =
+    bundles.length && !error && (!progress || progress.phase === 'complete')
+      ? collectionSummary(bundles)
+      : undefined;
+  const privacy = onShareHosted && bundles.length ? 'Copy doesn’t upload files.' : undefined;
   // Splitting can advance progress before the replacement cards arrive. Their
   // numbers no longer identify the same content, so show continuation on the last
   // row and explain it in the status rather than implying an exact bundle match.
@@ -127,6 +138,10 @@ export function PromptSharingDialog({
     : undefined;
   // bundleNumber is the item being processed, not completed work, and rendering can
   // split the plan again before writing starts, so it is not shown as a percentage.
+  const hasCardResult =
+    progress?.phase === 'complete' &&
+    !progress.message &&
+    bundles.some((card) => card.bundleNumber === progress.bundleNumber && (card.outcome || card.warning));
   const progressValue = progress?.phase === 'complete' ? 100 : undefined;
   const showProgressBar =
     progress && ['planning', 'rendering', 'writing', 'complete'].includes(progress.phase);
@@ -144,18 +159,14 @@ export function PromptSharingDialog({
     ? 'busy'
     : error || progress?.phase === 'error'
       ? 'error'
-      : progress?.phase === 'complete'
+      : progress?.phase === 'complete' && !hasCardResult
         ? 'complete'
         : 'idle';
   return (
     <Modal
       hidden={hidden}
       title="Share bundles"
-      description={
-        bundles.length && !error && (!progress || progress.phase === 'complete')
-          ? collectionSummary(bundles)
-          : 'Copy a bundle to your clipboard, or pick a single format from its menu.'
-      }
+      description={[summary, privacy].filter(Boolean).join(' · ')}
       onClose={onClose}
       closeTestId="prompt-sharing-close"
     >
@@ -163,13 +174,13 @@ export function PromptSharingDialog({
         <div className="prompt-sharing-hairline" data-tone={hairlineTone} aria-hidden="true">
           <span />
         </div>
-        {progress && !(error && progress.phase === 'error') && (
+        {progress && !hasCardResult && !(error && progress.phase === 'error') && (
           <div className={`prompt-sharing-progress prompt-sharing-progress-${progress.phase}`} role="status">
             <div>
               <span>{progressLabel(progress)}</span>
               {progressValue !== undefined && <strong>{progressValue}%</strong>}
             </div>
-            {updatingRows && <p>Updating bundle rows; activity is shown on the last row.</p>}
+            {updatingRows && <p>Updating bundles…</p>}
             {showProgressBar && (
               <progress value={progressValue} max={100} aria-label="Prompt export progress" />
             )}
@@ -221,17 +232,12 @@ export function PromptSharingDialog({
             <span>{preferenceError}</span>
           </div>
         )}
-        {!bundles.length && busy ? (
-          <p className="prompt-sharing-empty">Reading the saved collection and preparing prompt cards…</p>
-        ) : !bundles.length && error ? null : !bundles.length ? (
+        {!bundles.length && (busy || error) ? null : !bundles.length ? (
           <div className="prompt-sharing-empty">
             <AlertTriangle size={20} aria-hidden="true" />
             <div>
               <h3>Nothing to export yet</h3>
-              <p>
-                {noContentMessage ??
-                  'Include a picture, text note or drawing in this collection before preparing bundles.'}
-              </p>
+              <p>{noContentMessage ?? 'Include a picture, text block or drawing.'}</p>
             </div>
           </div>
         ) : (
@@ -257,33 +263,31 @@ export function PromptSharingDialog({
                 onCopyPaths={onCopyPaths}
                 onCopyForTerminal={onCopyForTerminal}
                 onLoadPreview={onLoadPreview}
-                onAgentHandoff={onAgentHandoff}
+                onAgentHandoff={singleHandoff ? undefined : onAgentHandoff}
               />
             ))}
           </div>
         )}
         <footer className="prompt-sharing-footer">
-          <details className="prompt-sharing-info">
-            <summary>Copying help</summary>
-            <p>
-              Copy one bundle at a time. Use its menu to copy a single format.{' '}
-              {fileClipboardAvailable
-                ? 'The native copy menu changes the primary copy action. The receiving app decides which clipboard formats it accepts. '
-                : 'Rich copy places text and image formats on the clipboard. '}
-              File paths remain a separate plain-text fallback, and files open only when you choose an Open
-              action.
-            </p>
-          </details>
+          {bundles.some((bundle) => bundle.pictureNumbers.length > 0) && (
+            <details className="prompt-sharing-info">
+              <summary>Copy help</summary>
+              <p>
+                {fileClipboardAvailable && 'Set the default format in Copy options. '}
+                If your app accepts only one format, copy Markdown and PNG separately.
+              </p>
+            </details>
+          )}
           <div>
-            {savedHandoffLabel && onSavedAgentHandoff && (
+            {savedHandoff && onAgentHandoff && (
               <Button
                 variant="ghost"
                 data-testid="last-saved-handoff"
-                title={savedHandoffLabel}
+                title={savedHandoff.collectionName}
                 disabled={busy}
-                onClick={() => void onSavedAgentHandoff()}
+                onClick={() => void onAgentHandoff(savedHandoff.selection)}
               >
-                Last saved handoff
+                {singleHandoff ? 'Agent handoff' : 'Last saved handoff'}
               </Button>
             )}
             {onOpenExportFolder && (

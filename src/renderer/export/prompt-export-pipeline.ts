@@ -28,6 +28,8 @@ export interface PromptExportPipelineOptions {
 
 /** Plans, renders, and validates a single immutable prompt export snapshot. */
 export class PromptExportPipeline {
+  private composing?: Promise<PromptBundleComposition>;
+
   constructor(private readonly options: PromptExportPipelineOptions) {}
 
   plan(
@@ -54,10 +56,19 @@ export class PromptExportPipeline {
         delivery: 'clipboard',
       };
     assertBundleRenderLimit(bundle);
-    return await this.options.rendering.compose(bundle, {
+    // An aborted decode still owns its canvas until the compositor unwinds.
+    // Its caller handles its error. A replacement waits only for resource release.
+    while (this.composing) await this.composing.catch(() => undefined);
+    throwIfAborted(signal);
+    this.composing = this.options.rendering.compose(bundle, {
       signal,
       resolvePicturePng: (picture) => this.resolvePicture(prepared, picture, signal),
     });
+    try {
+      return await this.composing;
+    } finally {
+      this.composing = undefined;
+    }
   }
 
   async verifyBundleContent(
@@ -119,6 +130,7 @@ export class PromptExportPipeline {
     compositions: Map<number, ComposedPromptBundle>,
     signal: AbortSignal,
     assertActive: () => void,
+    backgroundPlan?: PreparedPromptPlan,
   ): Promise<SettledPromptPlan> {
     const breaks = new Set<string>();
     const includedCount = (metadata.input.items ?? metadata.input.screenshots).filter(
@@ -128,16 +140,19 @@ export class PromptExportPipeline {
       compositions.clear();
       let retainedCharacters = 0;
       assertActive();
-      const prepared = this.plan(metadata, breaks);
+      const prepared = attempt === 0 && backgroundPlan ? backgroundPlan : this.plan(metadata, breaks);
       const encoded = new Map<number, number>();
       let changed = false;
       for (const bundle of prepared.plan.bundles) {
-        this.options.onProgress({
-          phase: 'rendering',
-          bundleNumber: bundle.number,
-          totalBundles: prepared.plan.bundles.length,
-          message: `Checking Bundle ${bundle.number} of ${prepared.plan.bundles.length}`,
-        });
+        if (backgroundPlan && bundle.layout.width * bundle.layout.height > 8_000_000)
+          throw failure('render-limit', 'Prepare this large bundle on demand.');
+        if (!backgroundPlan)
+          this.options.onProgress({
+            phase: 'rendering',
+            bundleNumber: bundle.number,
+            totalBundles: prepared.plan.bundles.length,
+            message: `Checking Bundle ${bundle.number} of ${prepared.plan.bundles.length}`,
+          });
         const composition = await this.compose(prepared, bundle, signal);
         assertActive();
         if (composition.kind === 'encoded-overflow') {
