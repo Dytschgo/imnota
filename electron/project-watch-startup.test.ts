@@ -11,6 +11,7 @@ const managers: ProjectWatchManager[] = [];
 const temporary: string[] = [];
 afterEach(async () => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   for (const manager of managers.splice(0)) manager.stopAll();
   await Promise.all(temporary.splice(0).map((item) => fs.rm(item, { recursive: true, force: true })));
 });
@@ -24,6 +25,16 @@ async function fixture(silent: boolean) {
   const events: ProjectWatchEvent[] = [];
   let listener: (eventType: string, filename: string | Buffer | null) => void = () => undefined;
   const reads: Array<Promise<string>> = [];
+  /** Every file operation the manager awaits, so a slow disk cannot end a test early. */
+  const work: Array<Promise<unknown>> = [];
+  const track = <T>(operation: Promise<T>) => {
+    work.push(operation.catch(() => undefined));
+    return operation;
+  };
+  if (silent) {
+    const stat = fs.stat.bind(fs);
+    vi.spyOn(fs, 'stat').mockImplementation(((target: string) => track(stat(target))) as typeof fs.stat);
+  }
   const manager = new ProjectWatchManager({
     // A silent watch models the interval before the operating system starts delivering events.
     ...(silent
@@ -37,8 +48,9 @@ async function fixture(silent: boolean) {
     readProjectSource: (directory) => {
       const read = fs.readFile(path.join(directory, 'project.json'), 'utf8');
       reads.push(read);
-      return read;
+      return track(read);
     },
+    readWatchedFile: (target) => track(fs.readFile(target).catch(() => null)),
     loadSnapshot: async () => ({ projectPath, project, thumbnails: {}, recoveryFound: false }),
     saveProject: async () => {
       throw new Error('unused');
@@ -46,12 +58,12 @@ async function fixture(silent: boolean) {
     emit: (event) => events.push(event),
   });
   managers.push(manager);
-  /** Run every due timer, then let the reads it started settle. */
+  /** Run every due timer, then let the file operations it started settle. */
   const settle = async () => {
-    for (let count = -1; count !== reads.length;) {
-      count = reads.length;
+    for (let count = -1; count !== work.length;) {
+      count = work.length;
       await vi.advanceTimersByTimeAsync(2_000);
-      await Promise.all(reads);
+      await Promise.all(work);
       await vi.advanceTimersByTimeAsync(0);
     }
   };
