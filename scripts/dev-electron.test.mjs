@@ -10,6 +10,7 @@ function createHarness() {
   child.signals = [];
   child.kill = (signal) => {
     child.signals.push(signal);
+    child.killed = true;
     return true;
   };
 
@@ -141,4 +142,14 @@ test('mirrors an Electron signal exit after removing relay listeners', () => {
   for (const signal of forwardedSignals) {
     assert.equal(harness.processHost.listenerCount(signal), 0);
   }
+});
+
+test('forwards later signals while a previously signalled Electron is still running', () => {
+  const harness = createHarness();
+  launchElectron({ processHost: harness.processHost, spawnProcess: harness.spawnProcess });
+  for (const signal of forwardedSignals) harness.processHost.emit(signal);
+  assert.deepEqual(harness.child.signals, forwardedSignals);
+  harness.child.emit('exit', 0, null);
+  harness.processHost.emit('SIGTERM');
+  assert.deepEqual(harness.child.signals, forwardedSignals);
 });

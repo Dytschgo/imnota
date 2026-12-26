@@ -15,6 +15,9 @@ fi
 archive="release/Imnota-${expected_version}-universal-mac.zip"
 test -f "$archive"
 destination="$(mktemp -d)"
+if [[ "${1:-}" != "--faults" ]]; then
+  trap 'rm -rf -- "$destination"' EXIT
+fi
 # macOS TMPDIR can use /var while the canonical directory is under /private/var.
 destination="$(cd "$destination" && pwd -P)"
 ditto -x -k "$archive" "$destination"

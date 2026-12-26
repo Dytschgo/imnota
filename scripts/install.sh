@@ -26,6 +26,7 @@ lock_directory=""
 lock_owned=0
 cleanup() {
   local status=$?
+  trap '' HUP INT TERM
   trap - EXIT
   if [ "$transaction_committed" -eq 0 ] && { [ "$replacement_started" -eq 1 ] || { [ -n "$rollback_path" ] && [ -d "$rollback_path" ] && [ ! -L "$rollback_path" ]; }; }; then
     if ! quiesce_replacement "$application_path"; then

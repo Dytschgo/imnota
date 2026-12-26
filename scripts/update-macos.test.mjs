@@ -1311,7 +1311,7 @@ show_update_failure() { printf '%s' "$1" > "$root/notice"; }
 report_update_failure 0
 [[ "$(cat "$stage_dir/update-result.txt")" == personal ]]
 grep -Fq "Recovery files: $stage_dir" "$root/notice"
-! grep -q 'Recovery report:' "$root/notice"
+if grep -q 'Recovery report:' "$root/notice"; then rm -rf "$root"; exit 1; fi
 rm -rf "$root"
 `);
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);

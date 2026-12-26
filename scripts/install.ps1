@@ -9,9 +9,6 @@ if ($releaseTag -and $releaseTag -cnotmatch $stableTagPattern) {
 }
 $temporaryRoot = [System.IO.Path]::GetFullPath($env:TEMP)
 $temporaryDirectory = [System.IO.Path]::GetFullPath((Join-Path $temporaryRoot "Imnota-Setup-$([guid]::NewGuid())"))
-if ([System.IO.Path]::GetDirectoryName($temporaryDirectory) -cne $temporaryRoot.TrimEnd([System.IO.Path]::DirectorySeparatorChar)) {
-  throw 'Unsafe temporary download path.'
-}
 $installerPath = Join-Path $temporaryDirectory $assetName
 $checksumsPath = Join-Path $temporaryDirectory 'SHA256SUMS.txt'
 $temporaryCreated = $false
