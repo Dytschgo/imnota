@@ -13,6 +13,7 @@ it('retains the failed 5000ms timeout but settles the real upload before fixture
   // Keep trace and child log even when an assertion fails.
   try {
     assertTimeoutLifecycle(result);
+    await fs.rm(result.directory, { recursive: true, force: true });
   } catch (error) {
     throw new Error(`Timeout lifecycle control: ${result.directory}`, { cause: error });
   }
@@ -52,6 +53,7 @@ it('retains files and a live database on a bounded unsettled-body failure', asyn
   }
   // A late settlement must not resume the abandoned cleanup and remove evidence.
   expect(await fs.stat(path.join(directory, 'shares.sqlite'))).toBeDefined();
+  await fs.rm(directory, { recursive: true, force: true });
 });
 
 it('waits for an async handler after its HTTP socket closes and retains it at the bound', async () => {
@@ -134,6 +136,7 @@ it('waits for an async handler after its HTTP socket closes and retains it at th
     db.close();
   }
   expect(await fs.stat(path.join(directory, 'shares.sqlite'))).toBeDefined();
+  await fs.rm(directory, { recursive: true, force: true });
 });
 
 it('owns the first directory when later setup fails, and owns SQLite before service setup throws', async () => {
@@ -193,6 +196,7 @@ it('closes SQLite even when HTTP close reports an error; preserves body failure 
   expect(db.isOpen).toBe(false);
   expect(fixture.server.listening).toBe(false);
   expect(await fs.stat(path.join(directory, 'shares.sqlite'))).toBeDefined();
+  await fs.rm(directory, { recursive: true, force: true });
 });
 
 it('cleans its first directory after a second directory allocation fails', async () => {
@@ -231,4 +235,5 @@ it('blocks new HTTP handlers and closes SQLite when server.close throws synchron
   } finally {
     await new Promise((resolve) => close(resolve));
   }
+  await fs.rm(directory, { recursive: true, force: true });
 });

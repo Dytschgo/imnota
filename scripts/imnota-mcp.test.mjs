@@ -47,7 +47,10 @@ it('rejects absent, partial, changed, repeated or misplaced bootstrap bytes and 
     await assert.rejects(adapt([raw]), /Windows MCP stdout/);
 });
 it('bounds a response and respects downstream backpressure without changing bytes', async () => {
-  await assert.rejects(adapt([Buffer.from('\r\n'), Buffer.alloc(40_000_001, 120)]));
+  await assert.rejects(
+    adapt([Buffer.from('\r\n'), Buffer.alloc(40_000_001, 120)]),
+    /Invalid Windows MCP stdout/,
+  );
   let count = 0;
   await pipeline(
     Readable.from([Buffer.from('\r\n'), ...Array.from({ length: 500 }, () => response)]),

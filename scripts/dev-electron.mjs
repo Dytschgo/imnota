@@ -41,7 +41,7 @@ export function launchElectron({
 
   for (const signal of forwardedSignals) {
     const handler = () => {
-      if (!child.killed) child.kill(signal);
+      if (!settled) child.kill(signal);
     };
     signalHandlers.set(signal, handler);
     processHost.on(signal, handler);

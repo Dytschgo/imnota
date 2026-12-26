@@ -139,6 +139,7 @@ report_update_failure() {
 
 cleanup() {
   local status=$? reopened=0
+  trap '' HUP INT TERM
   trap - EXIT
 
   if (( status != 0 && transaction_committed == 0 )); then
