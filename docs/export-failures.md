@@ -4,7 +4,7 @@ Status: living reference. Sections 1–4 describe current behaviour as of this c
 
 ## Purpose and scope
 
-This page lists how prompt-bundle export ("Copy Bundle": plan → render → write → finish → copy) can fail, what the user sees, and how failures are reduced and tested. It covers the renderer export controller, the main-process bundle store and workflow, and the native clipboard writers. Hosted sharing is out of scope. For the overall export design see [Architecture — Prompt export](architecture.md#prompt-export); for receiver behaviour after a successful copy see the [clipboard receiver matrix](clipboard-receiver-matrix.md) and [clipboard compatibility plan](clipboard-images-plan.md).
+This page lists how prompt-bundle export (plan → render → write → finish → copy) can fail, what the user sees, and how failures are reduced and tested. It covers the renderer export controller, the main-process bundle store and workflow, and the native clipboard writers. Hosted sharing is out of scope. For the overall export design see [Architecture — Prompt export](architecture.md#prompt-export); for receiver behaviour after a successful copy see the [clipboard receiver matrix](clipboard-receiver-matrix.md) and [clipboard compatibility plan](clipboard-images-plan.md).
 
 ## How errors travel
 

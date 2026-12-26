@@ -4,9 +4,9 @@ The three 0.4.0 illustrations were generated on 2026-09-29 with the built-in ima
 
 | Asset in `src/renderer/assets/` | Subject                                                                         |
 | ------------------------------- | ------------------------------------------------------------------------------- |
-| `whats-new-040-capture.png`     | A violet timer beside a framed image, illustrating capture delay.               |
-| `whats-new-040-files.png`       | Separate written-note and image sheets above a tray, illustrating file copy.    |
-| `whats-new-040-workspace.png`   | An orderly card tray, toggle and pencil, illustrating workspace simplification. |
+| `whats-new-040-capture.webp`    | A violet timer beside a framed image, illustrating capture delay.               |
+| `whats-new-040-files.webp`      | Separate written-note and image sheets above a tray, illustrating file copy.    |
+| `whats-new-040-workspace.webp`  | An orderly card tray, toggle and pencil, illustrating workspace simplification. |
 
 The prompt direction was a minimal landscape still life in matte paper and ceramic, with an off-white background, violet accent, sage hills and a small coral sun. Each prompt required legibility at the card's 200 × 124 px display size, soft studio light, and no words, logos, watermarks or fabricated app UI.
 
