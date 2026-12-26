@@ -130,14 +130,8 @@ describe('native smoke process safety', () => {
     const real = join(parent, 'real-artifacts');
     const alias = join(parent, 'imnota-smoke-artifacts-link');
     mkdirSync(real);
-    let aliasCreated = false;
-    try {
-      symlinkSync(real, alias, process.platform === 'win32' ? 'junction' : 'dir');
-      aliasCreated = true;
-    } catch (error) {
-      if (process.platform !== 'win32') throw error;
-    }
-    if (aliasCreated) assert.throws(() => prepareArtifactDirectory(alias), /link|alias/);
+    symlinkSync(real, alias, process.platform === 'win32' ? 'junction' : 'dir');
+    assert.throws(() => prepareArtifactDirectory(alias), /link|alias/);
     const existing = join(parent, 'imnota-smoke-artifacts-existing');
     mkdirSync(existing);
     writeFileSync(join(existing, 'verification-report.json'), '{}');

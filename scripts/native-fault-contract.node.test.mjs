@@ -225,10 +225,10 @@ describe('closed packaged native fault gate', () => {
         assert.match(source, /pattern: nightly-\*/);
         assert.match(source, /draft: true/);
         assert.match(source, /make_latest: false/);
-        const workflow = load(source);
-        const steps = workflow.jobs.package.steps;
         for (const platform of ['macos', 'windows', 'linux']) {
-          const step = steps.find((value) => value.name === `Verify packaged native faults on ${platform}`);
+          const step = packageJob.steps.find(
+            (value) => value.name === `Verify packaged native faults on ${platform}`,
+          );
           assert.equal(step.env.IMNOTA_EXPECT_VERSION, '${{ needs.guard.outputs.version }}');
         }
       }

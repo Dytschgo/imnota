@@ -159,10 +159,6 @@ mv() {
   if [[ "$*" == *'stat=,comm='* ]]; then
     if [ "\${FAKE_MAC_READINESS:-}" = zombie ]; then printf 'Z '; else printf 'S '; fi
   fi
-  if [ "$2" = stat= ]; then
-    if [ "\${FAKE_MAC_READINESS:-}" = zombie ]; then printf 'Z\n'; else printf 'S\n'; fi
-    return 0
-  fi
   if [ "\${FAKE_MAC_READINESS:-}" = wrong-path ]; then printf '/other/Imnota.app/Contents/MacOS/Imnota\n'; return 0; fi
   printf '%s/Imnota\n' "$(cd "$HOME/Applications/Imnota.app/Contents/MacOS" && pwd -P)"
 }

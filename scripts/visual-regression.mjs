@@ -24,7 +24,7 @@ export function comparePixels(expected, actual, { channelTolerance = 16, maxChan
   return { passed: changedRatio <= maxChangedRatio, changedRatio, diff };
 }
 
-export async function compareCaptures(baselineDirectory, actualDirectory, diffDirectory) {
+async function compareCaptures(baselineDirectory, actualDirectory, diffDirectory) {
   const manifest = JSON.parse(await fs.readFile(path.join(baselineDirectory, 'manifest.json'), 'utf8'));
   if (manifest.platform !== process.platform)
     throw new Error(`Baseline requires ${manifest.platform}; this runner is ${process.platform}.`);
