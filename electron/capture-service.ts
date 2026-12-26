@@ -95,8 +95,11 @@ export function captureCompositePlan(
   const scaleY = Math.max(
     ...intersected.map(({ capture }) => capture.imageSize.height / capture.display.bounds.height),
   );
-  const width = Math.ceil(selection.width * scaleX);
-  const height = Math.ceil(selection.height * scaleY);
+  const origin = intersected.length === 1 ? intersected[0]!.capture.display.bounds : selection;
+  const outputX = Math.floor((selection.x - origin.x) * scaleX);
+  const outputY = Math.floor((selection.y - origin.y) * scaleY);
+  const width = Math.ceil((selection.x + selection.width - origin.x) * scaleX) - outputX;
+  const height = Math.ceil((selection.y + selection.height - origin.y) * scaleY) - outputY;
   if (
     width < 1 ||
     height < 1 ||
@@ -104,7 +107,10 @@ export function captureCompositePlan(
     height > MAX_CAPTURE_DIMENSION ||
     width * height > MAX_CAPTURE_PIXELS
   )
-    return null;
+    throw new CaptureServiceError(
+      'sources-unavailable',
+      'The selected screen area is too large. Choose a smaller area.',
+    );
   const parts = intersected.flatMap(({ capture, area }) => {
     const source = captureRectangleToImagePixels(
       {
@@ -117,10 +123,10 @@ export function captureCompositePlan(
       capture.imageSize,
     );
     if (!source) return [];
-    const x = Math.floor((area.x - selection.x) * scaleX);
-    const y = Math.floor((area.y - selection.y) * scaleY);
-    const edgeX = Math.ceil((area.x + area.width - selection.x) * scaleX);
-    const edgeY = Math.ceil((area.y + area.height - selection.y) * scaleY);
+    const x = Math.floor((area.x - origin.x) * scaleX) - outputX;
+    const y = Math.floor((area.y - origin.y) * scaleY) - outputY;
+    const edgeX = Math.ceil((area.x + area.width - origin.x) * scaleX) - outputX;
+    const edgeY = Math.ceil((area.y + area.height - origin.y) * scaleY) - outputY;
     return [{ capture, source, destination: { x, y, width: edgeX - x, height: edgeY - y } }];
   });
   return parts.length ? { width, height, parts } : null;

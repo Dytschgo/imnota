@@ -161,8 +161,19 @@ export class QuickCaptureStore {
           'capture-failed',
           'Retry Add to its original destination. The previous write may already have completed.',
         );
+      const previouslyBound = Boolean(item.destination);
       item.destination = { ...destination };
-      await insert(item, item.destination);
+      try {
+        await insert(item, item.destination);
+      } catch (error) {
+        if (
+          !previouslyBound &&
+          error instanceof NativeWorkflowError &&
+          error.details?.reason === 'destination-inactive'
+        )
+          item.destination = undefined;
+        throw error;
+      }
       this.items.delete(id);
     });
   }

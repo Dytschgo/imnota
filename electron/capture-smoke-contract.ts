@@ -9,12 +9,16 @@ export interface SyntheticCaptureColor {
   alpha: number;
 }
 
-export function syntheticCaptureColor(displayIndex: number): SyntheticCaptureColor {
+export function syntheticCaptureColor(displayIndex: number, x = 0, y = 0): SyntheticCaptureColor {
   const value = ((displayIndex % 216) + 216) % 216;
+  // Coordinate texture exposes shifted crops while staying within display-color sample tolerances.
+  let texture = Math.imul(x, 0x45d9f3b) ^ Math.imul(y, 0x27d4eb2d);
+  texture = Math.imul(texture ^ (texture >>> 16), 0x45d9f3b);
+  texture ^= texture >>> 16;
   return {
-    blue: 40 + (value % 6) * 40,
-    green: 40 + (Math.floor(value / 6) % 6) * 40,
-    red: 40 + (Math.floor(value / 36) % 6) * 40,
+    blue: 40 + (value % 6) * 40 + (texture & 1),
+    green: 40 + (Math.floor(value / 6) % 6) * 40 + ((texture >>> 1) & 1),
+    red: 40 + (Math.floor(value / 36) % 6) * 40 + ((texture >>> 2) & 1),
     alpha: 255,
   };
 }

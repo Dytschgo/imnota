@@ -68,7 +68,17 @@ export function resolveCaptureGlobalShortcut(input: {
 export function toElectronAccelerator(binding: string): string | null {
   const normalized = normalizeShortcut(binding, 'windows');
   if (!normalized) return null;
-  const parts = normalized.split('+').map((part) => ELECTRON_KEYS[part] ?? part);
+  const tokens = normalized.split('+');
+  const key = tokens.at(-1)!;
+  if (
+    !ELECTRON_KEYS[key] &&
+    !/^[\x21-\x7e]$/.test(key) &&
+    !/^(?:F(?:[1-9]|1[0-9]|2[0-4])|Plus|Insert|Capslock|Numlock|Scrolllock|PrintScreen|VolumeUp|VolumeDown|VolumeMute|MediaNextTrack|MediaPreviousTrack|MediaStop|MediaPlayPause|num[0-9]|numdec|numadd|numsub|nummult|numdiv)$/i.test(
+      key,
+    )
+  )
+    return null;
+  const parts = tokens.map((part) => ELECTRON_KEYS[part] ?? part);
   if (parts.some((part) => !part)) return null;
   return parts.join('+');
 }
@@ -88,10 +98,18 @@ export class CaptureGlobalShortcut {
   sync(binding: string | null, onTrigger: () => void): boolean {
     this.trigger = onTrigger;
     const next = binding ? toElectronAccelerator(binding) : null;
+    if (binding && !next) {
+      this.clear();
+      return false;
+    }
     if (this.accelerator === next) return next === null || this.accelerator !== null;
     this.clear();
     if (!next) return true;
-    if (!this.api.register(next, this.fire)) return false;
+    try {
+      if (!this.api.register(next, this.fire)) return false;
+    } catch {
+      return false;
+    }
     this.accelerator = next;
     return true;
   }

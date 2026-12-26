@@ -14,6 +14,7 @@ import {
   screenshotTransactionBaseline,
   stageScreenshotTransaction,
   type ScreenshotTransactionOperations,
+  type ScreenshotTransactionKind,
 } from './screenshot-transactions.js';
 
 const temporaryDirectories: string[] = [];
@@ -64,7 +65,7 @@ function faultingWrites(failTarget: string): ScreenshotTransactionOperations {
   };
 }
 
-async function normalFixture() {
+async function normalFixture(kind: ScreenshotTransactionKind = 'save') {
   const directory = await temporaryProject();
   const annotationPath = path.join(directory, 'collections/001/annotations/screen.json');
   const descriptionPath = path.join(directory, 'collections/001/descriptions/screen.md');
@@ -83,7 +84,7 @@ async function normalFixture() {
   await atomicWrite(descriptionPath, before.description);
   await atomicWrite(metadataPath, before.metadata);
   const staged = await stageScreenshotTransaction(directory, {
-    kind: 'save',
+    kind,
     writes: [
       transactionWrite('collections/001/annotations/screen.json', after.annotation, before.annotation),
       transactionWrite('collections/001/descriptions/screen.md', after.description, before.description),
@@ -372,7 +373,7 @@ describe('screenshot multi-file transactions', () => {
       await expectBytes(fixture.descriptionPath, fixture.before.description);
       await expectBytes(fixture.metadataPath, fixture.before.metadata);
       expect(await listScreenshotTransactions(fixture.directory)).toMatchObject([
-        { token: fixture.staged.token, phase: 'staged' },
+        { token: fixture.staged.token, phase: 'rolled-back' },
       ]);
 
       await replayScreenshotTransaction(fixture.directory, fixture.staged.token);
@@ -425,6 +426,85 @@ describe('screenshot multi-file transactions', () => {
       await expectBytes(allocated.description, Buffer.from('candidate-text'));
     },
   );
+
+  it.each([
+    'save',
+    'capture',
+    'conflict',
+    'content-create',
+    'content-save',
+    'content-conflict',
+    'content-duplicate',
+  ] as const)(
+    'opens after a settled failed %s and a later successful save, preserving the candidate',
+    async (kind) => {
+      const f = await normalFixture(kind);
+      await expect(
+        commitScreenshotTransaction(f.directory, f.staged.token, faultingWrites(f.metadataPath)),
+      ).rejects.toMatchObject({ code: 'commit-failed' });
+      const candidateDirectory = path.join(f.directory, '.imnota-transactions', f.staged.token);
+      const candidateBytes = await fs.readFile(path.join(candidateDirectory, 'after-0000.bin'));
+      const later = await stageScreenshotTransaction(f.directory, {
+        kind: 'save',
+        writes: [
+          transactionWrite(
+            'collections/001/annotations/screen.json',
+            Buffer.from('later annotation'),
+            f.before.annotation,
+          ),
+          transactionWrite('project.json', Buffer.from('later metadata'), f.before.metadata),
+        ],
+      });
+      await commitScreenshotTransaction(f.directory, later.token);
+      await expect(recoverScreenshotTransactions(f.directory)).resolves.toMatchObject([
+        { token: f.staged.token, candidateAvailable: true },
+      ]);
+      await expectBytes(f.metadataPath, Buffer.from('later metadata'));
+      await expectBytes(f.annotationPath, Buffer.from('later annotation'));
+      expect(await fs.readFile(path.join(candidateDirectory, 'after-0000.bin'))).toEqual(candidateBytes);
+    },
+  );
+
+  it('opens when an earlier build left a rolled-back journal staged and the project moved on', async () => {
+    const f = await normalFixture();
+    await atomicWrite(f.annotationPath, f.after.annotation);
+    await atomicWrite(f.metadataPath, Buffer.from('later metadata'));
+    await expect(recoverScreenshotTransactions(f.directory)).resolves.toMatchObject([
+      { token: f.staged.token, status: 'candidate-staged', candidateAvailable: true },
+    ]);
+    await expectBytes(f.annotationPath, f.after.annotation);
+    await expectBytes(f.metadataPath, Buffer.from('later metadata'));
+    expect(await listScreenshotTransactions(f.directory)).toHaveLength(1);
+  });
+
+  it('preserves a settled candidate when later metadata alone matches its commit image', async () => {
+    const f = await normalFixture();
+    await expect(
+      commitScreenshotTransaction(f.directory, f.staged.token, faultingWrites(f.metadataPath)),
+    ).rejects.toMatchObject({ code: 'commit-failed' });
+    await atomicWrite(f.metadataPath, f.after.metadata);
+    const later = await stageScreenshotTransaction(f.directory, {
+      kind: 'save',
+      writes: [
+        transactionWrite(
+          'collections/001/annotations/screen.json',
+          Buffer.from('later annotation'),
+          f.before.annotation,
+        ),
+        transactionWrite('project.json', Buffer.from('later metadata'), f.after.metadata),
+      ],
+    });
+    expect(await listScreenshotTransactions(f.directory)).toHaveLength(2);
+    await discardScreenshotTransaction(f.directory, later.token);
+    await expect(replayScreenshotTransaction(f.directory, f.staged.token)).rejects.toMatchObject({
+      code: 'baseline-changed',
+    });
+    await expectBytes(f.annotationPath, f.before.annotation);
+    await expectBytes(f.metadataPath, f.after.metadata);
+    expect(await listScreenshotTransactions(f.directory)).toMatchObject([
+      { token: f.staged.token, phase: 'rolled-back' },
+    ]);
+  });
 
   it('retains an applying journal when rollback fails, then repairs it on startup recovery', async () => {
     const fixture = await normalFixture();

@@ -26,7 +26,7 @@ const KINDS = [
   'content-duplicate',
   'capture',
 ] as const;
-const PHASES = ['staged', 'applying', 'committed'] as const;
+const PHASES = ['staged', 'applying', 'rolled-back', 'committed'] as const;
 
 export type ScreenshotTransactionKind = (typeof KINDS)[number];
 type TransactionPhase = (typeof PHASES)[number];
@@ -575,6 +575,7 @@ async function cleanupCommittedBeforeStage(
         await cleanupTransaction(directory, manifest, operations);
         continue;
       }
+      if (manifest.phase === 'rolled-back') continue;
       const commit = manifest.entries.find((entry) => entry.relativePath.toLowerCase() === 'project.json')!;
       if ((await classifyLive(root, directory, commit)) !== 'after') continue;
       const result = await finishCommitted(directory, manifest, operations);
@@ -679,7 +680,7 @@ export async function stageScreenshotTransaction(
   const token = `txn-${randomUUID()}`;
   const rootDirectory = journalRoot(root);
   await assertNoLinks(rootDirectory);
-  const createdRoot = await fs.mkdir(rootDirectory, { recursive: true });
+  await fs.mkdir(rootDirectory, { recursive: true });
   await assertNoLinks(rootDirectory);
   const directory = transactionDirectory(root, token);
   const entries: TransactionEntry[] = [];
@@ -722,7 +723,7 @@ export async function stageScreenshotTransaction(
     await writeManifest(directory, manifest, operations);
     // Live files change next. Persist the journal's own name so a power loss cannot drop it.
     await syncDirectoryEntry(rootDirectory);
-    if (createdRoot) await syncDirectoryEntry(root);
+    await syncDirectoryEntry(root);
     await assertExpectedState(root, directory, entries, ['before']);
   } catch (error) {
     if (!directoryCreated) throw error;
@@ -768,6 +769,13 @@ export async function commitScreenshotTransaction(
 
   if (manifest.phase === 'committed') return finishCommitted(directory, manifest, operations);
   const initialCommitState = await classifyLive(root, directory, commit);
+  if (manifest.phase === 'rolled-back' && initialCommitState !== 'before')
+    throw new ScreenshotTransactionError(
+      'baseline-changed',
+      'project.json changed externally; transaction data was preserved without overwriting it.',
+      token,
+      true,
+    );
   if (initialCommitState === 'after') return finishCommitted(directory, manifest, operations);
   if (initialCommitState === 'same')
     throw new ScreenshotTransactionError(
@@ -829,7 +837,7 @@ export async function commitScreenshotTransaction(
     }
     try {
       await rollbackToBefore(root, directory, manifest, operations);
-      await setPhase(directory, manifest, 'staged', operations);
+      await setPhase(directory, manifest, 'rolled-back', operations);
     } catch (rollbackError) {
       throw new ScreenshotTransactionError(
         'rollback-failed',
@@ -933,6 +941,10 @@ export async function recoverScreenshotTransactions(
       });
       continue;
     }
+    if (manifest.phase === 'rolled-back') {
+      results.push({ token, kind: manifest.kind, status: 'candidate-staged', candidateAvailable: true });
+      continue;
+    }
     const commitState = await classifyLive(root, directory, commit);
     if (commitState === 'after') {
       const result = await finishCommitted(directory, manifest, operations);
@@ -944,6 +956,12 @@ export async function recoverScreenshotTransactions(
         cleanup: result.cleanup,
         warning: result.warning,
       });
+      continue;
+    }
+    // `applying` is recorded before any live file changes, so a staged journal owns no live
+    // bytes. Earlier builds also returned to `staged` after a complete rollback.
+    if (manifest.phase === 'staged' && commitState === 'other') {
+      results.push({ token, kind: manifest.kind, status: 'candidate-staged', candidateAvailable: true });
       continue;
     }
     if (commitState === 'same')
@@ -961,7 +979,7 @@ export async function recoverScreenshotTransactions(
       )
     ).includes('after');
     await rollbackToBefore(root, directory, manifest, operations);
-    await setPhase(directory, manifest, 'staged', operations);
+    await setPhase(directory, manifest, 'rolled-back', operations);
     results.push({
       token,
       kind: manifest.kind,

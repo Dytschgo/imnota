@@ -778,7 +778,7 @@ async function recoveryCase(
         }>;
       };
       requireThat(
-        ['staged', 'applying'].includes(manifest.phase),
+        ['staged', 'applying', 'rolled-back'].includes(manifest.phase),
         'Failed precommit journal is not recoverable.',
       );
       for (const entry of manifest.entries)

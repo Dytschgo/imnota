@@ -109,3 +109,27 @@ describe('on-device Windows OCR', () => {
     20_000,
   );
 });
+
+it.each(['throws', 'oversized', 'invalid', 'missing'] as const)(
+  'omits text when requested crop is %s',
+  async (failure) => {
+    const execFile = vi.fn(async () => ({ stdout: 'Private uncropped text' }));
+    const writeFile = vi.fn(async () => undefined);
+    const cropPng =
+      failure === 'missing'
+        ? undefined
+        : () => {
+            if (failure === 'throws') throw new Error('crop failed');
+            if (failure === 'oversized') return Buffer.concat([PNG_BYTES, Buffer.alloc(MAX_OCR_PNG_BYTES)]);
+            return Buffer.from('invalid');
+          };
+    expect(
+      await recognizePngWithWindowsOcr(
+        PNG_BYTES,
+        host({ crop: { x: 1, y: 1, width: 10, height: 10 }, cropPng, execFile, writeFile }),
+      ),
+    ).toBe('');
+    expect(execFile).not.toHaveBeenCalled();
+    expect(writeFile).not.toHaveBeenCalled();
+  },
+);

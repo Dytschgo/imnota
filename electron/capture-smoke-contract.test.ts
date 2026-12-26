@@ -46,6 +46,22 @@ describe('capture smoke contract', () => {
     expect(syntheticCaptureColor(0).alpha).toBe(255);
     expect(syntheticCaptureColor(216)).toEqual(syntheticCaptureColor(0));
   });
+
+  it('distinguishes equal-sized crops shifted within the same synthetic display', () => {
+    const crop = (left: number, top: number) =>
+      Array.from({ length: 16 * 16 }, (_, pixel) =>
+        syntheticCaptureColor(0, left + (pixel % 16), top + Math.floor(pixel / 16)),
+      );
+    const original = crop(40, 60);
+    for (const [x, y] of [
+      [41, 60],
+      [40, 61],
+      [296, 60],
+      [40, 316],
+    ])
+      expect(crop(x, y)).not.toEqual(original);
+    expect(crop(40, 60)).toEqual(original);
+  });
 });
 
 describe('synthetic capture annotation', () => {

@@ -451,7 +451,7 @@ export class NativeUiDriver {
   }
 
   async exists(locator: SmokeLocator): Promise<boolean> {
-    return Boolean(await this.bounds(locator));
+    return Boolean(await this.evaluate(locatorScript(locator)));
   }
 
   async waitForScreenshotCanvas(expected?: SmokeScreenshotCanvas): Promise<void> {

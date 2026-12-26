@@ -101,3 +101,26 @@ describe('capture global shortcut', () => {
     expect(api.unregister).not.toHaveBeenCalled();
   });
 });
+
+it('contains thrown registration failures and can retry', () => {
+  const api = {
+    register: vi.fn<() => boolean>(() => {
+      throw new TypeError('Invalid accelerator');
+    }),
+    unregister: vi.fn(),
+  };
+  const shortcut = new CaptureGlobalShortcut(api);
+  expect(shortcut.sync('Ctrl+Shift+5', () => undefined)).toBe(false);
+  expect(shortcut.registeredAccelerator).toBeNull();
+  api.register.mockImplementation(() => true);
+  expect(shortcut.sync('Ctrl+Shift+5', () => undefined)).toBe(true);
+});
+it.each(['Ctrl+Alt+å', 'Ctrl+Shift+Ö', 'Ctrl+Dead', 'Ctrl+UnknownKey'])(
+  'refuses unsupported accelerator %s',
+  (binding) => {
+    expect(toElectronAccelerator(binding)).toBeNull();
+    const api = { register: vi.fn(), unregister: vi.fn() };
+    expect(new CaptureGlobalShortcut(api).sync(binding, () => undefined)).toBe(false);
+    expect(api.register).not.toHaveBeenCalled();
+  },
+);

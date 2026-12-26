@@ -2430,6 +2430,7 @@ async function exercisePromptWorkflow(
   if (!cards.length) throw new Error('Share prompt bundles dialog contains no real bundle cards.');
   if (options.requireSplit && cards.length < 2)
     throw new Error('Mixed native-resolution fixture did not split into prompt bundles.');
+  const renderMs = Math.round(performance.now() - renderStarted);
   if (options.artifactDirectory) {
     const screenshot = await selectedScreenshotForCapture(driver, host, projectPath);
     await driver.resize(SMOKE_VIEWPORTS[2]);
@@ -2679,7 +2680,7 @@ async function exercisePromptWorkflow(
   }
   return {
     bundleCount: cards.length,
-    renderMs: Math.round(performance.now() - renderStarted),
+    renderMs,
     latestSet,
   };
 }
@@ -3311,7 +3312,9 @@ export async function runSmokeWorkflow(
     'preferences, performance profile, update channel confirmation and persistence; native solid light text contrast',
   );
   await exerciseSharingPreferences(driver, host, artifactDirectory, artifacts);
-  assertions.push('Sharing sender name persists across reopen and the owner-link control remains available');
+  assertions.push(
+    'Sharing sender name persists across reopen and the removed owner-link control stays absent',
+  );
   activeWindow = await host.reopenWindow();
   driver.setWindow(activeWindow);
   if (!activeWindow.isVisible()) activeWindow.show();

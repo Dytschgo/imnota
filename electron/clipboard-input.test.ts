@@ -42,7 +42,7 @@ it.each([
 it.each([true, false])('reports an empty or mismatched decoded image (empty: %s)', async (empty) => {
   images.createFromDataURL.mockReturnValue({
     isEmpty: () => empty,
-    getSize: () => ({ width: 2, height: 1 }),
+    getSize: () => ({ width: empty ? 1 : 2, height: 1 }),
   });
   await expect(workflowOutcome(() => clipboardImage(dataUrl))).resolves.toMatchObject({
     ok: false,

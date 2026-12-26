@@ -249,9 +249,20 @@ function validateDrawingSource(source: string): void {
   if (scene.elements.length > 100_000) throw new Error('Drawing contains too many elements.');
   if (Object.keys(scene.files as Record<string, unknown>).length)
     throw new Error('Drawing embeds and external files are not supported.');
-  const allowedTypes = new Set(['rectangle', 'diamond', 'ellipse', 'line', 'arrow', 'freedraw', 'text']);
+  const allowedTypes = new Set([
+    'rectangle',
+    'diamond',
+    'ellipse',
+    'line',
+    'arrow',
+    'freedraw',
+    'text',
+    'frame',
+  ]);
   const ids = new Set<string>();
   const referencedElementIds: string[] = [];
+  const frames = new Set<string>();
+  const frameReferences: string[] = [];
   let totalPoints = 0;
   const finiteGeometry = (value: unknown, allowNegative = true) =>
     typeof value === 'number' &&
@@ -277,6 +288,21 @@ function validateDrawingSource(source: string): void {
     )
       throw new Error('Drawing contains an invalid Excalidraw element.');
     ids.add(element.id);
+    if (element.type === 'frame') {
+      if (element.name !== null && (typeof element.name !== 'string' || element.name.length > 2_000_000))
+        throw new Error('Drawing frame name is invalid.');
+      frames.add(element.id);
+    }
+    if (element.frameId !== undefined && element.frameId !== null) {
+      if (
+        typeof element.frameId !== 'string' ||
+        !element.frameId ||
+        element.frameId.length > 200 ||
+        element.frameId === element.id
+      )
+        throw new Error('Drawing frame reference is invalid.');
+      frameReferences.push(element.frameId);
+    }
     if (element.link !== undefined && element.link !== null && element.link !== '')
       throw new Error('Drawing element links are not supported.');
     if (element.fileId !== undefined && element.fileId !== null)
@@ -338,6 +364,8 @@ function validateDrawingSource(source: string): void {
     if (element.text !== undefined && (typeof element.text !== 'string' || element.text.length > 2_000_000))
       throw new Error('Drawing text is invalid.');
   }
+  if (frameReferences.some((id) => !frames.has(id)))
+    throw new Error('Drawing contains a dangling frame reference.');
   if (referencedElementIds.some((id) => !ids.has(id)))
     throw new Error('Drawing contains a dangling element binding.');
 }
@@ -683,7 +711,7 @@ export class ContentPersistenceService {
           ? {
               ...trusted,
               id: identifier,
-              title: `${trusted.title} — Copy conflict`,
+              title: `${trusted.title.slice(0, 484)} — Copy conflict`,
               sourceFilename: `${identifier}.json`,
               imageFilename: `${identifier}.png`,
               originalWidth: prepared.width!,
@@ -851,7 +879,7 @@ export class ContentPersistenceService {
         ? {
             ...source,
             id: identifier,
-            title: `${source.title} copy`,
+            title: `${source.title.slice(0, 495)} copy`,
             sourceFilename: `${identifier}.json`,
             imageFilename: `${identifier}.png`,
             includeInExport: true,

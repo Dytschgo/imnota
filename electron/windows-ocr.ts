@@ -97,14 +97,15 @@ export function decodePngDataUrlForOcr(pngDataUrl: string): Uint8Array | undefin
 
 function pngForOcr(png: Uint8Array, host: WindowsOcrHost): Uint8Array | undefined {
   if (!hasPngSignature(png) || png.length > MAX_OCR_PNG_BYTES) return undefined;
-  if (!host.crop || !host.cropPng) return png;
+  if (!host.crop) return png;
+  if (!host.cropPng) return undefined;
   try {
     const cropped = host.cropPng(png, host.crop);
     if (cropped && hasPngSignature(cropped) && cropped.length <= MAX_OCR_PNG_BYTES) return cropped;
   } catch {
-    return png;
+    return undefined;
   }
-  return png;
+  return undefined;
 }
 
 /** On-device Windows.Media.Ocr. Empty string on failure; never uploads. */
