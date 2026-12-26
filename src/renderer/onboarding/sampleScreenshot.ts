@@ -29,7 +29,7 @@ function text(
   context.fillText(value, x, y);
 }
 
-/** Creates a self-contained, synthetic product-search screenshot. It is never written to disk. */
+/** Creates a self-contained, synthetic product-search screenshot. */
 export function createSampleSearchScreenshot(): ImagePayload {
   const canvas = document.createElement('canvas');
   canvas.width = WIDTH;

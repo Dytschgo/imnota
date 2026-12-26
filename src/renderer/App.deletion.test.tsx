@@ -1,25 +1,73 @@
-import { snapshot, pasteFromAddMenu, renderApp, renderEditingProject } from './__tests__/app-fixtures';
+import {
+  snapshot,
+  pasteFromAddMenu,
+  renderApp,
+  renderEditingProject,
+  flushMicrotasks,
+} from './__tests__/app-fixtures';
 import { COMMITTED_WRITE_WARNING, RESTORE_CONFIRMATION_FAILURE } from '../shared/write-outcome';
 import { reloadWindow } from './app/reload-guard';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ImnotaBridge, ProjectSnapshot } from '../shared/types';
+import type { RecentlyDeletedItem } from '../shared/recently-deleted';
 import type { ProjectWatchEvent, WorkflowBridge } from '../shared/workflow-bridge';
 import { useAppStore } from './store';
 import { TOAST_ACTION_MS, TOAST_STATUS_MS } from './app/useToast';
 
+const text = {
+  id: 'text',
+  kind: 'text' as const,
+  collectionId: '001-collection',
+  position: 0,
+  includeInExport: true,
+  createdAt: 'now',
+  updatedAt: 'now',
+  markdownFilename: 'text.md',
+};
+
+const conflict = {
+  ...text,
+  id: 'text-conflict',
+  position: 1,
+  includeInExport: false,
+  markdownFilename: 'conflict.md',
+};
+
+function deletedItem(overrides: Partial<RecentlyDeletedItem>): RecentlyDeletedItem {
+  return {
+    kind: 'screenshot',
+    undoToken: 'delete-token',
+    itemId: 'deleted',
+    title: 'Deleted item',
+    collectionId: snapshot.project.collections[0].id,
+    deletedAt: '2026-01-05T10:00:00.000Z',
+    ...overrides,
+  };
+}
+
+const mockDeleteScreenshot = () =>
+  vi.fn<ImnotaBridge['deleteScreenshot']>(async () => ({ snapshot, undoToken: 'undo' }));
+
+function addSecondShot() {
+  act(() =>
+    useAppStore.setState((state) => ({
+      snapshot: {
+        ...state.snapshot!,
+        project: {
+          ...state.snapshot!.project,
+          screenshots: [
+            ...state.snapshot!.project.screenshots,
+            { ...state.snapshot!.project.screenshots[0], id: 'second-shot', title: 'Second screen' },
+          ],
+        },
+      },
+    })),
+  );
+}
+
 describe('feedback controls', () => {
   it.each(['text', 'drawing'] as const)('cancels then confirms %s deletion once in the app', async (kind) => {
-    const text = {
-      id: 'text',
-      kind: 'text' as const,
-      collectionId: '001-collection',
-      position: 0,
-      includeInExport: true,
-      createdAt: 'now',
-      updatedAt: 'now',
-      markdownFilename: 'text.md',
-    };
     const drawing = {
       id: 'drawing',
       kind: 'drawing' as const,
@@ -59,7 +107,6 @@ describe('feedback controls', () => {
     await screen.findByTestId('library-full-search');
     act(() => {
       useAppStore.getState().setProject(persisted);
-      useAppStore.setState((state) => ({ settings: { ...state.settings, confirmBeforeDeletion: true } }));
     });
     await screen.findByRole('textbox', { name: 'Markdown' });
     const label = kind === 'text' ? /^Delete text block:/ : /^Delete drawing:/;
@@ -81,23 +128,6 @@ describe('feedback controls', () => {
   });
 
   it('deletes the conflict copy selected by a preceding text flush, preserving the external original', async () => {
-    const text = {
-      id: 'text',
-      kind: 'text' as const,
-      collectionId: '001-collection',
-      position: 0,
-      includeInExport: true,
-      createdAt: 'now',
-      updatedAt: 'now',
-      markdownFilename: 'text.md',
-    };
-    const conflict = {
-      ...text,
-      id: 'text-conflict',
-      position: 1,
-      includeInExport: false,
-      markdownFilename: 'conflict.md',
-    };
     let persisted: ProjectSnapshot = {
       ...snapshot,
       project: { ...snapshot.project, schemaVersion: 4, contentItems: [text] },
@@ -151,10 +181,7 @@ describe('feedback controls', () => {
   });
 
   it('cancels and confirms screenshot deletion when confirmation is enabled', async () => {
-    const deleteScreenshot = vi.fn<ImnotaBridge['deleteScreenshot']>(async () => ({
-      snapshot,
-      undoToken: 'undo',
-    }));
+    const deleteScreenshot = mockDeleteScreenshot();
     await renderEditingProject({ deleteScreenshot });
 
     fireEvent.click(await screen.findByRole('button', { name: /^Delete screenshot:/ }));
@@ -177,19 +204,13 @@ describe('feedback controls', () => {
     useAppStore.setState((state) => ({
       settings: { ...state.settings, confirmBeforeDeletion: false },
     }));
-    const deleteScreenshot = vi.fn<ImnotaBridge['deleteScreenshot']>(async () => ({
-      snapshot,
-      undoToken: 'undo',
-    }));
+    const deleteScreenshot = mockDeleteScreenshot();
     const undoDeleteScreenshot = vi.fn<ImnotaBridge['undoDeleteScreenshot']>(async () => snapshot);
     await renderEditingProject({ deleteScreenshot, undoDeleteScreenshot });
     vi.useFakeTimers();
     try {
       fireEvent.click(screen.getByRole('button', { name: /^Delete screenshot:/ }));
-      await act(async () => {
-        await Promise.resolve();
-        await Promise.resolve();
-      });
+      await flushMicrotasks();
       expect(deleteScreenshot).toHaveBeenCalled();
       const undo = screen.getByRole('button', { name: 'Undo' });
       const notice = document.querySelector('.toast');
@@ -201,10 +222,7 @@ describe('feedback controls', () => {
       act(() => vi.advanceTimersByTime(TOAST_STATUS_MS + 1));
       expect(undo).toBeInTheDocument();
       fireEvent.click(undo);
-      await act(async () => {
-        await Promise.resolve();
-        await Promise.resolve();
-      });
+      await flushMicrotasks();
       expect(undoDeleteScreenshot).toHaveBeenCalledWith({
         projectPath: '/workspace/project',
         undoToken: 'undo',
@@ -213,9 +231,6 @@ describe('feedback controls', () => {
     } finally {
       vi.useRealTimers();
     }
-    useAppStore.setState((state) => ({
-      settings: { ...state.settings, confirmBeforeDeletion: true },
-    }));
   });
 
   it.each([false, true])(
@@ -230,10 +245,7 @@ describe('feedback controls', () => {
       vi.useFakeTimers();
       try {
         fireEvent.click(screen.getByRole('button', { name: /^Delete screenshot:/ }));
-        await act(async () => {
-          await Promise.resolve();
-          await Promise.resolve();
-        });
+        await flushMicrotasks();
         const undo = screen.getByRole('button', { name: 'Undo' });
         const rail = screen.getByLabelText('Content sequence');
         const text = document.querySelector('.toast > span')!;
@@ -258,20 +270,12 @@ describe('feedback controls', () => {
         expect(undoDeleteScreenshot).not.toHaveBeenCalled();
       } finally {
         vi.useRealTimers();
-        useAppStore.setState((state) => ({ settings: { ...state.settings, confirmBeforeDeletion: true } }));
       }
     },
   );
 
   it('does not adopt a Recently deleted restore after a different project opens', async () => {
-    const deleted = {
-      kind: 'screenshot' as const,
-      undoToken: 'delete-token',
-      itemId: 'deleted',
-      title: 'Old screen',
-      collectionId: snapshot.project.collections[0].id,
-      deletedAt: '2026-01-05T10:00:00.000Z',
-    };
+    const deleted = deletedItem({ title: 'Old screen' });
     let finish!: (value: ProjectSnapshot) => void;
     const undoDeleteScreenshot = vi.fn(
       () =>
@@ -290,14 +294,7 @@ describe('feedback controls', () => {
   });
 
   it('keeps a committed Restore warning in the focused dialog success message', async () => {
-    const deleted = {
-      kind: 'screenshot' as const,
-      undoToken: 'delete-token',
-      itemId: 'deleted',
-      title: 'Warned screen',
-      collectionId: snapshot.project.collections[0].id,
-      deletedAt: '2026-01-05T10:00:00.000Z',
-    };
+    const deleted = deletedItem({ title: 'Warned screen' });
     const listRecentlyDeleted = vi
       .fn<ImnotaBridge['listRecentlyDeleted']>()
       .mockResolvedValueOnce([deleted])
@@ -319,14 +316,7 @@ describe('feedback controls', () => {
   });
 
   it('shows an unconfirmed Restore warning in the dialog and keeps later saves blocked', async () => {
-    const deleted = {
-      kind: 'screenshot' as const,
-      undoToken: 'delete-token',
-      itemId: 'deleted',
-      title: 'Unconfirmed screen',
-      collectionId: snapshot.project.collections[0].id,
-      deletedAt: '2026-01-05T10:00:00.000Z',
-    };
+    const deleted = deletedItem({ title: 'Unconfirmed screen' });
     const message = `${COMMITTED_WRITE_WARNING} ${RESTORE_CONFIRMATION_FAILURE} Readback unavailable. Reload and compare the project before saving or restoring again.`;
     const undoDeleteScreenshot = vi
       .fn<ImnotaBridge['undoDeleteScreenshot']>()
@@ -355,14 +345,7 @@ describe('feedback controls', () => {
   it.each(['screenshot', 'drawing', 'text'] as const)(
     'allows retrying %s Restore after Duplicate resolves the conflict while retaining the warning',
     async (kind) => {
-      const deleted = {
-        kind,
-        undoToken: 'delete-token',
-        itemId: 'deleted',
-        title: 'Unconfirmed item',
-        collectionId: snapshot.project.collections[0].id,
-        deletedAt: '2026-01-05T10:00:00.000Z',
-      };
+      const deleted = deletedItem({ kind, title: 'Unconfirmed item' });
       const message = `${COMMITTED_WRITE_WARNING} ${RESTORE_CONFIRMATION_FAILURE} Reload and compare the project before saving or restoring again.`;
       const restore = vi.fn().mockRejectedValueOnce(new Error(message));
       const duplicateScreenshot = vi.fn<ImnotaBridge['duplicateScreenshot']>();
@@ -430,14 +413,7 @@ describe('feedback controls', () => {
   )(
     'reveals recovery for $kind Restore after dismissing a real $noticeKind and allows retry after reload',
     async ({ kind, noticeKind }) => {
-      const deleted = {
-        kind,
-        undoToken: 'delete-token',
-        itemId: 'deleted',
-        title: 'Deleted item',
-        collectionId: snapshot.project.collections[0].id,
-        deletedAt: '2026-01-05T10:00:00.000Z',
-      };
+      const deleted = deletedItem({ kind, title: 'Deleted item' });
       let onWatchEvent!: (event: ProjectWatchEvent) => void;
       const restore = vi.fn();
       const reloadWatchedProject = vi.fn<WorkflowBridge['reloadWatchedProject']>();
@@ -514,14 +490,7 @@ describe('feedback controls', () => {
     'reveals recovery for deletion Undo after dismissing a real %s and allows Restore after reload',
     async (noticeKind) => {
       let onWatchEvent!: (event: ProjectWatchEvent) => void;
-      const deleted = {
-        kind: 'screenshot' as const,
-        undoToken: 'delete-token',
-        itemId: 'shot',
-        title: 'Screen',
-        collectionId: snapshot.project.collections[0].id,
-        deletedAt: '2026-01-05T10:00:00.000Z',
-      };
+      const deleted = deletedItem({ itemId: 'shot', title: 'Screen' });
       const listRecentlyDeleted = vi.fn<ImnotaBridge['listRecentlyDeleted']>(async () => [deleted]);
       const undoDeleteScreenshot = vi.fn<ImnotaBridge['undoDeleteScreenshot']>();
       const removed = { ...snapshot, projectRevision: 'deleted-revision' };
@@ -596,14 +565,7 @@ describe('feedback controls', () => {
   );
 
   it('allows immediate deletion Undo while a retained Restore warning is visible', async () => {
-    const deleted = {
-      kind: 'screenshot' as const,
-      undoToken: 'old-delete-token',
-      itemId: 'deleted',
-      title: 'Unconfirmed item',
-      collectionId: snapshot.project.collections[0].id,
-      deletedAt: '2026-01-05T10:00:00.000Z',
-    };
+    const deleted = deletedItem({ undoToken: 'old-delete-token', title: 'Unconfirmed item' });
     const message = `${COMMITTED_WRITE_WARNING} ${RESTORE_CONFIRMATION_FAILURE} Reload and compare.`;
     const undoDeleteScreenshot = vi
       .fn<ImnotaBridge['undoDeleteScreenshot']>()
@@ -635,9 +597,6 @@ describe('feedback controls', () => {
     await waitFor(() => expect(duplicateScreenshot).toHaveBeenCalledOnce());
     // Wait for adoption, then use the normal confirmed deletion and its Undo offer.
     await waitFor(() => expect(useAppStore.getState().snapshot).not.toBe(persisted));
-    act(() =>
-      useAppStore.setState((state) => ({ settings: { ...state.settings, confirmBeforeDeletion: true } })),
-    );
     fireEvent.click(screen.getByRole('button', { name: /^Delete screenshot:/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Move to trash' }));
     const undo = await screen.findByRole('button', { name: 'Undo' });
@@ -653,14 +612,7 @@ describe('feedback controls', () => {
   });
 
   it('restores from Recently deleted through the Undo bridge and shows an Undo conflict in the dialog', async () => {
-    const deleted = {
-      kind: 'screenshot' as const,
-      undoToken: 'delete-token',
-      itemId: 'shot-deleted',
-      title: 'Deleted screen',
-      collectionId: snapshot.project.collections[0].id,
-      deletedAt: '2026-01-05T10:00:00.000Z',
-    };
+    const deleted = deletedItem({ itemId: 'shot-deleted', title: 'Deleted screen' });
     const listRecentlyDeleted = vi.fn<ImnotaBridge['listRecentlyDeleted']>(async () => [deleted]);
     const undoDeleteScreenshot = vi
       .fn<ImnotaBridge['undoDeleteScreenshot']>()
@@ -695,10 +647,7 @@ describe('feedback controls', () => {
     useAppStore.setState((state) => ({
       settings: { ...state.settings, confirmBeforeDeletion: false },
     }));
-    const deleteScreenshot = vi.fn<ImnotaBridge['deleteScreenshot']>(async () => ({
-      snapshot,
-      undoToken: 'undo',
-    }));
+    const deleteScreenshot = mockDeleteScreenshot();
     const undoDeleteScreenshot = vi.fn<ImnotaBridge['undoDeleteScreenshot']>(async () => snapshot);
     await renderEditingProject({
       deleteScreenshot,
@@ -710,16 +659,10 @@ describe('feedback controls', () => {
     vi.useFakeTimers();
     try {
       fireEvent.click(screen.getByRole('button', { name: /^Delete screenshot:/ }));
-      await act(async () => {
-        await Promise.resolve();
-        await Promise.resolve();
-      });
+      await flushMicrotasks();
       expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
       pasteFromAddMenu();
-      await act(async () => {
-        await Promise.resolve();
-        await Promise.resolve();
-      });
+      await flushMicrotasks();
       expect(screen.getByTestId('error-toast')).toHaveTextContent('The clipboard does not contain an image.');
       expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
       act(() => vi.advanceTimersByTime(TOAST_ACTION_MS * 2));
@@ -728,10 +671,7 @@ describe('feedback controls', () => {
       act(() => vi.advanceTimersByTime(TOAST_ACTION_MS - 1));
       expect(undo).toBeInTheDocument();
       fireEvent.click(undo);
-      await act(async () => {
-        await Promise.resolve();
-        await Promise.resolve();
-      });
+      await flushMicrotasks();
       expect(undoDeleteScreenshot).toHaveBeenCalledWith({
         projectPath: '/workspace/project',
         undoToken: 'undo',
@@ -739,19 +679,13 @@ describe('feedback controls', () => {
     } finally {
       vi.useRealTimers();
     }
-    useAppStore.setState((state) => ({
-      settings: { ...state.settings, confirmBeforeDeletion: true },
-    }));
   });
 
   it.each(['expire', 'change-project'])('pauses hovered Undo during errors then handles %s', async (next) => {
     useAppStore.setState((state) => ({
       settings: { ...state.settings, confirmBeforeDeletion: false },
     }));
-    const deleteScreenshot = vi.fn<ImnotaBridge['deleteScreenshot']>(async () => ({
-      snapshot,
-      undoToken: 'undo',
-    }));
+    const deleteScreenshot = mockDeleteScreenshot();
     const undoDeleteScreenshot = vi.fn<ImnotaBridge['undoDeleteScreenshot']>(async () => snapshot);
     await renderEditingProject({
       deleteScreenshot,
@@ -763,17 +697,11 @@ describe('feedback controls', () => {
     vi.useFakeTimers();
     try {
       fireEvent.click(screen.getByRole('button', { name: /^Delete screenshot:/ }));
-      await act(async () => {
-        await Promise.resolve();
-        await Promise.resolve();
-      });
+      await flushMicrotasks();
       expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
       fireEvent.mouseEnter(document.querySelector('.toast')!);
       pasteFromAddMenu();
-      await act(async () => {
-        await Promise.resolve();
-        await Promise.resolve();
-      });
+      await flushMicrotasks();
       expect(screen.getByTestId('error-toast')).toHaveTextContent('The clipboard does not contain an image.');
       expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
       act(() => vi.advanceTimersByTime(TOAST_ACTION_MS * 2));
@@ -793,31 +721,10 @@ describe('feedback controls', () => {
       expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
     } finally {
       vi.useRealTimers();
-      useAppStore.setState((state) => ({ settings: { ...state.settings, confirmBeforeDeletion: true } }));
     }
-    useAppStore.setState((state) => ({
-      settings: { ...state.settings, confirmBeforeDeletion: true },
-    }));
   });
 
   it('lets the conflict-copy notice be dismissed', async () => {
-    const text = {
-      id: 'text',
-      kind: 'text' as const,
-      collectionId: '001-collection',
-      position: 0,
-      includeInExport: true,
-      createdAt: 'now',
-      updatedAt: 'now',
-      markdownFilename: 'text.md',
-    };
-    const conflict = {
-      ...text,
-      id: 'text-conflict',
-      position: 1,
-      includeInExport: false,
-      markdownFilename: 'conflict.md',
-    };
     let persisted: ProjectSnapshot = {
       ...snapshot,
       project: { ...snapshot.project, schemaVersion: 4, contentItems: [text] },
@@ -855,22 +762,13 @@ describe('feedback controls', () => {
   it.each([false, true])(
     'flushes stopped-watch drafts before reload (content fails: %s)',
     async (failContent) => {
-      const text = {
-        id: 'text',
-        kind: 'text' as const,
-        collectionId: '001-collection',
-        position: 1,
-        includeInExport: true,
-        createdAt: 'now',
-        updatedAt: 'now',
-        markdownFilename: 'text.md',
-      };
+      const positionedText = { ...text, position: 1 };
       let persisted = snapshot;
       const saveContentItem = vi.fn(async () => {
         if (failContent) throw new Error('Content disk full');
         return {
           snapshot: persisted,
-          itemId: text.id,
+          itemId: positionedText.id,
           contentRevision: 'next',
           conflictCreated: false,
           projectRevisionTransition: { before: 'project-1', after: 'next' },
@@ -889,7 +787,11 @@ describe('feedback controls', () => {
         startProjectWatch,
         stopProjectWatch,
         saveContentItem,
-        loadContentItem: async () => ({ item: text, markdown: 'Original', contentRevision: 'revision' }),
+        loadContentItem: async () => ({
+          item: positionedText,
+          markdown: 'Original',
+          contentRevision: 'revision',
+        }),
         reloadWatchedProject: async () => ({
           ok: true,
           value: { snapshot: persisted, projectRevision: 'next' },
@@ -897,10 +799,10 @@ describe('feedback controls', () => {
       });
       persisted = {
         ...editingSnapshot,
-        project: { ...editingSnapshot.project, schemaVersion: 4, contentItems: [text] },
+        project: { ...editingSnapshot.project, schemaVersion: 4, contentItems: [positionedText] },
       };
       fireEvent.change(note, { target: { value: 'Screenshot draft before crash' } });
-      act(() => useAppStore.getState().setProject(persisted, text.id));
+      act(() => useAppStore.getState().setProject(persisted, positionedText.id));
       const editor = await screen.findByRole('textbox', { name: 'Markdown' });
       fireEvent.change(editor, { target: { value: 'Text draft before crash' } });
       cleanup(); // The same unmount cleanup that runs when the app boundary catches a render crash.
@@ -921,25 +823,9 @@ describe('feedback controls', () => {
   );
 
   it('deletes the screenshot captured before confirmation when the selection changes', async () => {
-    const deleteScreenshot = vi.fn<ImnotaBridge['deleteScreenshot']>(async () => ({
-      snapshot,
-      undoToken: 'undo',
-    }));
+    const deleteScreenshot = mockDeleteScreenshot();
     await renderEditingProject({ deleteScreenshot });
-    act(() =>
-      useAppStore.setState((state) => ({
-        snapshot: {
-          ...state.snapshot!,
-          project: {
-            ...state.snapshot!.project,
-            screenshots: [
-              ...state.snapshot!.project.screenshots,
-              { ...state.snapshot!.project.screenshots[0], id: 'second-shot', title: 'Second screen' },
-            ],
-          },
-        },
-      })),
-    );
+    addSecondShot();
 
     fireEvent.click(screen.getByTestId('item-delete-shot'));
     await screen.findByRole('dialog', { name: 'Delete this screenshot?' });
@@ -955,25 +841,9 @@ describe('feedback controls', () => {
   });
 
   it('keeps a clicked row bound when another selection was already waiting for its save', async () => {
-    const deleteScreenshot = vi.fn<ImnotaBridge['deleteScreenshot']>(async () => ({
-      snapshot,
-      undoToken: 'undo',
-    }));
+    const deleteScreenshot = mockDeleteScreenshot();
     const { save, note } = await renderEditingProject({ deleteScreenshot });
-    act(() =>
-      useAppStore.setState((state) => ({
-        snapshot: {
-          ...state.snapshot!,
-          project: {
-            ...state.snapshot!.project,
-            screenshots: [
-              ...state.snapshot!.project.screenshots,
-              { ...state.snapshot!.project.screenshots[0], id: 'second-shot', title: 'Second screen' },
-            ],
-          },
-        },
-      })),
-    );
+    addSecondShot();
     let finishSave!: () => void;
     save.mockImplementation(
       (input) =>
@@ -1031,20 +901,7 @@ describe('feedback controls', () => {
         value: { snapshot: persisted, projectRevision: 'updated' },
       }),
     });
-    act(() =>
-      useAppStore.setState((state) => ({
-        snapshot: {
-          ...state.snapshot!,
-          project: {
-            ...state.snapshot!.project,
-            screenshots: [
-              ...state.snapshot!.project.screenshots,
-              { ...state.snapshot!.project.screenshots[0], id: 'second-shot', title: 'Second screen' },
-            ],
-          },
-        },
-      })),
-    );
+    addSecondShot();
     fireEvent.click(screen.getByTestId('item-delete-second-shot'));
     await screen.findByRole('dialog', { name: 'Delete this screenshot?' });
     expect(useAppStore.getState().activeScreenshotId).toBe('shot');
@@ -1060,10 +917,7 @@ describe('feedback controls', () => {
   });
 
   it('aborts a confirmed deletion when the project changed while the modal was open', async () => {
-    const deleteScreenshot = vi.fn<ImnotaBridge['deleteScreenshot']>(async () => ({
-      snapshot,
-      undoToken: 'undo',
-    }));
+    const deleteScreenshot = mockDeleteScreenshot();
     await renderEditingProject({ deleteScreenshot });
 
     fireEvent.click(screen.getByRole('button', { name: /^Delete screenshot:/ }));
@@ -1082,11 +936,7 @@ describe('feedback controls', () => {
   });
 
   it('deletes the current screenshot from its shortcut through the confirmation dialog', async () => {
-    useAppStore.setState((state) => ({ settings: { ...state.settings, confirmBeforeDeletion: true } }));
-    const deleteScreenshot = vi.fn<ImnotaBridge['deleteScreenshot']>(async () => ({
-      snapshot,
-      undoToken: 'undo',
-    }));
+    const deleteScreenshot = mockDeleteScreenshot();
     await renderEditingProject({ deleteScreenshot });
     expect(screen.getByTestId('item-delete-shot')).toHaveAttribute('title', 'Delete (Ctrl + Delete)');
 
@@ -1132,8 +982,6 @@ describe('feedback controls', () => {
     await waitFor(() => expect(useAppStore.getState().snapshot).toEqual(recovered));
     expect(screen.queryByTestId('snapshot-notice')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Undo delete' })).not.toBeInTheDocument();
-    expect(recovered.recoveredDeletes).toHaveLength(1);
-    expect(recovered.recoveredContentDeletes).toHaveLength(1);
   });
 
   it('remembers the restored project as the most recently opened collection', async () => {

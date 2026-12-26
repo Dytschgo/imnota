@@ -3,12 +3,21 @@ import type { ContentItemContent, SaveContentItemResult } from '../../shared/con
 import type { ProjectRevisionTransition, ProjectSnapshot } from '../../shared/types';
 import { useAutosaveCheckpoint } from '../useAutosaveCheckpoint';
 
+const CONFLICT_NOTICE =
+  'External edits were preserved. Your changes were saved as an excluded conflict copy.';
+
 interface Draft {
   projectPath: string;
   content: ContentItemContent;
   version: number;
   savedVersion: number;
+  /** A conflict copy was created and the user has not seen a clean save since. */
+  conflictNotice?: boolean;
   pendingAdoption?: { saved: SaveContentItemResult; version: number };
+}
+
+function isPending(draft: Draft | null): boolean {
+  return Boolean(draft && (draft.pendingAdoption || draft.version !== draft.savedVersion));
 }
 
 interface Options {
@@ -44,11 +53,7 @@ export function useContentPersistence(options: Options) {
   useEffect(() => {
     let cancelled = false;
     // Navigation normally flushes first. Keep edits through conflict identity handoffs too.
-    if (
-      draft.current &&
-      (draft.current.pendingAdoption || draft.current.version !== draft.current.savedVersion)
-    )
-      return;
+    if (isPending(draft.current)) return;
     if (!projectPath || !item) {
       draft.current = null;
       setContent(null);
@@ -57,12 +62,10 @@ export function useContentPersistence(options: Options) {
       setSaveState('saved');
       return;
     }
-    // An authoritative snapshot after our own save must not overwrite newer typing.
     if (
       draft.current?.projectPath === projectPath &&
       draft.current.content.item.id === item.id &&
-      (draft.current.version !== draft.current.savedVersion ||
-        draft.current.content.item.updatedAt === item.updatedAt)
+      draft.current.content.item.updatedAt === item.updatedAt
     )
       return;
     draft.current = null;
@@ -108,38 +111,37 @@ export function useContentPersistence(options: Options) {
   const flush = useCallback((): Promise<boolean> => {
     if (operation.current) return operation.current;
     operation.current = (async () => {
-      while (
-        draft.current &&
-        (draft.current.pendingAdoption || draft.current.version !== draft.current.savedVersion)
-      ) {
+      const adopt = async (current: Draft, token: number): Promise<boolean> => {
+        const { saved, version } = current.pendingAdoption!;
+        if (
+          !(await callbacks.current.acceptSnapshot(
+            saved.snapshot,
+            saved.itemId,
+            token,
+            saved.projectRevisionTransition,
+          ))
+        )
+          return false;
+        current.savedVersion = version;
+        current.pendingAdoption = undefined;
+        if (draft.current === current) setContent(current.content);
+        // Newer edits saved by this flush land in the same copy, so the notice still applies.
+        current.conflictNotice ||= saved.conflictCreated;
+        setError(current.conflictNotice ? CONFLICT_NOTICE : '');
+        return true;
+      };
+      while (draft.current && isPending(draft.current)) {
         const current = draft.current;
         const version = current.version;
         const captured = { ...current.content };
         let token: number | undefined;
         try {
           if (current.pendingAdoption) {
-            const pending = current.pendingAdoption;
             token = callbacks.current.beginMutation();
-            if (
-              !(await callbacks.current.acceptSnapshot(
-                pending.saved.snapshot,
-                pending.saved.itemId,
-                token,
-                pending.saved.projectRevisionTransition,
-              ))
-            )
+            if (!(await adopt(current, token)))
               throw new Error(
                 'Content was saved, but the project still needs to be reloaded. Retry to reconnect.',
               );
-            token = undefined;
-            current.savedVersion = pending.version;
-            current.pendingAdoption = undefined;
-            if (draft.current === current) setContent(current.content);
-            setError(
-              pending.saved.conflictCreated
-                ? 'External edits were preserved. Your changes were saved as an excluded conflict copy.'
-                : '',
-            );
             continue;
           }
           if (!(await callbacks.current.beforeSave()))
@@ -170,26 +172,10 @@ export function useContentPersistence(options: Options) {
             image,
           };
           current.pendingAdoption = { saved, version };
-          if (
-            !(await callbacks.current.acceptSnapshot(
-              saved.snapshot,
-              saved.itemId,
-              token,
-              saved.projectRevisionTransition,
-            ))
-          )
+          if (!(await adopt(current, token)))
             throw new Error(
               'Content was saved, but the latest project could not be adopted. Reload to review it.',
             );
-          token = undefined;
-          current.savedVersion = version;
-          current.pendingAdoption = undefined;
-          if (draft.current === current) setContent(current.content);
-          setError(
-            saved.conflictCreated
-              ? 'External edits were preserved. Your changes were saved as an excluded conflict copy.'
-              : '',
-          );
         } catch (reason) {
           if (token !== undefined) await callbacks.current.cancelMutation(token);
           setSaveState('error');
@@ -197,6 +183,8 @@ export function useContentPersistence(options: Options) {
           return false;
         }
       }
+      // The notice stays visible, but the next successful flush replaces it.
+      if (draft.current) draft.current.conflictNotice = false;
       setSaveState('saved');
       return true;
     })().finally(() => {
@@ -222,11 +210,7 @@ export function useContentPersistence(options: Options) {
     content,
     ...(options.nativeFaultVerification
       ? {
-          verificationPending: () =>
-            Boolean(
-              draft.current &&
-              (draft.current.pendingAdoption || draft.current.version !== draft.current.savedVersion),
-            ),
+          verificationPending: () => isPending(draft.current),
         }
       : {}),
     loading,
@@ -235,11 +219,12 @@ export function useContentPersistence(options: Options) {
     change,
     flush,
     /** Dismiss the notice only; a failed save keeps its error state and Retry. */
-    clearError: () => setError(''),
-    hasUnsavedChanges: Boolean(
-      draft.current &&
-      (draft.current.pendingAdoption || draft.current.version !== draft.current.savedVersion),
-    ),
+    clearError: () => {
+      // Dismissing a failure must not dismiss a conflict notice the user has not seen.
+      if (draft.current && error === CONFLICT_NOTICE) draft.current.conflictNotice = false;
+      setError('');
+    },
+    hasUnsavedChanges: isPending(draft.current),
     retry() {
       if (draft.current) void flush();
       else setReloadGeneration((value) => value + 1);

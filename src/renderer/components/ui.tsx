@@ -125,9 +125,9 @@ export function Modal({
     if (!dialog) return;
     const focusable = () =>
       Array.from(
-        dialog?.querySelectorAll<HTMLElement>(
+        dialog.querySelectorAll<HTMLElement>(
           'button, input, textarea, select, a[href], summary, [tabindex], [contenteditable]',
-        ) ?? [],
+        ),
       ).filter((element) => isTabStop(element) && isAvailableFocusTarget(element));
     const isTopDialog = () =>
       Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]'))
@@ -213,12 +213,12 @@ export function Modal({
         closeRef.current();
       }
     };
-    dialog?.addEventListener('keydown', keydown);
+    dialog.addEventListener('keydown', keydown);
     document.addEventListener('keydown', recoverBodyKey);
     return () => {
       document.removeEventListener('focusin', containFocus, true);
       document.removeEventListener('keydown', recoverBodyKey);
-      dialog?.removeEventListener('keydown', keydown);
+      dialog.removeEventListener('keydown', keydown);
       if (previous?.isConnected) previous.focus();
     };
   }, []);

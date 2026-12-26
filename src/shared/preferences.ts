@@ -59,7 +59,7 @@ export interface ShortcutPreferences {
 }
 
 /** Region capture is available by default on new Windows/macOS profiles; saved values remain per-profile. */
-export interface CapturePreferences {
+interface CapturePreferences {
   experimentalRegionCapture: boolean;
   /** Missing in existing profiles means off. Pending captures are kept until Add or Discard. */
   quickAccessCorner?: 'off' | 'left' | 'right';
@@ -78,12 +78,12 @@ export interface OnboardingPreferences {
  * Retired: the combined Add item menu was removed and the app ignores this value.
  * It stays in the schema so existing profiles validate and older builds keep their setting.
  */
-export interface WorkbenchPreferences {
+interface WorkbenchPreferences {
   screenshotFirstAdd: boolean;
 }
 
 /** Application-level acknowledgement; never stored with a project. */
-export interface UpdatePreferences {
+interface UpdatePreferences {
   whatsNewAcknowledgedVersion?: string;
 }
 
@@ -96,14 +96,12 @@ export const LOCAL_AGENT_ACCESS_HOST = '127.0.0.1';
 export const LOCAL_AGENT_ACCESS_PORT = 17384;
 export const LOCAL_AGENT_ACCESS_PATH = '/mcp';
 
-export function localAgentAccessUrl(port = LOCAL_AGENT_ACCESS_PORT): string {
-  return `http://${LOCAL_AGENT_ACCESS_HOST}:${port}${LOCAL_AGENT_ACCESS_PATH}`;
-}
+export const LOCAL_AGENT_ACCESS_URL = `http://${LOCAL_AGENT_ACCESS_HOST}:${LOCAL_AGENT_ACCESS_PORT}${LOCAL_AGENT_ACCESS_PATH}`;
 
-export const AGENT_ACCESS_STDIO_COMMAND_PLACEHOLDER = '<path-to-Imnota-executable>';
+const AGENT_ACCESS_STDIO_COMMAND_PLACEHOLDER = '<path-to-Imnota-executable>';
 
 /** Generic `mcpServers` entry for the loopback HTTP transport; most agents accept this shape. */
-export function localAgentAccessHttpSnippet(url = localAgentAccessUrl()): string {
+export function localAgentAccessHttpSnippet(url = LOCAL_AGENT_ACCESS_URL): string {
   return `${JSON.stringify({ mcpServers: { imnota: { type: 'http', url } } }, null, 2)}\n`;
 }
 
@@ -120,7 +118,7 @@ export function localAgentAccessStdioSnippet(
  * One prompt for any coding agent: it carries everything the agent needs to register the
  * Imnota MCP server in its own configuration, so Imnota never has to name or write editor files.
  */
-export function agentAccessSetupPrompt(url = localAgentAccessUrl()): string {
+export function agentAccessSetupPrompt(url = LOCAL_AGENT_ACCESS_URL): string {
   return [
     'Register the Imnota MCP server in your own MCP configuration and connect to it.',
     '',
@@ -157,7 +155,7 @@ export function agentAccessSetupPrompt(url = localAgentAccessUrl()): string {
 
 export type NativeCopyFunction = 'files' | 'files-rich' | 'rich';
 
-export interface NativeCopyPreferences {
+interface NativeCopyPreferences {
   defaultFunction: NativeCopyFunction;
 }
 
@@ -165,7 +163,7 @@ export interface NativeCopyPreferences {
  * Retired: saved export presets were removed from Settings and the app ignores them.
  * They stay in the schema so existing profiles validate and older builds keep them.
  */
-export interface ExportPreset {
+interface ExportPreset {
   id: string;
   name: string;
   defaultFunction: NativeCopyFunction;
@@ -173,7 +171,7 @@ export interface ExportPreset {
 }
 
 /** Application export Markdown options. Not stored on project.json. */
-export interface PromptExportPreferences {
+interface PromptExportPreferences {
   includeRecognisedText: boolean;
   /**
    * Record app, window title and time at capture or import, and write them into exported
@@ -196,7 +194,7 @@ export interface PreferenceSettings {
   agentAccess: AgentAccessPreferences;
 }
 
-export interface SettingsProfileProvenance {
+interface SettingsProfileProvenance {
   settingsFileExists: boolean;
   migratedFromLegacyProfile: boolean;
   initializedAsNewProfile?: boolean;
@@ -224,41 +222,18 @@ export const DEFAULT_APPEARANCE: AppearancePreferences = {
   darkBackgroundOpacity: 0.42,
 };
 
-/** Resolve a backdrop without mutating the shared legacy preference. */
-/** One backdrop serves both themes. Per-theme fields are retired and folded in on load. */
-export function appearanceBackdrop(appearance: AppearancePreferences): { image: string; opacity: number } {
-  return { image: appearance.backgroundImage, opacity: appearance.backgroundOpacity };
-}
-
-export const DEFAULT_ONBOARDING: OnboardingPreferences = {
-  completed: false,
-  completedVersion: 0,
-};
-
-export const DEFAULT_WORKBENCH: WorkbenchPreferences = {
-  screenshotFirstAdd: true,
-};
-
-export const DEFAULT_UPDATE_PREFERENCES: UpdatePreferences = {};
-export const DEFAULT_NATIVE_COPY_PREFERENCES: NativeCopyPreferences = { defaultFunction: 'files' };
-export const DEFAULT_AGENT_ACCESS: AgentAccessPreferences = { enabled: false };
-export const DEFAULT_PROMPT_EXPORT_PREFERENCES: PromptExportPreferences = {
-  includeRecognisedText: false,
-  includeSourceContext: false,
-};
-
 export const DEFAULT_PREFERENCE_SETTINGS: PreferenceSettings = {
   appearance: DEFAULT_APPEARANCE,
   backups: DEFAULT_BACKUP_PREFERENCES,
   shortcuts: { bindings: {} },
   capture: { experimentalRegionCapture: false },
-  onboarding: DEFAULT_ONBOARDING,
-  workbench: DEFAULT_WORKBENCH,
-  nativeCopy: DEFAULT_NATIVE_COPY_PREFERENCES,
-  promptExport: DEFAULT_PROMPT_EXPORT_PREFERENCES,
+  onboarding: { completed: false, completedVersion: 0 },
+  workbench: { screenshotFirstAdd: true },
+  nativeCopy: { defaultFunction: 'files' },
+  promptExport: { includeRecognisedText: false, includeSourceContext: false },
   exportPresets: [],
-  updates: DEFAULT_UPDATE_PREFERENCES,
-  agentAccess: DEFAULT_AGENT_ACCESS,
+  updates: {},
+  agentAccess: { enabled: false },
 };
 
 export function shouldShowOnboarding(

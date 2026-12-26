@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { pixelatedRegion } from './pixelate';
+import { maskBounds, pixelatedRegion, pixelationSample } from './pixelate';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -41,6 +41,23 @@ describe('pixelation sampling', () => {
     expect(output.imageSmoothingEnabled).toBe(false);
     const temporary = output.drawImage.mock.calls[0][0] as HTMLCanvasElement;
     expect([temporary.width, temporary.height]).toEqual([0, 0]);
+  });
+
+  it('covers the size the editor shows when a saved mask omits a dimension', () => {
+    const mask = { id: 'mask', x: -8, y: 50, height: -20, zIndex: 0, points: [0, 0] };
+    const small = { naturalWidth: 12, naturalHeight: 100 };
+    expect(pixelationSample(small, { ...mask, kind: 'pixelate' }).bounds).toEqual({
+      x: 0,
+      y: 30,
+      width: 12,
+      height: 20,
+    });
+    expect(maskBounds(12, 100, { ...mask, kind: 'blur' })).toEqual({ x: 0, y: 50, width: 12, height: 20 });
+    const noHeight = { id: 'mask', x: 5, y: 10, width: 30, zIndex: 0 };
+    const expected = { x: 5, y: 10, width: 30, height: 20 };
+    const normal = { naturalWidth: 100, naturalHeight: 100 };
+    expect(pixelationSample(normal, { ...noHeight, kind: 'pixelate' }).bounds).toEqual(expected);
+    expect(maskBounds(100, 100, { ...noHeight, kind: 'blur' })).toEqual(expected);
   });
 
   it('releases allocated canvases when the output context is unavailable', () => {

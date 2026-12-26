@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { COMMITTED_WRITE_WARNING } from '../../shared/write-outcome';
 import { useAutosaveCheckpoint } from '../useAutosaveCheckpoint';
+import type { ContentItem } from '../../shared/content-items';
 import type { ProjectWatchEvent } from '../../shared/workflow-bridge';
 import type {
   Annotation,
@@ -10,15 +11,9 @@ import type {
   ProjectSnapshot,
   ScreenshotRecord,
 } from '../../shared/types';
-import {
-  getRendererBridge,
-  screenshotSaveError,
-  workflowMessage,
-  workflowValue,
-  WorkflowRequestError,
-} from './workflow';
+import { screenshotSaveError, workflowMessage, workflowValue, WorkflowRequestError } from './workflow';
 
-export type SaveState = 'saved' | 'saving' | 'error';
+type SaveState = 'saved' | 'saving' | 'error';
 
 interface EditorDraft {
   key: string;
@@ -33,11 +28,6 @@ interface EditorDraft {
   lastAccess: number;
 }
 
-interface RevisionBearingResult {
-  projectRevision?: string;
-  warnings?: string[];
-}
-
 interface PendingMetadataEdit {
   generation: number;
   base: ProjectData;
@@ -49,7 +39,7 @@ interface MetadataMergeResult {
   conflicts: string[];
 }
 
-export interface ExternalProjectChange {
+interface ExternalProjectChange {
   kind: 'external-change' | 'watch-error' | 'metadata-conflict' | 'restore-warning';
   message: string;
 }
@@ -58,7 +48,7 @@ type UnresolvedExternalProjectChange = ExternalProjectChange & {
   kind: Exclude<ExternalProjectChange['kind'], 'restore-warning'>;
 };
 
-export interface ProjectPersistenceOptions {
+interface ProjectPersistenceOptions {
   snapshot: ProjectSnapshot | null;
   activeScreenshot: ScreenshotRecord | null;
   sessionGeneration?: number;
@@ -69,7 +59,7 @@ export interface ProjectPersistenceOptions {
   onSelectScreenshot(id: string): void;
 }
 
-export interface ProjectPersistenceController {
+interface ProjectPersistenceController {
   image: ImagePayload | null;
   annotations: Annotation[];
   loadedScreenshotId: string | null;
@@ -160,6 +150,20 @@ function mergeField<T>(path: string, base: T, local: T, external: T, conflicts: 
   return localChanged ? local : external;
 }
 
+function mergeFields<T, K extends keyof T>(
+  owner: string,
+  base: T,
+  local: T,
+  external: T,
+  conflicts: string[],
+  labels: Record<K, string>,
+): Pick<T, K> {
+  const merged = {} as Pick<T, K>;
+  for (const key of Object.keys(labels) as K[])
+    merged[key] = mergeField(`${owner} ${labels[key]}`, base[key], local[key], external[key], conflicts);
+  return merged;
+}
+
 function mergeTrackedProjectMetadata(
   base: ProjectData,
   local: ProjectData,
@@ -174,62 +178,31 @@ function mergeTrackedProjectMetadata(
   const localContent = new Map(local.contentItems?.map((item) => [item.id, item]));
   const project: ProjectData = {
     ...external,
-    name: mergeField('project name', base.name, local.name, external.name, conflicts),
-    description: mergeField(
-      'project description',
-      base.description,
-      local.description,
-      external.description,
-      conflicts,
-    ),
-    status: mergeField('project status', base.status, local.status, external.status, conflicts),
-    favourite: mergeField(
-      'project favourite',
-      base.favourite,
-      local.favourite,
-      external.favourite,
-      conflicts,
-    ),
-    exportPreferences: mergeField(
-      'export preferences',
-      base.exportPreferences,
-      local.exportPreferences,
-      external.exportPreferences,
-      conflicts,
-    ),
+    ...mergeFields('project', base, local, external, conflicts, {
+      name: 'name',
+      description: 'description',
+      status: 'status',
+      favourite: 'favourite',
+    }),
+    ...mergeFields('export', base, local, external, conflicts, { exportPreferences: 'preferences' }),
     collections: external.collections.map((externalCollection) => {
       const baseCollection = baseCollections.get(externalCollection.id);
       const localCollection = localCollections.get(externalCollection.id);
       if (!baseCollection || !localCollection) return externalCollection;
       return {
         ...externalCollection,
-        name: mergeField(
-          `collection ${externalCollection.id} name`,
-          baseCollection.name,
-          localCollection.name,
-          externalCollection.name,
+        ...mergeFields(
+          `collection ${externalCollection.id}`,
+          baseCollection,
+          localCollection,
+          externalCollection,
           conflicts,
-        ),
-        archived: mergeField(
-          `collection ${externalCollection.id} archive state`,
-          baseCollection.archived,
-          localCollection.archived,
-          externalCollection.archived,
-          conflicts,
-        ),
-        overallContext: mergeField(
-          `collection ${externalCollection.id} overall context`,
-          baseCollection.overallContext,
-          localCollection.overallContext,
-          externalCollection.overallContext,
-          conflicts,
-        ),
-        comparison: mergeField(
-          `collection ${externalCollection.id} comparison`,
-          baseCollection.comparison,
-          localCollection.comparison,
-          externalCollection.comparison,
-          conflicts,
+          {
+            name: 'name',
+            archived: 'archive state',
+            overallContext: 'overall context',
+            comparison: 'comparison',
+          },
         ),
         updatedAt:
           localCollection.updatedAt !== baseCollection.updatedAt
@@ -243,47 +216,20 @@ function mergeTrackedProjectMetadata(
       if (!baseScreenshot || !localScreenshot) return externalScreenshot;
       return {
         ...externalScreenshot,
-        collectionId: mergeField(
-          `screenshot ${externalScreenshot.id} collection`,
-          baseScreenshot.collectionId,
-          localScreenshot.collectionId,
-          externalScreenshot.collectionId,
+        ...mergeFields(
+          `screenshot ${externalScreenshot.id}`,
+          baseScreenshot,
+          localScreenshot,
+          externalScreenshot,
           conflicts,
-        ),
-        title: mergeField(
-          `screenshot ${externalScreenshot.id} title`,
-          baseScreenshot.title,
-          localScreenshot.title,
-          externalScreenshot.title,
-          conflicts,
-        ),
-        description: mergeField(
-          `screenshot ${externalScreenshot.id} description`,
-          baseScreenshot.description,
-          localScreenshot.description,
-          externalScreenshot.description,
-          conflicts,
-        ),
-        position: mergeField(
-          `screenshot ${externalScreenshot.id} position`,
-          baseScreenshot.position,
-          localScreenshot.position,
-          externalScreenshot.position,
-          conflicts,
-        ),
-        priority: mergeField(
-          `screenshot ${externalScreenshot.id} priority`,
-          baseScreenshot.priority,
-          localScreenshot.priority,
-          externalScreenshot.priority,
-          conflicts,
-        ),
-        includeInExport: mergeField(
-          `screenshot ${externalScreenshot.id} prompt inclusion`,
-          baseScreenshot.includeInExport,
-          localScreenshot.includeInExport,
-          externalScreenshot.includeInExport,
-          conflicts,
+          {
+            collectionId: 'collection',
+            title: 'title',
+            description: 'description',
+            position: 'position',
+            priority: 'priority',
+            includeInExport: 'prompt inclusion',
+          },
         ),
         updatedAt:
           localScreenshot.updatedAt !== baseScreenshot.updatedAt
@@ -300,19 +246,13 @@ function mergeTrackedProjectMetadata(
       if (!before || !edited) return item;
       return {
         ...item,
-        position: mergeField(
-          `item ${item.id} position`,
-          before.position,
-          edited.position,
-          item.position,
+        ...mergeFields<ContentItem, 'position' | 'includeInExport'>(
+          `item ${item.id}`,
+          before,
+          edited,
+          item,
           conflicts,
-        ),
-        includeInExport: mergeField(
-          `item ${item.id} visibility`,
-          before.includeInExport,
-          edited.includeInExport,
-          item.includeInExport,
-          conflicts,
+          { position: 'position', includeInExport: 'visibility' },
         ),
         ...(item.kind === 'drawing' && before.kind === 'drawing' && edited.kind === 'drawing'
           ? {
@@ -633,7 +573,7 @@ export function useProjectPersistence({
     setDraft(null);
     if (!loadingScreenshots.current.has(activeKey))
       loadingScreenshots.current.set(activeKey, activeScreenshot);
-    void getRendererBridge()
+    void window.imnota
       .loadScreenshotContent({ projectPath: snapshot.projectPath, screenshot: activeScreenshot })
       .then((content) => {
         if (identity !== loadIdentity.current || activeKeyRef.current !== activeKey) return;
@@ -697,7 +637,7 @@ export function useProjectPersistence({
           if (activeKeyRef.current === key) setSaveState('saving');
           const saveRevision = source.editRevision;
           try {
-            const result = await getRendererBridge().saveScreenshotContent({
+            const result = await window.imnota.saveScreenshotContent({
               projectPath: source.projectPath,
               screenshot: structuredClone(source.screenshot),
               annotations: structuredClone(source.annotations),
@@ -707,8 +647,8 @@ export function useProjectPersistence({
             if (inFlight.current.get(key) !== operationHolder.current) return false;
             const current = drafts.current.get(key);
             if (!current) return true;
-            const resultRevision = (result as typeof result & RevisionBearingResult).projectRevision;
-            const resultWarnings = (result as typeof result & RevisionBearingResult).warnings;
+            const resultRevision = result.projectRevision;
+            const resultWarnings = result.warnings;
             if (resultWarnings?.length) setWarning(`Saved with a warning: ${resultWarnings.join(' ')}`);
             ownRevisionGeneration.current += 1;
             if (result.conflictCreated) {
@@ -737,10 +677,8 @@ export function useProjectPersistence({
               callbacks.current.onSelectScreenshot(result.savedScreenshotId);
               const currentSnapshot = snapshotRef.current;
               const sourceThumb = currentSnapshot?.thumbnails[source.screenshot.id];
-              const authoritativeSnapshot = currentSnapshot
-                ? { ...currentSnapshot, project: result.project }
-                : null;
-              if (authoritativeSnapshot) lastSavedSnapshot.current = authoritativeSnapshot;
+              if (currentSnapshot)
+                lastSavedSnapshot.current = { ...currentSnapshot, project: result.project };
               const metadataOverlay = overlayTrackedMetadata(result.project);
               const displayProject = {
                 ...metadataOverlay.project,
@@ -750,16 +688,14 @@ export function useProjectPersistence({
                     : serverScreenshot,
                 ),
               };
-              const nextSnapshot = currentSnapshot
-                ? {
-                    ...currentSnapshot,
-                    project: displayProject,
-                    thumbnails: sourceThumb
-                      ? { ...currentSnapshot.thumbnails, [result.savedScreenshotId]: sourceThumb }
-                      : currentSnapshot.thumbnails,
-                  }
-                : null;
-              if (nextSnapshot) {
+              if (currentSnapshot) {
+                const nextSnapshot = {
+                  ...currentSnapshot,
+                  project: displayProject,
+                  thumbnails: sourceThumb
+                    ? { ...currentSnapshot.thumbnails, [result.savedScreenshotId]: sourceThumb }
+                    : currentSnapshot.thumbnails,
+                };
                 snapshotRef.current = nextSnapshot;
                 callbacks.current.onSnapshot(nextSnapshot);
               }
@@ -789,8 +725,7 @@ export function useProjectPersistence({
             drafts.current.set(key, next);
             const currentSnapshot = snapshotRef.current;
             if (currentSnapshot?.projectPath === source.projectPath) {
-              const authoritativeSnapshot = { ...currentSnapshot, project: result.project };
-              lastSavedSnapshot.current = authoritativeSnapshot;
+              lastSavedSnapshot.current = { ...currentSnapshot, project: result.project };
               const metadataOverlay = overlayTrackedMetadata(result.project);
               const displayProject = {
                 ...metadataOverlay.project,
@@ -904,7 +839,7 @@ export function useProjectPersistence({
   );
 
   useEffect(() => {
-    const bridge = getRendererBridge();
+    const bridge = window.imnota;
     const projectPath = snapshot?.projectPath;
     let cancelled = false;
     publishAcceptedRevision(null);
@@ -1026,7 +961,7 @@ export function useProjectPersistence({
         try {
           const intended = metadataInFlight.current?.project ?? captured.project;
           const saved = workflowValue(
-            await getRendererBridge().saveProjectCompareAndSwap({
+            await window.imnota.saveProjectCompareAndSwap({
               watchId: id,
               expectedRevision: revision,
               project: intended,
@@ -1073,7 +1008,7 @@ export function useProjectPersistence({
   const withReloadWatch = useCallback(
     async (save: () => Promise<boolean>): Promise<boolean> => {
       if (mounted.current || !snapshotRef.current) return save();
-      const bridge = getRendererBridge();
+      const bridge = window.imnota;
       let recoveryWatch: string | null = null;
       recovering.current = true;
       recoveryRevision.current ??= stoppedRevision.current;
@@ -1217,9 +1152,7 @@ export function useProjectPersistence({
       }
       if (!isCurrent()) return false;
       try {
-        const latest = workflowValue(
-          await getRendererBridge().reloadWatchedProject({ watchId: watchId.current }),
-        );
+        const latest = workflowValue(await window.imnota.reloadWatchedProject({ watchId: watchId.current }));
         if (!isCurrent()) return false;
         const reloadedProjectPath = latest.snapshot.projectPath;
         for (const [key, retained] of drafts.current) {
@@ -1301,11 +1234,10 @@ export function useProjectPersistence({
           return false;
         }
         try {
-          const latest = workflowValue(await getRendererBridge().reloadWatchedProject({ watchId: id }));
+          const latest = workflowValue(await window.imnota.reloadWatchedProject({ watchId: id }));
           next = {
             ...latest.snapshot,
             warnings: authoritativeSnapshot.warnings ?? latest.snapshot.warnings,
-            recoveredDeletes: authoritativeSnapshot.recoveredDeletes ?? latest.snapshot.recoveredDeletes,
           };
           revision = latest.projectRevision;
         } catch (reason) {
@@ -1495,7 +1427,7 @@ export function useProjectPersistence({
       try {
         // Always reload after a native mutation. Its response can be older than edits saved while the
         // native request was in flight, whereas the watcher returns the latest authoritative snapshot.
-        const latest = workflowValue(await getRendererBridge().reloadWatchedProject({ watchId: id }));
+        const latest = workflowValue(await window.imnota.reloadWatchedProject({ watchId: id }));
         if (!isCurrent()) return cancelAdoption();
         if (restoredRevision && latest.projectRevision !== restoredRevision)
           throw new Error(
@@ -1513,13 +1445,7 @@ export function useProjectPersistence({
         const acceptedSnapshot = {
           ...latest.snapshot,
           project: overlaid.project,
-          warnings: (mutationSnapshot as ProjectSnapshot & RevisionBearingResult).warnings,
-          recoveredDeletes: (
-            mutationSnapshot as ProjectSnapshot & {
-              recoveredDeletes?: Array<{ undoToken: string; screenshotId: string }>;
-            }
-          ).recoveredDeletes,
-          recoveredContentDeletes: mutationSnapshot.recoveredContentDeletes,
+          warnings: mutationSnapshot.warnings,
         };
         snapshotRef.current = acceptedSnapshot;
         callbacks.current.onSnapshot(acceptedSnapshot, selectScreenshotId);
@@ -1593,7 +1519,7 @@ export function useProjectPersistence({
         );
       const saved = lastSavedSnapshot.current;
       if (!saved) throw new Error('Open a project before preparing prompt bundles.');
-      if (!saved || !saved.project.collections.some((item) => item.id === requestedCollectionId))
+      if (!saved.project.collections.some((item) => item.id === requestedCollectionId))
         throw new Error('The selected collection is no longer available.');
       return { snapshot: structuredClone(saved), collectionId: requestedCollectionId };
     },

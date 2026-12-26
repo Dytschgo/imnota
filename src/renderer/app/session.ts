@@ -2,7 +2,7 @@ import type { AppView } from '../store';
 
 const SESSION_KEY = 'imnota:last-session';
 
-export interface SessionCheckpoint {
+interface SessionCheckpoint {
   workspacePath: string | null;
   view: AppView;
   projectPath: string | null;

@@ -59,7 +59,6 @@ beforeEach(() => {
     width: image.width,
     height: image.height,
     bounds: { x: 0, y: 0, width: image.width, height: image.height },
-    sourceBounds: { x: 0, y: 0, width: image.width, height: image.height },
   }));
 });
 afterEach(() => {
@@ -150,14 +149,12 @@ it('reports mismatched dimensions without linking views or stretching images', a
       width: 200,
       height: 100,
       bounds: { x: 0, y: 0, width: 200, height: 100 },
-      sourceBounds: { x: 0, y: 0, width: 200, height: 100 },
     })
     .mockResolvedValueOnce({
       dataUrl: 'data:image/png;base64,two',
       width: 300,
       height: 100,
       bounds: { x: 0, y: 0, width: 300, height: 100 },
-      sourceBounds: { x: 0, y: 0, width: 300, height: 100 },
     });
   await open();
   await screen.findByText(/Rendered dimensions differ/);

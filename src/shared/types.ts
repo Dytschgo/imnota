@@ -13,7 +13,7 @@ import type { ContentSearchRequest, ContentSearchResponse } from './content-sear
 import type { BackupBridge } from './backups.js';
 import type { RecentlyDeletedItem } from './recently-deleted.js';
 
-export type ProjectStatus = 'active' | 'archived';
+type ProjectStatus = 'active' | 'archived';
 export type Priority = 'low' | 'medium' | 'high';
 export type AnnotationKind =
   | 'arrow'
@@ -87,7 +87,7 @@ export interface NoteFields {
   additionalNotes: string;
 }
 
-export interface ExportPreferences {
+interface ExportPreferences {
   includeOriginalScreenshots: boolean;
   includeAnnotationMetadata: boolean;
   template: 'default';
@@ -135,10 +135,6 @@ export interface ProjectSnapshot {
   /** Revision of project.json used for compare-and-swap metadata saves. */
   projectRevision?: string;
   warnings?: string[];
-  /** Delete journals recovered during open that still carry a valid Undo grant. */
-  recoveredDeletes?: Array<{ undoToken: string; screenshotId: string }>;
-  /** Mixed-content delete journals recovered during open with a valid Undo grant. */
-  recoveredContentDeletes?: Array<{ undoToken: string; itemId: string }>;
 }
 
 /** Display-only metadata. Load a ProjectSnapshot before any project mutation. */
@@ -168,7 +164,7 @@ export interface WorkspaceSettings {
 
 export type UpdateChannel = 'stable' | 'nightly';
 
-export type UpdateState =
+type UpdateState =
   'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error';
 export interface UpdateStatus {
   installing?: boolean;
@@ -197,7 +193,7 @@ export interface ProjectRevisionTransition {
   after: string;
 }
 
-export interface SaveScreenshotResult {
+interface SaveScreenshotResult {
   project: ProjectData;
   savedScreenshotId: string;
   conflictCreated: boolean;
@@ -274,8 +270,8 @@ export interface ImnotaBridge extends WorkflowBridge, ContentBridge, BackupBridg
   deleteProject(projectPath: string): Promise<void>;
   openPath(targetPath: string): Promise<void>;
   openDiagnosticsFolder(): Promise<void>;
-  copyText(text: string): Promise<void>;
   copyContext(input: { markdown: string; imageDataUrl: string }): Promise<ClipboardFormatsReport>;
+  copyText(text: string): Promise<void>;
   copyImage(dataUrl: string): Promise<void>;
   prepareOnboardingHandoff(input: {
     markdown: string;

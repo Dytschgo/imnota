@@ -7,7 +7,7 @@ const EXPORT_PADDING = 24;
 const MAX_EXPORT_SIDE = 4096;
 const MAX_EXPORT_PIXELS = 16_000_000;
 
-export type DrawingSource = {
+type DrawingSource = {
   elements?: unknown[];
   appState?: Record<string, unknown>;
   files?: Record<string, unknown>;
@@ -24,13 +24,6 @@ const ALLOWED_ELEMENT_TYPES = new Set([
   'text',
 ]);
 
-export class DrawingSourceError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'DrawingSourceError';
-  }
-}
-
 export function isAllowedDrawingElement(element: unknown): boolean {
   const type = element && typeof element === 'object' ? (element as { type?: unknown }).type : undefined;
   return typeof type === 'string' && ALLOWED_ELEMENT_TYPES.has(type);
@@ -42,27 +35,20 @@ export function parseDrawingSource(source: string): Required<DrawingSource> {
 
   try {
     const parsed: unknown = JSON.parse(source);
-    if (!parsed || typeof parsed !== 'object')
-      throw new DrawingSourceError('Drawing source is not an object.');
-
+    if (!parsed || typeof parsed !== 'object') throw new Error();
     const drawing = parsed as DrawingSource;
-    if (!Array.isArray(drawing.elements))
-      throw new DrawingSourceError('Drawing source does not contain an elements array.');
-    if (drawing.appState !== undefined && (!drawing.appState || typeof drawing.appState !== 'object'))
-      throw new DrawingSourceError('Drawing source has an invalid app state.');
-    if (drawing.files !== undefined && (!drawing.files || typeof drawing.files !== 'object'))
-      throw new DrawingSourceError('Drawing source has invalid files.');
-    if (drawing.files && Object.keys(drawing.files).length > 0)
-      throw new DrawingSourceError('Images and other binary files are not supported in local drawings.');
-
-    if (!drawing.elements.every(isAllowedDrawingElement))
-      throw new DrawingSourceError('Drawing source contains an unsupported element type.');
+    if (
+      !Array.isArray(drawing.elements) ||
+      (drawing.appState !== undefined && (!drawing.appState || typeof drawing.appState !== 'object')) ||
+      (drawing.files !== undefined && (!drawing.files || typeof drawing.files !== 'object')) ||
+      (drawing.files && Object.keys(drawing.files).length > 0) ||
+      !drawing.elements.every(isAllowedDrawingElement)
+    )
+      throw new Error();
 
     return { elements: drawing.elements, appState: drawing.appState ?? {}, files: {} };
   } catch {
-    throw new DrawingSourceError(
-      'This drawing could not be read safely. Its original source was left unchanged.',
-    );
+    throw new Error('This drawing could not be read safely. Its original source was left unchanged.');
   }
 }
 
@@ -103,17 +89,9 @@ function exportDimensions(width: number, height: number) {
  * determines the content bounds, including arrows connected to moved shapes.
  */
 export async function renderDrawing(source: string): Promise<ImagePayload> {
-  const parsed = parseDrawingSource(source);
-  const restored = restore(
-    {
-      elements: parsed.elements,
-      appState: parsed.appState,
-      files: parsed.files,
-    } as Parameters<typeof restore>[0],
-    null,
-    null,
-    { repairBindings: true },
-  );
+  const restored = restore(parseDrawingSource(source) as Parameters<typeof restore>[0], null, null, {
+    repairBindings: true,
+  });
   const elements = getNonDeletedElements(restored.elements);
 
   if (!elements.length) return emptyDrawing();
@@ -138,8 +116,7 @@ export async function renderDrawing(source: string): Promise<ImagePayload> {
   return {
     filename: 'drawing.png',
     dataUrl,
-    width: await imageDimension(dataUrl, 'width'),
-    height: await imageDimension(dataUrl, 'height'),
+    ...(await imageSize(dataUrl)),
   };
 }
 
@@ -152,11 +129,11 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   });
 }
 
-function imageDimension(dataUrl: string, property: 'width' | 'height'): Promise<number> {
+function imageSize(dataUrl: string): Promise<{ width: number; height: number }> {
   return new Promise((resolve, reject) => {
     const image = new Image();
     image.onerror = () => reject(new Error('Could not measure drawing export.'));
-    image.onload = () => resolve(image[property]);
+    image.onload = () => resolve({ width: image.width, height: image.height });
     image.src = dataUrl;
   });
 }

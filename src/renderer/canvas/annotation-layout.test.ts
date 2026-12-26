@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'vitest';
+import { textAnnotationLayout } from '../../shared/annotation-geometry';
 import {
   committedTextAnnotationSize,
   edgePanVelocity,
   exportContrastColor,
   liveTextColor,
   sourceSizeFromEditorResize,
-  textAnnotationLayout,
   textEditorPresentationSize,
 } from './annotation-layout';
 
@@ -62,7 +62,6 @@ describe('annotation canvas helpers', () => {
       },
       measure,
     );
-    expect(layout.lineCount).toBeGreaterThan(1);
     expect(layout.wrappedText).toContain('\n');
     expect(layout.height).toBeGreaterThan(50);
   });
@@ -88,17 +87,14 @@ describe('annotation canvas helpers', () => {
     const measure = (text: string) => text.length * 10;
     const layout = textAnnotationLayout(annotation, measure);
     const presentations = [0.25, 1, 2].map((scale) => textEditorPresentationSize(layout, scale));
-    const committed = [0.25, 1, 2].map(() =>
-      committedTextAnnotationSize(annotation, annotation.text, measure),
-    );
+    const committed = committedTextAnnotationSize(annotation, annotation.text, measure);
 
     expect(presentations).toEqual([
       { width: 160, height: 60 },
       { width: 160, height: 62 },
       { width: 240, height: 124 },
     ]);
-    expect(new Set(committed.map((size) => `${size.width}x${size.height}`))).toHaveLength(1);
-    expect(committed[0]).toEqual({ width: 120, height: 62 });
+    expect(committed).toEqual({ width: 120, height: 62 });
   });
 
   test('converts only an explicit visual resize back to source geometry', () => {

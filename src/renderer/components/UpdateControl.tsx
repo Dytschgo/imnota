@@ -138,7 +138,7 @@ export function UpdateControl({
         <RefreshCw size={16} />
         {status.state === 'error' ? 'Retry' : 'Check for updates'}
       </Button>
-      {status.state === 'available' && (
+      {(status.state === 'available' || (status.state === 'not-available' && status.manualDownload)) && (
         <Button
           disabled={locked}
           onClick={() => void run(onDownload ?? (() => window.imnota.downloadUpdate()))}
@@ -157,14 +157,6 @@ export function UpdateControl({
         >
           <span style={{ transform: `scaleX(${Math.max(0, Math.min(100, status.percent ?? 0)) / 100})` }} />
         </div>
-      )}
-      {status.state === 'not-available' && status.manualDownload && (
-        <Button
-          disabled={locked}
-          onClick={() => void run(onDownload ?? (() => window.imnota.downloadUpdate()))}
-        >
-          Open selected channel download
-        </Button>
       )}
       {status.state === 'downloaded' && (
         <Button

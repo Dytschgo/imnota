@@ -446,7 +446,7 @@ it.each([
   });
 });
 
-it('rejects unknown collections, duplicate IDs, and mismatched content paths', () => {
+it('rejects traversal collection IDs and duplicate collection IDs', () => {
   const project = emptyProject('New', '');
   expect(() =>
     validateProject({ ...project, collections: [{ ...project.collections[0], id: '../escape' }] }),
@@ -458,7 +458,6 @@ it('rejects unknown collections, duplicate IDs, and mismatched content paths', (
 
 it('automatically names an empty collection and archives the previous current collection', () => {
   const project = emptyProject('New', '', 'My Workspace');
-  project.screenshots = [];
   const next = addEmptyCollection(project, 'My Workspace', '002-collection', '2026-02-01');
   expect(next.collections).toMatchObject([
     { id: '001-collection', archived: true },
@@ -469,5 +468,4 @@ it('automatically names an empty collection and archives the previous current co
       overallContext: '',
     },
   ]);
-  expect(next.screenshots).toEqual([]);
 });

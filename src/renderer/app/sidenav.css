@@ -3,10 +3,6 @@
   padding-bottom: 0;
 }
 
-.side-nav [hidden] {
-  display: none;
-}
-
 .side-nav-scroll {
   display: flex;
   flex: 1;
@@ -119,9 +115,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.side-nav-collection-name {
   font-size: 12px;
   font-weight: 600;
 }

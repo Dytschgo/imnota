@@ -1,12 +1,9 @@
 .annotation-toolbar.toolbar {
   position: relative;
   flex: 1 1 360px;
-  flex-wrap: wrap;
   align-content: center;
   gap: 4px;
-  min-width: 0;
   max-width: 100%;
-  overflow: visible;
 }
 
 .annotation-primary-tools.tool-group,
@@ -20,7 +17,6 @@
 }
 
 .annotation-toolbar .icon-button {
-  position: relative;
   border-radius: 6px;
 }
 
@@ -31,7 +27,6 @@
 }
 
 .annotation-tooltip-anchor {
-  position: relative;
   display: inline-flex;
 }
 
@@ -93,7 +88,6 @@
   position: absolute;
   z-index: 35;
   top: calc(100% + 9px);
-  left: 0;
   width: 286px;
   max-height: min(460px, calc(100vh - 110px));
   overflow: auto;
@@ -160,7 +154,6 @@
 }
 
 .annotation-more-menu strong {
-  color: currentColor;
   font-size: 11px;
   font-weight: 650;
 }

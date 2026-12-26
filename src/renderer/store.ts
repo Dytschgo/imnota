@@ -35,7 +35,7 @@ interface AppState {
 
 function localValue(key: string): string | null {
   try {
-    return typeof localStorage === 'undefined' ? null : localStorage.getItem(key);
+    return localStorage.getItem(key);
   } catch {
     return null;
   }
@@ -43,7 +43,7 @@ function localValue(key: string): string | null {
 
 function remember(key: string, value: string): void {
   try {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(key, value);
+    localStorage.setItem(key, value);
   } catch {
     // Local UI preferences are best effort and never affect project data.
   }
@@ -98,9 +98,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const collectionId =
       selectedItem?.collectionId ??
       snapshot?.project.collections.find(
-        (collection) =>
-          collection.id ===
-          (get().snapshot?.project.id === snapshot.project.id ? get().activeCollectionId : remembered),
+        (collection) => collection.id === (sameProject ? get().activeCollectionId : remembered),
       )?.id ??
       [...(snapshot?.project.collections ?? [])]
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
@@ -108,6 +106,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       snapshot?.project.collections[0]?.id ??
       '001-collection';
     if (snapshot && selectedItem) remember(`imnota:last-collection:${snapshot.project.id}`, collectionId);
+    const collectionItems = snapshot ? orderedCollectionItems(snapshot.project, collectionId) : [];
     set({
       snapshot,
       projects: snapshot
@@ -119,10 +118,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         : get().projects,
       activeCollectionId: collectionId,
       activeScreenshotId:
-        (snapshot ? orderedCollectionItems(snapshot.project, collectionId) : []).find(
+        collectionItems.find(
           (shot) => shot.id === (selectedItemId ?? (sameProject ? get().activeScreenshotId : null)),
         )?.id ??
-        (snapshot ? orderedCollectionItems(snapshot.project, collectionId) : [])[0]?.id ??
+        collectionItems[0]?.id ??
         null,
       view: snapshot ? 'workspace' : 'projects',
     });

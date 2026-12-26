@@ -5,7 +5,7 @@ import { PromptBundleCard } from './PromptBundleCard';
 import { PromptSharingDialog } from './PromptSharingDialog';
 import { usePromptBundleController } from './usePromptBundleController';
 import { describe, expect, test, vi } from 'vitest';
-import type { Annotation, ProjectData, ProjectSnapshot, ScreenshotRecord } from '../../shared/types';
+import type { Annotation, ProjectSnapshot, ScreenshotRecord } from '../../shared/types';
 import type {
   PromptExportBundleContent,
   PromptExportBundleGrant,
@@ -16,7 +16,6 @@ import type {
 import type { PromptBundleComposition } from '../prompt-bundle-render';
 import {
   PromptBundleControllerEngine,
-  MAX_RETAINED_EXPORT_CHARACTERS,
   type PromptBundleComposeControllerOptions,
   type PromptBundleControllerBridge,
   type PromptBundleControllerRendering,
@@ -24,8 +23,18 @@ import {
   type SavedPromptExportContext,
 } from './prompt-export-controller-core';
 
+import { MAX_RETAINED_EXPORT_CHARACTERS } from './prompt-export-controller-helpers';
+
 const PNG = 'data:image/png;base64,QUJD';
 const THUMBNAIL = 'data:image/png;base64,VEhVTUI=';
+
+function deferred<T = void>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
 
 function ok<T>(value: T): WorkflowResult<T> {
   return { ok: true, value };
@@ -49,6 +58,19 @@ function screenshot(index: number, includeInExport = true): ScreenshotRecord {
     originalWidth: 100,
     originalHeight: 80,
     includeInExport,
+  };
+}
+
+function textItem(id: string) {
+  return {
+    id,
+    collectionId: 'collection',
+    kind: 'text' as const,
+    position: 0,
+    includeInExport: true,
+    createdAt: '2026-09-07T10:00:00.000Z',
+    updatedAt: '2026-09-07T10:00:00.000Z',
+    markdownFilename: `${id}.md`,
   };
 }
 
@@ -149,16 +171,7 @@ function fakeBridge(options: FakeBridgeOptions = {}) {
     async loadContentItem({ itemId }) {
       if (itemId.startsWith('text'))
         return {
-          item: {
-            id: itemId,
-            collectionId: 'collection',
-            kind: 'text' as const,
-            position: 0,
-            includeInExport: true,
-            createdAt: '2026-09-07T10:00:00.000Z',
-            updatedAt: '2026-09-07T10:00:00.000Z',
-            markdownFilename: `${itemId}.md`,
-          },
+          item: textItem(itemId),
           markdown: `Text body for ${itemId}.`,
           contentRevision: `revision-${itemId}`,
         };
@@ -211,7 +224,6 @@ function fakeBridge(options: FakeBridgeOptions = {}) {
         status: 'completed',
         published: true,
         bundles: grants(input.sessionId),
-        hasMasterMarkdown: Boolean(input.masterMarkdown),
         warnings: [],
       });
     },
@@ -221,7 +233,6 @@ function fakeBridge(options: FakeBridgeOptions = {}) {
         status: 'cancelled',
         published: grants(sessionId).length > 0,
         bundles: grants(sessionId),
-        hasMasterMarkdown: false,
         warnings: [],
       });
     },
@@ -299,7 +310,6 @@ function fakeRendering(options: FakeRenderingOptions = {}) {
         width: options.preflightSize?.width ?? image.width,
         height: options.preflightSize?.height ?? image.height,
         bounds: { x: 0, y: 0, width: image.width, height: image.height },
-        sourceBounds: { x: 0, y: 0, width: image.width, height: image.height },
       };
     },
     async compose(bundle, composeOptions) {
@@ -391,10 +401,8 @@ describe('prompt export controller orchestration', () => {
     'does not celebrate a cancelled repeat %s',
     async (action) => {
       let pause = false;
-      let release!: () => void;
-      const gate = new Promise<void>((resolve) => {
-        release = resolve;
-      });
+
+      const { promise: gate, resolve: release } = deferred<void>();
       const native = fakeBridge();
       const controller = engine(
         async () => {
@@ -472,23 +480,17 @@ describe('prompt export controller orchestration', () => {
 
   test('clears cleanup recovery feedback when cancellation races a failing finish', async () => {
     const native = fakeBridge();
-    let finish!: (value: WorkflowResult<PromptExportFinalized>) => void;
-    const finishing = new Promise<WorkflowResult<PromptExportFinalized>>((resolve) => {
-      finish = resolve;
-    });
-    let entered!: () => void;
-    const started = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
+
+    const { promise: finishing, resolve: finish } = deferred<WorkflowResult<PromptExportFinalized>>();
+
+    const { promise: started, resolve: entered } = deferred<void>();
     native.bridge.finishPromptExport = () => {
       entered();
       return finishing;
     };
     const cancelNative = native.bridge.cancelPromptExport;
-    let release!: () => void;
-    const cleanup = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+
+    const { promise: cleanup, resolve: release } = deferred<void>();
     native.bridge.cancelPromptExport = async (input) => {
       await cleanup;
       return cancelNative(input);
@@ -715,10 +717,7 @@ describe('prompt export controller orchestration', () => {
   test('uses one bounded OCR wait for the whole export and still writes Markdown when OCR never returns', async () => {
     vi.useFakeTimers();
     try {
-      let recognitionStarted!: () => void;
-      const started = new Promise<void>((resolve) => {
-        recognitionStarted = resolve;
-      });
+      const { promise: started, resolve: recognitionStarted } = deferred<void>();
       const recognizer = vi.fn(() => {
         recognitionStarted();
         return new Promise<string>(() => undefined);
@@ -814,9 +813,8 @@ describe('prompt export controller orchestration', () => {
           events.push('overflow');
           return {
             kind: 'encoded-overflow',
-            encodedCharacters: 40_000_000,
+
             breakBeforeScreenshotId: pictureIds[2],
-            message: 'split',
           };
         }
         return defaultCompose();
@@ -852,9 +850,8 @@ describe('prompt export controller orchestration', () => {
           overflowReturned = true;
           return {
             kind: 'encoded-overflow',
-            encodedCharacters: 40_000_000,
+
             breakBeforeScreenshotId: pictureIds[2],
-            message: 'split',
           };
         }
         return defaultCompose();
@@ -912,10 +909,8 @@ describe('prompt export controller orchestration', () => {
 
   test('cancellation stops rendering and keeps only complete native pairs', async () => {
     let composeCall = 0;
-    let releaseGate!: () => void;
-    const gateEntered = new Promise<void>((resolve) => {
-      releaseGate = resolve;
-    });
+
+    const { promise: gateEntered, resolve: releaseGate } = deferred<void>();
     const native = fakeBridge();
     const renderer = fakeRendering({
       preflightSize: { width: 7000, height: 5000 },
@@ -965,9 +960,8 @@ describe('prompt export controller orchestration', () => {
           overflow = true;
           return {
             kind: 'encoded-overflow',
-            encodedCharacters: 40_000_000,
+
             breakBeforeScreenshotId: ids[1],
-            message: 'split',
           };
         }
         const composed = await defaultCompose();
@@ -985,14 +979,8 @@ describe('prompt export controller orchestration', () => {
   });
 
   test('cancels a session that resolves after cancellation during startPromptExport', async () => {
-    let releaseStart!: () => void;
-    let reportStartEntered!: () => void;
-    const startEntered = new Promise<void>((resolve) => {
-      reportStartEntered = resolve;
-    });
-    const startGate = new Promise<void>((resolve) => {
-      releaseStart = resolve;
-    });
+    const { promise: startEntered, resolve: reportStartEntered } = deferred<void>();
+    const { promise: startGate, resolve: releaseStart } = deferred<void>();
     const native = fakeBridge();
     const originalStart = native.bridge.startPromptExport;
     native.bridge.startPromptExport = async (input) => {
@@ -1027,11 +1015,10 @@ describe('prompt export controller orchestration', () => {
       const result = await controller.prepareFreshFiles();
 
       expect(result.ok).toBe(true);
-      expect(controller.getState().cards.reduce((total, card) => total + card.screenshotCount, 0)).toBe(
+      expect(controller.getState().cards.reduce((total, card) => total + card.pictureNumbers.length, 0)).toBe(
         count,
       );
       expect(controller.getState().cards.every((card) => card.previewDataUrl === THUMBNAIL)).toBe(true);
-      expect(controller.getState().cards.every((card) => !card.previewDataUrl?.includes('QUJD'))).toBe(true);
       expect(renderer.stats.maxActiveRenders).toBe(1);
       expect(renderer.stats.renderCount).toBe(count);
       expect(native.loadCounts.size).toBe(count);
@@ -1147,14 +1134,9 @@ describe('prompt export controller orchestration', () => {
     const native = fakeBridge();
     const load = native.bridge.loadScreenshotContent;
     let loaded = 0;
-    let entered!: () => void;
-    let resume!: () => void;
-    const started = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const gate = new Promise<void>((resolve) => {
-      resume = resolve;
-    });
+
+    const { promise: started, resolve: entered } = deferred<void>();
+    const { promise: gate, resolve: resume } = deferred<void>();
     native.bridge.loadScreenshotContent = async (input) => {
       const result = await load(input);
       if (++loaded === 3) {
@@ -1223,14 +1205,9 @@ describe('prompt export controller orchestration', () => {
       const native = fakeBridge();
       const load = native.bridge.loadScreenshotContent.bind(native.bridge);
       let loads = 0;
-      let verificationStarted!: () => void;
-      let resume!: () => void;
-      const started = new Promise<void>((resolve) => {
-        verificationStarted = resolve;
-      });
-      const pending = new Promise<void>((resolve) => {
-        resume = resolve;
-      });
+
+      const { promise: started, resolve: verificationStarted } = deferred<void>();
+      const { promise: pending, resolve: resume } = deferred<void>();
       native.bridge.loadScreenshotContent = vi.fn(async (input) => {
         if (++loads === 2) {
           verificationStarted();
@@ -1273,18 +1250,7 @@ describe('prompt export controller orchestration', () => {
 
   test('direct Markdown copy rechecks saved context for an all-text collection', async () => {
     let context = savedContext([]);
-    context.snapshot.project.contentItems = [
-      {
-        id: 'text-1',
-        collectionId: 'collection',
-        kind: 'text',
-        position: 0,
-        includeInExport: true,
-        createdAt: '2026-09-07T10:00:00.000Z',
-        updatedAt: '2026-09-07T10:00:00.000Z',
-        markdownFilename: 'text-1.md',
-      },
-    ];
+    context.snapshot.project.contentItems = [textItem('text-1')];
     const native = fakeBridge();
     const load = native.bridge.loadContentItem!;
     let loads = 0;
@@ -1330,14 +1296,9 @@ describe('prompt export controller orchestration', () => {
 
   test('direct Markdown copy can be cancelled during the final saved-context check', async () => {
     const context = savedContext([screenshot(0)]);
-    let entered!: () => void;
-    let resume!: () => void;
-    const started = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const pending = new Promise<void>((resolve) => {
-      resume = resolve;
-    });
+
+    const { promise: started, resolve: entered } = deferred<void>();
+    const { promise: pending, resolve: resume } = deferred<void>();
     const getSavedContext = vi
       .fn()
       .mockResolvedValueOnce(context)
@@ -1653,8 +1614,6 @@ describe('prompt export controller orchestration', () => {
         const result = await load(input);
         return { ...result, image: { ...result.image, dataUrl: pixels } };
       };
-      const start = vi.spyOn(native.bridge, 'startPromptExport');
-      const write = vi.spyOn(native.bridge, 'writePromptExportBundle');
       const controller = engine(
         async () => savedContext([screenshot(0)]),
         native.bridge,
@@ -1666,7 +1625,7 @@ describe('prompt export controller orchestration', () => {
       const request = () => ({ ...controller.getState().cards[0], artifactSessionId: undefined });
 
       expect((await controller.copyMarkdown(request())).ok).toBe(true);
-      expect(start).not.toHaveBeenCalled();
+      expect(native.starts).toHaveLength(0);
       expect(await controller.copyVariant(request(), 'files')).toMatchObject({
         ok: true,
         sessionId: 'session-1',
@@ -1687,14 +1646,7 @@ describe('prompt export controller orchestration', () => {
       expect((await controller.copyImage(request())).ok).toBe(true);
       expect((await controller.openFolder()).ok).toBe(true);
 
-      if (contentChanges) {
-        expect(start).toHaveBeenCalledTimes(2);
-        expect(write).toHaveBeenCalledTimes(2);
-        expect(native.writes.map((entry) => entry.pngDataUrl)).toEqual([PNG, pixels]);
-      } else {
-        expect(start.mock.calls.length).toBeLessThanOrEqual(1);
-        expect(write.mock.calls.length).toBeLessThanOrEqual(1);
-      }
+      expect(native.writes.map((entry) => entry.pngDataUrl)).toEqual(contentChanges ? [PNG, pixels] : [PNG]);
       expect(native.starts).toHaveLength(expectedSessions);
       expect(native.copies.at(-1)).toMatchObject({
         sessionId: `session-${expectedSessions}`,
@@ -1853,11 +1805,8 @@ describe('prompt export controller orchestration', () => {
   });
 
   test('cancelling saved-bundle validation keeps the finalized cards', async () => {
-    let release!: () => void;
     let pause = false;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const { promise: gate, resolve: release } = deferred<void>();
     const native = fakeBridge();
     const controller = engine(
       async () => {
@@ -1910,14 +1859,9 @@ describe('prompt export controller orchestration', () => {
     );
     expect((await controller.copyFresh(1)).ok).toBe(true);
     const copy = native.bridge.copyPromptExportBundle;
-    let entered!: () => void;
-    let resume!: () => void;
-    const started = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const gate = new Promise<void>((resolve) => {
-      resume = resolve;
-    });
+
+    const { promise: started, resolve: entered } = deferred<void>();
+    const { promise: gate, resolve: resume } = deferred<void>();
     native.bridge.copyPromptExportBundle = async (input) => {
       entered();
       await gate;
@@ -2195,14 +2139,9 @@ describe('prompt export controller orchestration', () => {
     const renderer = fakeRendering();
     const controller = engine(async () => savedContext([screenshot(0)]), native.bridge, renderer.rendering);
     await controller.prepareFreshFiles();
-    let finishOpen!: () => void;
-    let firstOpened!: () => void;
-    const opened = new Promise<void>((resolve) => {
-      firstOpened = resolve;
-    });
-    const pendingOpen = new Promise<void>((resolve) => {
-      finishOpen = resolve;
-    });
+
+    const { promise: opened, resolve: firstOpened } = deferred<void>();
+    const { promise: pendingOpen, resolve: finishOpen } = deferred<void>();
     native.bridge.openPromptExportBundle = vi.fn(async () => {
       firstOpened();
       await pendingOpen;
@@ -2392,18 +2331,7 @@ describe('prompt export controller orchestration', () => {
 
   test('exports an all-text collection as Markdown only without a fake image', async () => {
     const context = savedContext([]);
-    (context.snapshot.project as ProjectData & { contentItems: unknown[] }).contentItems = [
-      {
-        id: 'text-1',
-        collectionId: 'collection',
-        kind: 'text',
-        position: 0,
-        includeInExport: true,
-        createdAt: '2026-09-07T10:00:00.000Z',
-        updatedAt: '2026-09-07T10:00:00.000Z',
-        markdownFilename: 'text-1.md',
-      },
-    ];
+    context.snapshot.project.contentItems = [textItem('text-1')];
     const native = fakeBridge();
     const renderer = fakeRendering();
     const controller = engine(async () => context, native.bridge, renderer.rendering);
@@ -2476,18 +2404,7 @@ describe('prompt export controller orchestration', () => {
     });
 
     const textContext = savedContext([]);
-    (textContext.snapshot.project as ProjectData & { contentItems: unknown[] }).contentItems = [
-      {
-        id: 'text-1',
-        collectionId: 'collection',
-        kind: 'text',
-        position: 0,
-        includeInExport: true,
-        createdAt: '2026-09-07T10:00:00.000Z',
-        updatedAt: '2026-09-07T10:00:00.000Z',
-        markdownFilename: 'text-1.md',
-      },
-    ];
+    textContext.snapshot.project.contentItems = [textItem('text-1')];
     const textNative = fakeBridge();
     const textController = engine(async () => textContext, textNative.bridge, fakeRendering().rendering);
     await expect(textController.prepareHostedShare()).resolves.toMatchObject({
@@ -2636,10 +2553,9 @@ describe('prompt export controller orchestration', () => {
       fakeRendering().rendering,
     );
     await controller.prepareFreshFiles();
-    let release!: () => void;
-    let entered!: () => void;
-    const waiting = new Promise<void>((resolve) => (release = resolve));
-    const started = new Promise<void>((resolve) => (entered = resolve));
+
+    const { promise: waiting, resolve: release } = deferred<void>();
+    const { promise: started, resolve: entered } = deferred<void>();
     const originalRead = native.bridge.readPromptExportBundle;
     native.bridge.readPromptExportBundle = async (input) => {
       entered();
@@ -2858,14 +2774,9 @@ describe('bundle failure recovery targeting', () => {
 
   test('cancellation during the first write restores ready cards before the write settles', async () => {
     const native = fakeBridge();
-    let entered!: () => void;
-    let release!: () => void;
-    const started = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+
+    const { promise: started, resolve: entered } = deferred<void>();
+    const { promise: gate, resolve: release } = deferred<void>();
     native.bridge.writePromptExportBundle = async () => {
       entered();
       await gate;
@@ -2921,22 +2832,11 @@ describe('bundle failure recovery targeting', () => {
 
   test('a stale first-write failure cannot reset a newer run busy card', async () => {
     const native = fakeBridge();
-    let enteredFirst!: () => void;
-    let enteredSecond!: () => void;
-    let failFirst!: () => void;
-    let releaseSecond!: () => void;
-    const firstStarted = new Promise<void>((resolve) => {
-      enteredFirst = resolve;
-    });
-    const secondStarted = new Promise<void>((resolve) => {
-      enteredSecond = resolve;
-    });
-    const firstGate = new Promise<void>((resolve) => {
-      failFirst = resolve;
-    });
-    const secondGate = new Promise<void>((resolve) => {
-      releaseSecond = resolve;
-    });
+
+    const { promise: firstStarted, resolve: enteredFirst } = deferred<void>();
+    const { promise: secondStarted, resolve: enteredSecond } = deferred<void>();
+    const { promise: firstGate, resolve: failFirst } = deferred<void>();
+    const { promise: secondGate, resolve: releaseSecond } = deferred<void>();
     const write = native.bridge.writePromptExportBundle;
     native.bridge.writePromptExportBundle = async (input) => {
       if (input.sessionId === 'session-1') {
@@ -2981,22 +2881,11 @@ describe('bundle failure recovery targeting', () => {
     'a stale $action failure after $prepare cannot reset a newer run busy card',
     async ({ action, prepare }) => {
       const native = fakeBridge();
-      let enteredFirst!: () => void;
-      let enteredSecond!: () => void;
-      let failFirst!: () => void;
-      let releaseSecond!: () => void;
-      const firstStarted = new Promise<void>((resolve) => {
-        enteredFirst = resolve;
-      });
-      const secondStarted = new Promise<void>((resolve) => {
-        enteredSecond = resolve;
-      });
-      const firstGate = new Promise<void>((resolve) => {
-        failFirst = resolve;
-      });
-      const secondGate = new Promise<void>((resolve) => {
-        releaseSecond = resolve;
-      });
+
+      const { promise: firstStarted, resolve: enteredFirst } = deferred<void>();
+      const { promise: secondStarted, resolve: enteredSecond } = deferred<void>();
+      const { promise: firstGate, resolve: failFirst } = deferred<void>();
+      const { promise: secondGate, resolve: releaseSecond } = deferred<void>();
       const copy = native.bridge.copyPromptExportBundle;
       vi.spyOn(native.bridge, 'copyPromptExportBundle')
         .mockImplementationOnce(async () => {
@@ -3177,14 +3066,9 @@ describe('Try again with the real export engine', () => {
 
   test('cancelled Rich completion cannot replace the newer Copy image failure retry', async () => {
     const native = fakeBridge();
-    let release!: () => void;
-    let entered!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const started = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
+
+    const { promise: gate, resolve: release } = deferred<void>();
+    const { promise: started, resolve: entered } = deferred<void>();
     const copy = vi
       .spyOn(native.bridge, 'copyPromptExportBundle')
       .mockImplementationOnce(async () => {
@@ -3403,14 +3287,9 @@ describe('Try again with the real export engine', () => {
 
   test('a busy action does not replace the accepted copy retry target', async () => {
     const native = fakeBridge();
-    let release!: () => void;
-    let entered!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const started = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
+
+    const { promise: gate, resolve: release } = deferred<void>();
+    const { promise: started, resolve: entered } = deferred<void>();
     const copy = vi.spyOn(native.bridge, 'copyPromptExportBundle').mockImplementationOnce(async () => {
       entered();
       await gate;
@@ -3654,14 +3533,9 @@ describe('background bundle preparation', () => {
 
   test('joins an in-flight preload and keeps Copy cancellable', async () => {
     const { context, native } = fixture();
-    let signal!: () => void;
-    let release!: () => void;
-    const entered = new Promise<void>((resolve) => {
-      signal = resolve;
-    });
-    const resume = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+
+    const { promise: entered, resolve: signal } = deferred<void>();
+    const { promise: resume, resolve: release } = deferred<void>();
     const slow = fakeRendering({
       compose: async (_number, _ids, _options, complete) => {
         signal();
@@ -3687,10 +3561,8 @@ describe('background bundle preparation', () => {
   test.each(['edit', 'cancel', 'close', 'dispose'] as const)('drops held work on %s', async (action) => {
     const { context, native, renderer, controller } = fixture();
     const read = native.bridge.loadScreenshotContent;
-    let release!: () => void;
-    const waiting = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+
+    const { promise: waiting, resolve: release } = deferred<void>();
     native.bridge.loadScreenshotContent = async (input) => {
       const loaded = await read(input);
       await waiting;
@@ -3776,14 +3648,9 @@ describe('background bundle preparation', () => {
 
   test('drains a cancelled composition before fresh files acquire another canvas', async () => {
     const { context, native } = fixture();
-    let release!: () => void;
-    let entered!: () => void;
-    const blocked = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const started = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
+
+    const { promise: blocked, resolve: release } = deferred<void>();
+    const { promise: started, resolve: entered } = deferred<void>();
     let active = 0;
     let peak = 0;
     const renderer = fakeRendering({
@@ -3805,10 +3672,8 @@ describe('background bundle preparation', () => {
     });
     const preloading = controller.preload(context);
     await started;
-    let rendering!: () => void;
-    const next = new Promise<void>((resolve) => {
-      rendering = resolve;
-    });
+
+    const { promise: next, resolve: rendering } = deferred<void>();
     controller.subscribe(() => {
       if (controller.getState().progress?.phase === 'rendering') rendering();
     });
@@ -3830,9 +3695,8 @@ describe('background bundle preparation', () => {
         ids.length === 2
           ? {
               kind: 'encoded-overflow',
-              encodedCharacters: 40_000_000,
+
               breakBeforeScreenshotId: ids[1],
-              message: 'split',
             }
           : complete(),
     });

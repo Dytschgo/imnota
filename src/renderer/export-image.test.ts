@@ -157,7 +157,9 @@ describe('annotated image render limits', () => {
 describe('exported privacy masks', () => {
   test.each([
     ['pixelate', 10.9, 12.9, 20.9, 10.9, { x: 10, y: 12, width: 22, height: 12 }],
-    ['pixelate', 31.8, 23.8, -20.9, -10.9, { x: 10, y: 12, width: 22, height: 12 }],
+    ['pixelate', 10.9, 12.9, -20.9, -10.9, { x: 0, y: 2, width: 11, height: 11 }],
+    ['blur', 50, 10, -20, 10, { x: 50, y: 10, width: 20, height: 10 }],
+    ['blur', 10.9, 12.9, -20.9, -10.9, { x: 10, y: 12, width: 22, height: 12 }],
     ['pixelate', -3.2, 95.2, 10.4, 20.4, { x: 0, y: 95, width: 8, height: 5 }],
     ['blur', 10.9, 12.9, 20.9, 10.9, { x: 10, y: 12, width: 22, height: 12 }],
     ['blur', -3.2, 95.2, 10.4, 20.4, { x: 0, y: 95, width: 8, height: 5 }],
@@ -213,7 +215,7 @@ describe('exported privacy masks', () => {
       try {
         const output = await renderAnnotatedImageWithDimensions(
           { filename: 'private.png', dataUrl: 'source', width: 100, height: 100 },
-          [{ id: 'mask', kind, x, y, width, height, strokeWidth: 0, zIndex: 0 }],
+          [{ id: 'mask', kind, x, y, width, height, strokeWidth: 0, zIndex: 0, points: [] }],
         );
         expect(output.dataUrl).toBe('data:image/png;base64,masked');
         expect(painted.length).toBeGreaterThan(0);

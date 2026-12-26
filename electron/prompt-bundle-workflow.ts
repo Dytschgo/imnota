@@ -30,7 +30,7 @@ const MAX_PNG_DATA_URL_CHARACTERS = maxPngDataUrlLength(MAX_PROMPT_BUNDLE_PNG_BY
 /** Finalized sessions whose read/copy grants stay available, oldest finalization evicted first. */
 export const DEFAULT_MAX_FINALIZED_GRANTS = 128;
 
-export interface AuthorizedPromptCollection {
+interface AuthorizedPromptCollection {
   projectPath: string;
   collectionId: string;
   collectionName: string;
@@ -63,8 +63,6 @@ export interface PromptBundleWorkflowDependencies {
   copyText(markdown: string): Promise<void> | void;
   copyImage(imageDataUrl: string): Promise<void> | void;
   openPath(targetPath: string): Promise<void>;
-  /** Defaults to the running platform; decides the quoting of "Copy for terminal" paths. */
-  platform?: NodeJS.Platform;
 }
 
 interface ActiveGrant {
@@ -99,7 +97,6 @@ function publicFinalized(result: FinalizedPromptBundleSession): PromptExportFina
     status: result.status,
     published: result.published,
     bundles: result.bundles.map(publicBundle),
-    hasMasterMarkdown: Boolean(result.masterMarkdownPath),
     warnings: [...result.warnings],
   };
 }
@@ -143,7 +140,7 @@ async function readBoundedRegularFile(
   }
 }
 
-export interface PromptBundleWorkflowOptions {
+interface PromptBundleWorkflowOptions {
   /** Defaults to {@link DEFAULT_MAX_FINALIZED_GRANTS}; tests lower it to exercise eviction cheaply. */
   maxFinalizedGrants?: number;
 }
@@ -216,8 +213,7 @@ export class PromptBundleWorkflow {
   }
 
   async read(sessionId: string, bundleNumber: number): Promise<PromptExportBundleContent> {
-    const bundle = this.bundleGrant(sessionId, bundleNumber);
-    const grant = this.finalGrant(sessionId);
+    const { grant, bundle } = this.bundleGrant(sessionId, bundleNumber);
     const markdown = await this.readMarkdown(grant, bundle);
     const imageDataUrl = bundle.pngFilename ? await this.readPng(grant, bundle) : undefined;
     return {
@@ -231,23 +227,12 @@ export class PromptBundleWorkflow {
   async describeSaved(
     sessionId: string,
     bundleNumber: number,
-  ): Promise<{
-    projectPath: string;
-    collectionId: string;
-    collectionName: string;
-    setName: string;
-  }> {
-    const bundle = this.bundleGrant(sessionId, bundleNumber);
-    const grant = this.finalGrant(sessionId);
-    const authorized = await this.dependencies.authorize(grant.projectPath, grant.collectionId);
-    if (
-      path.resolve(authorized.projectPath) !== path.resolve(grant.projectPath) ||
-      authorized.collectionId !== grant.collectionId
-    )
-      throw new NativeWorkflowError(
-        'permission-denied',
-        'The saved export is outside the selected collection.',
-      );
+  ): Promise<AuthorizedPromptCollection & { setName: string }> {
+    const { grant, bundle } = this.bundleGrant(sessionId, bundleNumber);
+    const authorized = await this.authorizeGrant(
+      grant,
+      'The saved export is outside the selected collection.',
+    );
     for (const target of [bundle.markdownPath, ...(bundle.pngFilename ? [bundle.pngPath] : [])]) {
       try {
         await this.assertGrantedPath(grant, target);
@@ -265,13 +250,11 @@ export class PromptBundleWorkflow {
         throw error;
       }
     }
-    if (!grant.folderPath)
-      throw new NativeWorkflowError('bundle-not-found', 'The saved export is no longer available.');
     return {
       projectPath: grant.projectPath,
       collectionId: grant.collectionId,
       collectionName: authorized.collectionName,
-      setName: path.basename(grant.folderPath),
+      setName: path.basename(grant.folderPath!),
     };
   }
 
@@ -280,8 +263,7 @@ export class PromptBundleWorkflow {
     bundleNumber: number,
     target: PromptExportCopyTarget,
   ): Promise<PromptExportCopyResult> {
-    const bundle = this.bundleGrant(sessionId, bundleNumber);
-    const grant = this.finalGrant(sessionId);
+    const { grant, bundle } = this.bundleGrant(sessionId, bundleNumber);
     if (target === 'paths' || target === 'terminal' || target === 'terminal-wsl') {
       const paths = [bundle.markdownPath, ...(bundle.pngFilename ? [bundle.pngPath] : [])];
       for (const filePath of paths) {
@@ -292,7 +274,7 @@ export class PromptBundleWorkflow {
       // This copies plain paths, not operating-system file attachments.
       if (target === 'paths') await this.dependencies.copyText(paths.join('\n'));
       else {
-        const windows = (this.dependencies.platform ?? process.platform) === 'win32';
+        const windows = process.platform === 'win32';
         let text: string;
         try {
           text = formatTerminalHandoff({
@@ -338,8 +320,7 @@ export class PromptBundleWorkflow {
   }
 
   async open(sessionId: string, bundleNumber: number, target: PromptExportOpenTarget): Promise<void> {
-    const bundle = this.bundleGrant(sessionId, bundleNumber);
-    const grant = this.finalGrant(sessionId);
+    const { grant, bundle } = this.bundleGrant(sessionId, bundleNumber);
     const targetPath =
       target === 'folder'
         ? grant.folderPath
@@ -365,18 +346,19 @@ export class PromptBundleWorkflow {
     return grant;
   }
 
-  private async validateActiveGrant(sessionId: string): Promise<ActiveGrant> {
+  private async validateActiveGrant(sessionId: string): Promise<void> {
     const grant = this.activeGrant(sessionId);
+    await this.authorizeGrant(grant, 'Prompt export session no longer matches its project collection.');
+  }
+
+  private async authorizeGrant(grant: SessionGrant, message: string): Promise<AuthorizedPromptCollection> {
     const authorized = await this.dependencies.authorize(grant.projectPath, grant.collectionId);
     if (
       path.resolve(authorized.projectPath) !== path.resolve(grant.projectPath) ||
       authorized.collectionId !== grant.collectionId
     )
-      throw new NativeWorkflowError(
-        'permission-denied',
-        'Prompt export session no longer matches its project collection.',
-      );
-    return grant;
+      throw new NativeWorkflowError('permission-denied', message);
+    return authorized;
   }
 
   private finalGrant(sessionId: string): FinalGrant {
@@ -386,10 +368,14 @@ export class PromptBundleWorkflow {
     return grant;
   }
 
-  private bundleGrant(sessionId: string, bundleNumber: number): StoredPromptBundle {
-    const bundle = this.finalGrant(sessionId).bundles.get(bundleNumber);
+  private bundleGrant(
+    sessionId: string,
+    bundleNumber: number,
+  ): { grant: FinalGrant; bundle: StoredPromptBundle } {
+    const grant = this.finalGrant(sessionId);
+    const bundle = grant.bundles.get(bundleNumber);
     if (!bundle) throw new NativeWorkflowError('bundle-not-found', 'Stored prompt bundle was not found.');
-    return bundle;
+    return { grant, bundle };
   }
 
   private finalizeGrant(

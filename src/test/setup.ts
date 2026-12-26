@@ -15,5 +15,3 @@ if (process.platform === 'darwin' && process.env.IMNOTA_REAL_FLUSH !== '1') {
     if (this.fd < 0) throw Object.assign(new Error('EBADF: bad file descriptor, fsync'), { code: 'EBADF' });
   };
 }
-
-export {};

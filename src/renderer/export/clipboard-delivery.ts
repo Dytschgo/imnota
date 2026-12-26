@@ -2,7 +2,7 @@ import type { ClipboardFormatsReport, WindowsCopyVariantId } from '../../shared/
 import { detectShortcutPlatform } from '../../shared/shortcuts';
 import type { BundleDeliveryOutcome } from './PromptBundleCard';
 
-export interface CombinedDeliveryDescription {
+interface CombinedDeliveryDescription {
   outcome?: BundleDeliveryOutcome;
   warning?: string;
 }
@@ -29,7 +29,6 @@ function sentenceList(items: readonly string[]): string {
 const UNCONFIRMED_RICH_FALLBACK = 'Use Copy Markdown only, Copy image only, or Open files.';
 
 function missingRichGuidance(placed: ClipboardFormatsReport): string {
-  if (placed.text && placed.image) return '';
   if (!placed.text && !placed.image)
     return `Markdown and image were not confirmed. ${UNCONFIRMED_RICH_FALLBACK}`;
   if (!placed.image) return 'Image was not confirmed. Use Copy image only or Open files.';
@@ -74,17 +73,8 @@ export function describeCopyDelivery(
     };
   }
   if (placed.text && placed.image) return { outcome: 'combined' };
-  if (placed.text)
-    return {
-      outcome: 'markdown',
-      warning: `${confirmed} ${missingRichGuidance(placed)}`,
-    };
-  if (placed.image)
-    return {
-      outcome: 'image',
-      warning: `${confirmed} ${missingRichGuidance(placed)}`,
-    };
   return {
+    outcome: placed.text ? 'markdown' : placed.image ? 'image' : undefined,
     warning: `${confirmed} ${missingRichGuidance(placed)}`,
   };
 }
@@ -105,21 +95,4 @@ export function describeBundleDelivery(
     }
   }
   return describeCopyDelivery(variant, placed, hasImage, platform);
-}
-
-export function describeCopyMessage(variant: WindowsCopyVariantId, placed: ClipboardFormatsReport): string {
-  const confirmed = sentenceList(verifiedFormats(placed));
-  if (variant === 'files')
-    return placed.files
-      ? `${confirmed} Paste into the test app to see whether it accepts both attachments.`
-      : `${confirmed} Try another option below.`;
-  if (variant === 'files-rich')
-    return `${confirmed} The test app may choose only one representation when you paste.`;
-  if (placed.text && placed.image)
-    return 'Markdown and image are on the clipboard. The test app may paste only one format.';
-  return `${confirmed} ${missingRichGuidance(placed)}`;
-}
-
-export function describeCombinedCopyMessage(placed: ClipboardFormatsReport): string {
-  return describeCopyMessage('rich', placed);
 }

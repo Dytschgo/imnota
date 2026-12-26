@@ -10,7 +10,7 @@ import {
   RotateCcw,
   ShieldAlert,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   BackupInspection,
   BackupListResult,
@@ -47,8 +47,6 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
 }
 
-const actionMessage = reasonMessage;
-
 export function BackupSettings({
   value,
   projects,
@@ -70,12 +68,10 @@ export function BackupSettings({
   const [committedRestore, setCommittedRestore] = useState<BackupRestoreResult | null>(null);
   const historyGeneration = useRef(0);
   const inspectionGeneration = useRef(0);
-  const selectedSnapshot = useRef('');
 
   const loadHistory = useCallback(async () => {
     const generation = ++historyGeneration.current;
     ++inspectionGeneration.current;
-    selectedSnapshot.current = '';
     setSelectedSnapshotId('');
     setInspection(null);
     setConfirmInPlace(false);
@@ -86,7 +82,7 @@ export function BackupSettings({
       if (generation === historyGeneration.current) setHistory(next);
     } catch (reason) {
       if (generation === historyGeneration.current)
-        setError(actionMessage(reason, 'Local history could not be loaded.'));
+        setError(reasonMessage(reason, 'Local history could not be loaded.'));
     } finally {
       if (generation === historyGeneration.current) setLoading(false);
     }
@@ -101,17 +97,14 @@ export function BackupSettings({
   }, [projects, selectedProjectPath]);
 
   const selected = history?.snapshots.find((item) => item.snapshotId === selectedSnapshotId);
-  const inPlaceProject = useMemo(
-    () => projects.find((project) => project.id === selected?.sourceProjectId),
-    [projects, selected?.sourceProjectId],
-  );
+  const inPlaceProject = projects.find((project) => project.id === selected?.sourceProjectId);
 
   async function update(next: BackupPreferences) {
     setError('');
     try {
       await onChange(next);
     } catch (reason) {
-      setError(actionMessage(reason, 'Backup settings could not be saved.'));
+      setError(reasonMessage(reason, 'Backup settings could not be saved.'));
     }
   }
 
@@ -123,7 +116,7 @@ export function BackupSettings({
       if (!(await onBeforeAction())) return;
       await operation();
     } catch (reason) {
-      setError(actionMessage(reason, 'The backup operation failed.'));
+      setError(reasonMessage(reason, 'The backup operation failed.'));
     } finally {
       setBusy('');
     }
@@ -131,7 +124,6 @@ export function BackupSettings({
 
   async function selectSnapshot(id: string) {
     const generation = ++inspectionGeneration.current;
-    selectedSnapshot.current = id;
     setSelectedSnapshotId(id);
     setConfirmInPlace(false);
     setInspection(null);
@@ -139,10 +131,10 @@ export function BackupSettings({
     setBusy('inspect');
     try {
       const next = await window.imnota.inspectBackupSnapshot({ snapshotId: id });
-      if (generation === inspectionGeneration.current && selectedSnapshot.current === id) setInspection(next);
+      if (generation === inspectionGeneration.current) setInspection(next);
     } catch (reason) {
-      if (generation === inspectionGeneration.current && selectedSnapshot.current === id)
-        setError(actionMessage(reason, 'This snapshot could not be inspected.'));
+      if (generation === inspectionGeneration.current)
+        setError(reasonMessage(reason, 'This snapshot could not be inspected.'));
     } finally {
       if (generation === inspectionGeneration.current) setBusy('');
     }
@@ -250,7 +242,7 @@ export function BackupSettings({
                 void window.imnota
                   .openPath(history.location)
                   .catch((reason) =>
-                    setError(actionMessage(reason, 'The backup folder could not be opened.')),
+                    setError(reasonMessage(reason, 'The backup folder could not be opened.')),
                   )
               }
             >

@@ -5,7 +5,7 @@ import { ANNOTATION_COLORS } from '../canvas/annotation-layout';
 import { Button, EmptyState, TextArea, TextInput } from '../components/ui';
 import { SourceInfoSection } from './SourceInfoSection';
 
-export interface ScreenshotInspectorProps {
+interface ScreenshotInspectorProps {
   headerAction?: ReactNode;
   shot: ScreenshotRecord | null;
   selectedAnnotation: Annotation | null;
@@ -100,6 +100,7 @@ export const ScreenshotInspector = memo(function ScreenshotInspector({
       </aside>
     );
 
+  const selectedColor = (selectedAnnotation?.stroke ?? selectedAnnotation?.fill)?.toLowerCase();
   return (
     <aside className="inspector" aria-label="Screenshot inspector" data-testid="inspector-panel">
       <div className="inspector-heading">
@@ -190,14 +191,8 @@ export const ScreenshotInspector = memo(function ScreenshotInspector({
                     key={color}
                     type="button"
                     aria-label={`Set selected annotation color to ${color}`}
-                    aria-pressed={
-                      (selectedAnnotation.stroke ?? selectedAnnotation.fill)?.toLowerCase() === color
-                    }
-                    className={
-                      (selectedAnnotation.stroke ?? selectedAnnotation.fill)?.toLowerCase() === color
-                        ? 'is-active'
-                        : ''
-                    }
+                    aria-pressed={selectedColor === color}
+                    className={selectedColor === color ? 'is-active' : ''}
                     style={{ '--swatch': color } as React.CSSProperties}
                     onClick={() =>
                       onChangeAnnotation(
@@ -323,7 +318,6 @@ export const ScreenshotInspector = memo(function ScreenshotInspector({
             </Button>
           </section>
         )}
-        {/* Duplicate acts on the screenshot in this project; it does not export anything. */}
         <section className="inspector-section export-section" aria-labelledby="screenshot-actions-heading">
           <span className="section-label" id="screenshot-actions-heading">
             Actions

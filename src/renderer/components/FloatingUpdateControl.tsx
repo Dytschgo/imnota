@@ -4,14 +4,11 @@ import { useId, useLayoutEffect, useRef, useState, type CSSProperties } from 're
 import type { UpdateStatus } from '../../shared/types';
 import { IconButton } from './ui';
 
-export interface FloatingUpdateControlProps {
+interface FloatingUpdateControlProps {
   status: UpdateStatus | null;
   onCheck(): void | Promise<void>;
   onDownload(): void | Promise<void>;
   onInstall(): void | Promise<void>;
-  onRetry(): void | Promise<void>;
-  /** `nav` sits beside About; `topbar` sits by navigation history when the side navigation is hidden. */
-  placement?: 'nav' | 'topbar';
 }
 
 export function FloatingUpdateControl({
@@ -19,8 +16,6 @@ export function FloatingUpdateControl({
   onCheck,
   onDownload,
   onInstall,
-  onRetry,
-  placement = 'topbar',
 }: FloatingUpdateControlProps) {
   const controlRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -117,7 +112,6 @@ export function FloatingUpdateControl({
     current.version,
     channelLabel,
     percent,
-    placement,
     current.releaseNotes,
     current.releaseUrl,
   ]);
@@ -128,7 +122,7 @@ export function FloatingUpdateControl({
     <>
       <div
         ref={controlRef}
-        className={`floating-update floating-update-${placement} floating-update-${current.state}`}
+        className={`floating-update floating-update-${current.state}`}
         data-testid="update-indicator"
         onPointerEnter={openPopover}
         onPointerLeave={scheduleClose}
@@ -143,11 +137,7 @@ export function FloatingUpdateControl({
           if (!isWithinControl(event.relatedTarget)) close();
         }}
         onKeyDown={(event) => {
-          if (event.key === 'ArrowDown' && open) {
-            event.preventDefault();
-            popoverRef.current?.focus();
-          }
-          if (event.key === 'Tab' && open && !event.shiftKey) {
+          if (open && (event.key === 'ArrowDown' || (event.key === 'Tab' && !event.shiftKey))) {
             event.preventDefault();
             popoverRef.current?.focus();
           }
@@ -164,13 +154,9 @@ export function FloatingUpdateControl({
           aria-expanded={open}
           aria-controls={open ? popoverId : undefined}
           disabled={checking || downloading || current.installing === true}
-          onClick={() =>
-            void (failed ? onRetry() : downloaded ? onInstall() : available ? onDownload() : onCheck())
-          }
+          onClick={() => void (downloaded ? onInstall() : available ? onDownload() : onCheck())}
         >
-          {failed ? (
-            <RefreshCw size={18} aria-hidden="true" />
-          ) : downloaded ? (
+          {downloaded ? (
             <RotateCw size={18} aria-hidden="true" />
           ) : downloading ? (
             <span className="floating-update-progress" aria-hidden="true">
@@ -184,7 +170,6 @@ export function FloatingUpdateControl({
             <RefreshCw size={18} aria-hidden="true" />
           )}
         </IconButton>
-        {downloading && <span className="floating-update-percent">{percent}%</span>}
       </div>
       {open &&
         createPortal(

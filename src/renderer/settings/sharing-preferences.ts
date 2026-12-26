@@ -28,16 +28,14 @@ export function validateSharingSenderName(
 
 /** Serializes settings writes so a slower earlier response cannot replace a newer preference. */
 export function saveWorkspaceSettingsPatch(patch: Partial<WorkspaceSettings>): Promise<WorkspaceSettings> {
-  const operation = settingsWriteQueue
-    .catch(() => undefined)
-    .then(async () => {
-      try {
-        return await window.imnota.setSettings(patch);
-      } catch (error) {
-        if (isCommittedWriteWarning(error)) await refreshCommittedSettings();
-        throw error;
-      }
-    });
+  const operation = settingsWriteQueue.then(async () => {
+    try {
+      return await window.imnota.setSettings(patch);
+    } catch (error) {
+      if (isCommittedWriteWarning(error)) await refreshCommittedSettings();
+      throw error;
+    }
+  });
   settingsWriteQueue = operation.then(
     () => undefined,
     () => undefined,
@@ -54,7 +52,7 @@ export async function refreshCommittedSettings(): Promise<void> {
   }
 }
 
-export interface SharingSenderNameState {
+interface SharingSenderNameState {
   senderName: string;
   setSenderName(value: string): void;
   saveSenderName(): Promise<boolean>;

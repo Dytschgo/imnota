@@ -11,12 +11,12 @@ export const NATIVE_FAULT_CASE_SETS = [
   'recovery-repair',
   'recovery-ui',
 ] as const;
-export const faultCaseSetSchema = z.enum(NATIVE_FAULT_CASE_SETS);
+const faultCaseSetSchema = z.enum(NATIVE_FAULT_CASE_SETS);
 export type NativeFaultCaseSet = z.infer<typeof faultCaseSetSchema>;
-export const faultKinds = ['screenshot', 'drawing', 'text'] as const;
+const faultKinds = ['screenshot', 'drawing', 'text'] as const;
 export type NativeFaultKind = (typeof faultKinds)[number];
 /** Errno families share one launch; each errno x scenario remains its own armed case. */
-export const faultErrnos = ['eio', 'eacces', 'eperm'] as const;
+const faultErrnos = ['eio', 'eacces', 'eperm'] as const;
 export type NativeFaultErrno = 'EIO' | 'EACCES' | 'EPERM';
 export function nativeFaultCases(set: NativeFaultCaseSet): string[] {
   if (set === 'restore-errno')
@@ -38,7 +38,7 @@ export function nativeFaultErrno(set: NativeFaultCaseSet, caseId: string): Nativ
   if (set !== 'restore-errno' && set !== 'recovery-lineage-errno') return 'EIO';
   return caseId.slice(caseId.lastIndexOf('-') + 1).toUpperCase() as NativeFaultErrno;
 }
-export const faultHash = z.string().regex(/^[a-f0-9]{64}$/);
+const faultHash = z.string().regex(/^[a-f0-9]{64}$/);
 export const faultOwnershipSchema = z
   .object({
     schemaVersion: z.literal(1),

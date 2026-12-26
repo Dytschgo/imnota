@@ -27,7 +27,7 @@ type PromptBundleDialogHostProps = ComponentProps<
 >;
 
 /** Stands in for a modal whose chunk is still loading, so it is modal from the first frame. */
-export function PendingDialog({ title, onCancel }: { title: string; onCancel(): void }) {
+function PendingDialog({ title, onCancel }: { title: string; onCancel(): void }) {
   return (
     <Modal title={title} onClose={onCancel} busy>
       <p className="modal-loading" role="status">

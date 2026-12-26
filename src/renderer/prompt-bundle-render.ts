@@ -15,23 +15,19 @@ export class PromptBundleRenderError extends Error {
   }
 }
 
-export interface DecodedPromptPng {
-  source: unknown;
+interface DecodedPromptPng {
+  source: CanvasImageSource;
   width: number;
   height: number;
   release(): void;
 }
 
-export interface PromptCanvasContext {
-  fillStyle: string;
-  font: string;
-  textBaseline: CanvasTextBaseline;
-  fillRect(x: number, y: number, width: number, height: number): void;
-  fillText(text: string, x: number, y: number, maxWidth?: number): void;
-  drawImage(source: unknown, x: number, y: number, width: number, height: number): void;
-}
+export type PromptCanvasContext = Pick<
+  CanvasRenderingContext2D,
+  'fillStyle' | 'font' | 'textBaseline' | 'fillRect' | 'fillText' | 'drawImage'
+>;
 
-export interface PromptCanvasSurface {
+interface PromptCanvasSurface {
   context: PromptCanvasContext;
   toPngDataUrl(): string;
   destroy(): void;
@@ -54,11 +50,9 @@ export interface ComposedPromptBundle {
   warning?: string;
 }
 
-export interface PromptBundleEncodedOverflow {
+interface PromptBundleEncodedOverflow {
   kind: 'encoded-overflow';
-  encodedCharacters: number;
   breakBeforeScreenshotId: string;
-  message: string;
 }
 
 export type PromptBundleComposition = ComposedPromptBundle | PromptBundleEncodedOverflow;
@@ -71,14 +65,14 @@ export interface ResolvedPromptPicturePng {
   release?(): void;
 }
 
-export interface ComposePromptBundleOptions {
+interface ComposePromptBundleOptions {
   maxClipboardPngCharacters?: number;
   maxCanvasEdge?: number;
   maxCanvasPixels?: number;
   environment?: PromptBundleRenderEnvironment;
   signal?: AbortSignal;
   /** Resolve only the current bundle picture. The composer releases it before requesting the next. */
-  resolvePicturePng?(picture: PromptBundle['pictures'][number]): Promise<ResolvedPromptPicturePng>;
+  resolvePicturePng(picture: PromptBundle['pictures'][number]): Promise<ResolvedPromptPicturePng>;
 }
 
 const FILE_ONLY_WARNING =
@@ -104,32 +98,8 @@ function browserEnvironment(): PromptBundleRenderEnvironment {
           'composition-unavailable',
           'Prompt bundle composition is unavailable on this device.',
         );
-      const context: PromptCanvasContext = {
-        get fillStyle() {
-          return String(nativeContext.fillStyle);
-        },
-        set fillStyle(value: string) {
-          nativeContext.fillStyle = value;
-        },
-        get font() {
-          return nativeContext.font;
-        },
-        set font(value: string) {
-          nativeContext.font = value;
-        },
-        get textBaseline() {
-          return nativeContext.textBaseline;
-        },
-        set textBaseline(value: CanvasTextBaseline) {
-          nativeContext.textBaseline = value;
-        },
-        fillRect: (x, y, itemWidth, itemHeight) => nativeContext.fillRect(x, y, itemWidth, itemHeight),
-        fillText: (text, x, y, maxWidth) => nativeContext.fillText(text, x, y, maxWidth),
-        drawImage: (source, x, y, itemWidth, itemHeight) =>
-          nativeContext.drawImage(source as CanvasImageSource, x, y, itemWidth, itemHeight),
-      };
       return {
-        context,
+        context: nativeContext,
         toPngDataUrl: () => canvas.toDataURL('image/png'),
         destroy: () => {
           canvas.width = 0;
@@ -167,7 +137,7 @@ function labelFor(pictureNumber: number, title: string, originalFilename: string
  */
 export async function composePromptBundle(
   bundle: PromptBundle,
-  options: ComposePromptBundleOptions = {},
+  options: ComposePromptBundleOptions,
 ): Promise<PromptBundleComposition> {
   throwIfAborted(options.signal);
   if (!bundle.pictures.length) {
@@ -197,21 +167,6 @@ export async function composePromptBundle(
       'The full-resolution prompt exceeds local canvas safety limits. Save the expanded screenshot and Markdown separately.',
     );
   const environment = options.environment ?? browserEnvironment();
-  const resolvePicturePng =
-    options.resolvePicturePng ??
-    (async (picture: PromptBundle['pictures'][number]): Promise<ResolvedPromptPicturePng> => {
-      if (!picture.dataUrl)
-        throw new PromptBundleRenderError(
-          'content-changed',
-          `Rendered PNG is not available for Picture ${picture.pictureNumber}.`,
-        );
-      return {
-        dataUrl: picture.dataUrl,
-        width: picture.width,
-        height: picture.height,
-        contentRevision: picture.contentRevision,
-      };
-    });
   throwIfAborted(options.signal);
   let surface: PromptCanvasSurface;
   try {
@@ -245,7 +200,7 @@ export async function composePromptBundle(
         item.labelY,
         item.width,
       );
-      const resolved = await resolvePicturePng(picture);
+      const resolved = await options.resolvePicturePng(picture);
       try {
         throwIfAborted(options.signal);
         if (
@@ -295,9 +250,7 @@ export async function composePromptBundle(
       if (breakBeforeScreenshotId)
         return {
           kind: 'encoded-overflow',
-          encodedCharacters: dataUrl.length,
           breakBeforeScreenshotId,
-          message: 'The encoded prompt is too large. Split it at the suggested screenshot and compose again.',
         };
       return {
         kind: 'composed',

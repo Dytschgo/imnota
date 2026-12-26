@@ -4,14 +4,13 @@ import {
   NOTE_BADGE_GAP,
   NOTE_BADGE_HEIGHT,
   noteBadgeWidth,
-  normalizeAnnotationBounds,
   textAnnotationLayout,
   type TextWidthMeasurer,
 } from '../shared/annotation-geometry';
-import { EXPORT_SAFETY_MARGIN, expandedExportBounds, exportBounds, type ImageBounds } from '../shared/crop';
+import { expandedExportBounds, exportBounds, type ImageBounds } from '../shared/crop';
 import type { Annotation, ImagePayload } from '../shared/types';
 import { createBrowserTextMeasurer, exportContrastColor } from './canvas/annotation-layout';
-import { pixelatedRegion, pixelationSample } from './pixelate';
+import { maskBounds, pixelatedRegion, pixelationSample } from './pixelate';
 
 export interface AnnotatedImageRender {
   dataUrl: string;
@@ -19,12 +18,6 @@ export interface AnnotatedImageRender {
   height: number;
   /** Final output rectangle in source-world coordinates; x/y may be negative. */
   bounds: ImageBounds;
-  /** The source-visible rectangle before annotation expansion. */
-  sourceBounds: ImageBounds;
-}
-
-export interface AnnotatedImageRenderOptions {
-  margin?: number;
 }
 
 /** Package builders should use the same limits during split/readability preflight. */
@@ -213,6 +206,15 @@ function addBadge(group: Konva.Group, x: number, noteNumber: number) {
   group.add(badge);
 }
 
+function annotationGroup(annotation: Annotation, bounds: ImageBounds): Konva.Group {
+  return new Konva.Group({
+    x: annotation.x - bounds.x,
+    y: annotation.y - bounds.y,
+    rotation: annotation.rotation ?? 0,
+    opacity: annotation.opacity ?? 1,
+  });
+}
+
 function addText(
   layer: Konva.Layer,
   annotation: Annotation,
@@ -227,12 +229,7 @@ function addText(
       : (annotation.fill ?? annotation.stroke ?? '#111827'),
     4.5,
   );
-  const group = new Konva.Group({
-    x: annotation.x - bounds.x,
-    y: annotation.y - bounds.y,
-    rotation: annotation.rotation ?? 0,
-    opacity: annotation.opacity ?? 1,
-  });
+  const group = annotationGroup(annotation, bounds);
   group.add(
     new Konva.Text({
       text: layout.wrappedText,
@@ -265,12 +262,7 @@ function addCallout(
 ) {
   const layout = textAnnotationLayout(annotation, measureText);
   const fill = exportContrastColor(annotation.fill ?? annotation.stroke ?? '#6857f5', 4.5);
-  const group = new Konva.Group({
-    x: annotation.x - bounds.x,
-    y: annotation.y - bounds.y,
-    rotation: annotation.rotation ?? 0,
-    opacity: annotation.opacity ?? 1,
-  });
+  const group = annotationGroup(annotation, bounds);
   group.add(new Konva.Rect({ width: layout.width, height: layout.height, fill, cornerRadius: 8 }));
   group.add(
     new Konva.Text({
@@ -295,12 +287,7 @@ function addCallout(
 function addStep(layer: Konva.Layer, annotation: Annotation, bounds: ImageBounds) {
   const width = Math.max(2, Math.abs(annotation.width ?? 48));
   const height = Math.max(2, Math.abs(annotation.height ?? 48));
-  const group = new Konva.Group({
-    x: annotation.x - bounds.x,
-    y: annotation.y - bounds.y,
-    rotation: annotation.rotation ?? 0,
-    opacity: annotation.opacity ?? 1,
-  });
+  const group = annotationGroup(annotation, bounds);
   group.add(
     new Konva.Ellipse({
       x: width / 2,
@@ -391,11 +378,7 @@ function addAnnotation(
       addPixelation(layer, bitmap, annotation, bounds, sourceBounds, surfaces);
       return;
     case 'blur': {
-      const mask = annotation.rotation
-        ? null
-        : exportBounds(image.width, image.height, [
-            { ...normalizeAnnotationBounds(annotation), kind: 'crop' },
-          ]);
+      const mask = annotation.rotation ? null : maskBounds(image.width, image.height, annotation);
       layer.add(
         new Konva.Rect({
           ...config,
@@ -426,19 +409,12 @@ function addAnnotation(
 export async function renderAnnotatedImageWithDimensions(
   image: ImagePayload,
   annotations: Annotation[],
-  options: AnnotatedImageRenderOptions = {},
 ): Promise<AnnotatedImageRender> {
   assertFiniteInput(image, annotations);
   await document.fonts?.ready;
   const measureText = createBrowserTextMeasurer();
   const sourceBounds = exportBounds(image.width, image.height, annotations);
-  const bounds = expandedExportBounds(
-    image.width,
-    image.height,
-    annotations,
-    options.margin ?? EXPORT_SAFETY_MARGIN,
-    measureText,
-  );
+  const bounds = expandedExportBounds(image.width, image.height, annotations, measureText);
   assertAnnotatedImageRenderBounds(bounds);
   const bitmap = new Image();
   let stage: Konva.Stage | undefined;
@@ -477,7 +453,6 @@ export async function renderAnnotatedImageWithDimensions(
       width: bounds.width,
       height: bounds.height,
       bounds,
-      sourceBounds,
     };
   } finally {
     stage?.destroy();

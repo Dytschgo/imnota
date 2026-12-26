@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import type { ContentItemContent, TextBlockRecord } from '../../shared/content-items';
 import type { ImnotaBridge, ProjectSnapshot } from '../../shared/types';
 import { useContentPersistence } from './useContentPersistence';
@@ -25,21 +25,19 @@ function setup(save: ImnotaBridge['saveContentItem'], acceptSnapshot = vi.fn(asy
     loadContentItem: vi.fn(async () => loaded),
     saveContentItem: save,
   } as unknown as ImnotaBridge;
-  return renderHook(() =>
-    useContentPersistence({
-      snapshot,
-      itemId: item.id,
-      beforeSave: async () => true,
-      beginMutation: () => 1,
-      acceptSnapshot,
-      cancelMutation: async () => true,
-    }),
+  return renderHook(
+    ({ value, selected }) =>
+      useContentPersistence({
+        snapshot: value,
+        itemId: selected,
+        beforeSave: async () => true,
+        beginMutation: () => 1,
+        acceptSnapshot,
+        cancelMutation: async () => true,
+      }),
+    { initialProps: { value: snapshot, selected: item.id } },
   );
 }
-
-afterEach(() => {
-  vi.restoreAllMocks();
-});
 
 it('checkpoints continuous text edits and retains a failed checkpoint for explicit retry', async () => {
   const save = vi
@@ -182,22 +180,7 @@ it('retains newer edits through a yielded conflict selection handoff', async () 
       await gate;
       return true;
     });
-  window.imnota = {
-    loadContentItem: vi.fn(async () => loaded),
-    saveContentItem: save,
-  } as unknown as ImnotaBridge;
-  const hook = renderHook(
-    ({ value, selected }) =>
-      useContentPersistence({
-        snapshot: value,
-        itemId: selected,
-        beforeSave: async () => true,
-        beginMutation: () => 1,
-        acceptSnapshot: accept,
-        cancelMutation: async () => true,
-      }),
-    { initialProps: { value: snapshot, selected: item.id } },
-  );
+  const hook = setup(save, accept);
   await waitFor(() => expect(hook.result.current.content).not.toBeNull());
   act(() => hook.result.current.change({ markdown: 'First' }));
   let saving!: Promise<boolean>;
@@ -217,10 +200,45 @@ it('retains newer edits through a yielded conflict selection handoff', async () 
     markdown: 'Newer typing',
     contentRevision: 'r2',
   });
+  expect(hook.result.current.error).toMatch(/excluded conflict copy/);
   hook.rerender({ value: conflictSnapshot, selected: conflict.id });
   expect(hook.result.current.content?.markdown).toBe('Newer typing');
   hook.unmount();
 });
+
+it.each([false, true])(
+  'shows the conflict notice after a failed save into the copy (typing first: %s)',
+  async (typeFirst) => {
+    const saved = { snapshot, itemId: item.id, contentRevision: 'r2' };
+    const save = vi
+      .fn<ImnotaBridge['saveContentItem']>()
+      .mockImplementationOnce(async () => {
+        act(() => hook.result.current.change({ markdown: 'Second edit' }));
+        return { ...saved, conflictCreated: true };
+      })
+      .mockRejectedValueOnce(new Error('Disk full'))
+      .mockResolvedValue({ ...saved, conflictCreated: false });
+    const hook = setup(save);
+    await waitFor(() => expect(hook.result.current.content).not.toBeNull());
+    act(() => hook.result.current.change({ markdown: 'First edit' }));
+    await act(async () => {
+      expect(await hook.result.current.flush()).toBe(false);
+    });
+    expect(hook.result.current.error).toBe('Disk full');
+    if (typeFirst) act(() => hook.result.current.change({ markdown: 'Typing again' }));
+    act(() => hook.result.current.clearError());
+    await act(async () => {
+      expect(await hook.result.current.flush()).toBe(true);
+    });
+    expect(hook.result.current.error).toMatch(/excluded conflict copy/);
+    act(() => hook.result.current.change({ markdown: 'Third edit' }));
+    await act(async () => {
+      expect(await hook.result.current.flush()).toBe(true);
+    });
+    expect(hook.result.current.error).toBe('');
+    hook.unmount();
+  },
+);
 
 it('dismisses the conflict-copy notice without touching the saved content', async () => {
   const save = vi

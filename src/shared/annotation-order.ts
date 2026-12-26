@@ -1,6 +1,6 @@
 import type { Annotation } from './types.js';
 
-export interface TextAnnotationReference {
+interface TextAnnotationReference {
   annotation: Annotation;
   noteNumber: number;
 }

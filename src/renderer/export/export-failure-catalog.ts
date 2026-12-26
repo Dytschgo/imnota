@@ -19,7 +19,7 @@ function guidance(message: string, recovery: ExportRecovery, fallbackAvailable =
 }
 
 // Record, rather than Partial<Record>, makes additions to either error union fail typecheck.
-export const controllerFailureCatalog = {
+const controllerFailureCatalog = {
   busy: guidance('Wait for the active prompt export to finish.', 'none'),
   cancelled: guidance('Prompt export was cancelled. Completed file pairs were kept.', 'none'),
   'cleanup-pending': guidance(
@@ -137,7 +137,7 @@ export const nativeFailureCatalog = {
   'capture-cancelled': guidance('Screen capture was cancelled.', 'none'),
 } satisfies Record<WorkflowErrorCode, Guidance>;
 
-export const clipboardFailureCatalog = {
+const clipboardFailureCatalog = {
   'too-large': guidance(
     'This prompt is too large for the clipboard. Use the saved PNG and Markdown files.',
     'use-files',
@@ -162,7 +162,7 @@ export const clipboardFailureCatalog = {
 } satisfies Record<'too-large' | 'busy' | 'prior-content' | 'rejected' | 'decode', Guidance>;
 
 const notWritable = nativeFailureCatalog['permission-denied'];
-export const ioFailureCatalog = {
+const ioFailureCatalog = {
   ENOSPC: guidance('The disk is full. Free some space, then rebuild bundles.', 'rebuild'),
   EACCES: notWritable,
   EPERM: notWritable,

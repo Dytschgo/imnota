@@ -129,7 +129,6 @@ function installBridge() {
         platform: 'windows',
         performanceClass: 'standard',
         reducedEffectsRecommended: false,
-        reasons: [],
       },
     }),
     getNativeCapabilities: async () => ({

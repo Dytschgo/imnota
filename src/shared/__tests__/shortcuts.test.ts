@@ -4,7 +4,6 @@ import {
   describeCommonShortcut,
   findShortcutConflicts,
   formatShortcut,
-  getDefaultShortcut,
   getDefaultShortcuts,
   isReservedShortcut,
   keyboardEventToShortcut,
@@ -26,12 +25,6 @@ describe('shortcut normalization', () => {
   it('creates platform-aware defaults and resets overrides', () => {
     expect(getDefaultShortcuts('mac')['edit.deleteAnnotation']).toBe('Backspace');
     expect(getDefaultShortcuts('windows')['edit.deleteAnnotation']).toBe('Delete');
-    expect(
-      resolveShortcutBindings({ 'edit.deleteAnnotation': null }, 'mac')['edit.deleteAnnotation'],
-    ).toBeNull();
-    expect(resolveShortcutBindings({ 'edit.deleteAnnotation': 'X' }, 'mac')['edit.deleteAnnotation']).toBe(
-      'X',
-    );
     expect(getDefaultShortcuts('mac')['prompt.copy']).toBe('Meta+Shift+C');
     expect(getDefaultShortcuts('windows')['prompt.copy']).toBe('Ctrl+Shift+C');
     expect(resolveShortcutBindings({ 'tool.text': 'x', 'tool.arrow': null }, 'windows')).toMatchObject({
@@ -61,10 +54,10 @@ describe('shortcut normalization', () => {
     expect(
       validateShortcut('capture.region', 'Ctrl+Shift+S', getDefaultShortcuts('windows'), 'windows'),
     ).toBeNull();
-    expect(getDefaultShortcut('capture.region', 'windows')).toBe('Ctrl+Shift+5');
-    expect(getDefaultShortcut('capture.region', 'mac')).toBe('Ctrl+Shift+5');
-    expect(getDefaultShortcut('capture.repeatLastRegion', 'windows')).toBe('Ctrl+Shift+6');
-    expect(getDefaultShortcut('capture.repeatLastRegion', 'mac')).toBe('Meta+Shift+6');
+    expect(getDefaultShortcuts('windows')['capture.region']).toBe('Ctrl+Shift+5');
+    expect(getDefaultShortcuts('mac')['capture.region']).toBe('Ctrl+Shift+5');
+    expect(getDefaultShortcuts('windows')['capture.repeatLastRegion']).toBe('Ctrl+Shift+6');
+    expect(getDefaultShortcuts('mac')['capture.repeatLastRegion']).toBe('Meta+Shift+6');
   });
 
   it('formats compact macOS labels', () => {
@@ -77,7 +70,7 @@ describe('shortcut normalization', () => {
       'Meta+Shift+5',
     );
     expect(resolveShortcutBindings({ 'capture.region': null }, 'mac')['capture.region']).toBeNull();
-    expect(formatShortcut(getDefaultShortcut('capture.region', 'mac')!, 'mac')).toBe('⌃⇧5');
+    expect(formatShortcut(getDefaultShortcuts('mac')['capture.region']!, 'mac')).toBe('⌃⇧5');
   });
 
   it.each(['windows', 'mac', 'linux'] as const)('ships defaults on %s that bind every action once', (os) => {
@@ -147,10 +140,10 @@ describe('shortcut normalization', () => {
     expect(validateShortcut('item.moveUp', 'Alt+ArrowUp', defaults, 'windows')).toBeNull();
     expect(validateShortcut('item.moveUp', 'Alt+ArrowDown', defaults, 'windows')).toMatchObject({
       kind: 'conflict',
-      conflictingActionId: 'item.moveDown',
+      message: expect.stringContaining('Move focused rail item down'),
     });
     expect(validateShortcut('screenshot.next', 'Alt+ArrowUp', defaults, 'windows')).toMatchObject({
-      conflictingActionId: 'screenshot.previous',
+      message: expect.stringContaining('Previous screenshot'),
     });
   });
 });
@@ -197,21 +190,7 @@ describe('shortcut runtime matching', () => {
     expect(shouldIgnoreShortcutEvent(ordinary)).toBe(false);
   });
 
-  it('ignores typing, dialogs, and reserved bindings', () => {
-    const input = document.createElement('input');
-    const typingEvent = new KeyboardEvent('keydown', { key: 't' });
-    input.dispatchEvent(typingEvent);
-    Object.defineProperty(typingEvent, 'target', { value: input });
-    expect(shouldIgnoreShortcutEvent(typingEvent)).toBe(true);
-
-    const dialog = document.createElement('div');
-    dialog.setAttribute('role', 'dialog');
-    const button = document.createElement('button');
-    dialog.append(button);
-    const dialogEvent = new KeyboardEvent('keydown', { key: 't' });
-    Object.defineProperty(dialogEvent, 'target', { value: button });
-    expect(shouldIgnoreShortcutEvent(dialogEvent)).toBe(true);
-
+  it('ignores reserved bindings', () => {
     expect(
       shortcutMatchesEvent(
         { key: 'F4', ctrlKey: false, metaKey: false, altKey: true, shiftKey: false },

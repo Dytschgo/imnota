@@ -1,5 +1,6 @@
 import {
   annotationCanvasSpy,
+  captureCanvasCommands,
   snapshot,
   changeViewport,
   renderApp,
@@ -9,7 +10,6 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ImnotaBridge, ProjectSnapshot } from '../shared/types';
 import { DEFAULT_PREFERENCE_SETTINGS } from '../shared/preferences';
-import { CANVAS_COMMAND_EVENT, type CanvasCommand } from './canvas/commands';
 import { useAppStore } from './store';
 
 describe('feedback controls', () => {
@@ -140,15 +140,7 @@ describe('feedback controls', () => {
       await waitFor(() => expect(annotationCanvasSpy.mock.calls.at(-1)?.[0]).toMatchObject({ tool }));
     }
 
-    const canvasProps = annotationCanvasSpy.mock.calls.at(-1)?.[0] as {
-      stageRef: { current: { container(): HTMLElement } | null };
-    };
-    const container = document.createElement('div');
-    canvasProps.stageRef.current = { container: () => container };
-    const commands: CanvasCommand[] = [];
-    container.addEventListener(CANVAS_COMMAND_EVENT, (event) => {
-      commands.push((event as CustomEvent<CanvasCommand>).detail);
-    });
+    const commands = captureCanvasCommands();
     fireEvent.keyDown(window, { key: '=' });
     fireEvent.keyDown(window, { key: '-' });
     expect(commands).toEqual(['zoom-in', 'zoom-out']);

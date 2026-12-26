@@ -7,7 +7,7 @@ export const PNG_SIGNATURE: readonly number[] = [137, 80, 78, 71, 13, 10, 26, 10
 /** Signature plus one complete IHDR chunk (length, type, 13 data bytes, CRC). */
 export const PNG_HEADER_BYTES = 33;
 
-export interface PngHeader {
+interface PngHeader {
   width: number;
   height: number;
   bitDepth: number;
@@ -121,7 +121,7 @@ export type PngValidationFailure =
   | { reason: 'trailing-data' }
   | { reason: 'incomplete' };
 
-export type PngValidationResult = { ok: true; header: PngHeader } | ({ ok: false } & PngValidationFailure);
+type PngValidationResult = { ok: true; header: PngHeader } | ({ ok: false } & PngValidationFailure);
 
 /**
  * Structural validation without decoding: signature, IHDR limits, every chunk's bounds and

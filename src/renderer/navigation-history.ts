@@ -1,5 +1,6 @@
 import type { ProjectListItem } from '../shared/types';
 import type { AppView } from './store';
+import type { SettingsCategory } from './settings/settings-categories';
 
 export interface NavigationLocation {
   view: AppView;
@@ -7,11 +8,11 @@ export interface NavigationLocation {
   collectionId: string;
   itemId: string | null;
   search: string;
-  settingsCategory?: string;
+  settingsCategory?: SettingsCategory;
   scrollTop?: number;
 }
 
-export interface NavigationStack {
+interface NavigationStack {
   back: NavigationLocation[];
   forward: NavigationLocation[];
 }
@@ -30,7 +31,6 @@ export function replaceNavigationLocation(
   stack: NavigationStack,
   location: NavigationLocation,
 ): NavigationStack {
-  if (!stack.back.length) return { ...stack, back: [location] };
   return { ...stack, back: [...stack.back.slice(0, -1), location] };
 }
 

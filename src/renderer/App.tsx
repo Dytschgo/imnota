@@ -53,7 +53,7 @@ import {
   useDeferredSurfacePreload,
 } from './app/lazy-surfaces';
 import { usePromptBundleController } from './export/usePromptBundleController';
-import { SETTINGS_CATEGORIES, type SettingsCategory } from './settings/settings-categories';
+import { type SettingsCategory } from './settings/settings-categories';
 import { useKeyboardShortcuts } from './settings/useKeyboardShortcuts';
 import { useAppStore, type AppView } from './store';
 import {
@@ -93,10 +93,6 @@ import { reasonMessage, splitDiagnosticReference, userFacingErrorMessage } from 
 interface SnapshotNotice {
   projectPath: string;
   warnings: string[];
-}
-
-interface SnapshotExtras {
-  warnings?: string[];
 }
 
 type PendingDeletion = {
@@ -200,10 +196,9 @@ export default function App() {
   const activeShot = store.activeScreenshot();
   const adoptSnapshot = useCallback((snapshot: ProjectSnapshot, selectScreenshotId?: string) => {
     useAppStore.getState().setProject(snapshot, selectScreenshotId);
-    const extras = snapshot as ProjectSnapshot & SnapshotExtras;
     setSnapshotNotice((current) => {
       const sameProject = current?.projectPath === snapshot.projectPath;
-      const warnings = [...new Set([...(sameProject ? current.warnings : []), ...(extras.warnings ?? [])])];
+      const warnings = [...new Set([...(sameProject ? current.warnings : []), ...(snapshot.warnings ?? [])])];
       return warnings.length ? { projectPath: snapshot.projectPath, warnings } : null;
     });
     setError('');
@@ -224,8 +219,7 @@ export default function App() {
     itemId: store.activeScreenshotId,
     beforeSave: persistence.prepareContentSave,
     beginMutation: persistence.beginNativeMutation,
-    acceptSnapshot: (snapshot, id, token, transition) =>
-      persistence.acceptMutationSnapshot(snapshot, id, token, transition),
+    acceptSnapshot: persistence.acceptMutationSnapshot,
     cancelMutation: persistence.cancelNativeMutation,
   });
   useEffect(() => {
@@ -378,18 +372,14 @@ export default function App() {
     };
   }, [adoptSnapshot]);
 
-  useEffect(() => {
-    if (
-      preferences.result &&
-      shouldShowOnboarding(preferences.result.settings.onboarding, preferences.result.profile)
-    )
-      setShowOnboarding(true);
-  }, [preferences.result]);
-
-  const whatsNewRelease = findWhatsNewRelease(updateStatus?.currentVersion);
   const onboardingPending =
     preferences.result &&
     shouldShowOnboarding(preferences.result.settings.onboarding, preferences.result.profile);
+  useEffect(() => {
+    if (onboardingPending) setShowOnboarding(true);
+  }, [preferences.result, onboardingPending]);
+
+  const whatsNewRelease = findWhatsNewRelease(updateStatus?.currentVersion);
   useEffect(() => {
     if (
       dialog ||
@@ -517,6 +507,23 @@ export default function App() {
         ?.scrollTop,
     };
   }, [settingsCategory]);
+
+  function updateDrawing(patch: { title?: string; description?: string }) {
+    const current = useAppStore.getState().snapshot?.project;
+    if (!current) return;
+    queueProjectSave({
+      ...current,
+      contentItems: current.contentItems?.map((item) =>
+        item.id === store.activeScreenshotId && item.kind === 'drawing' ? { ...item, ...patch } : item,
+      ),
+    });
+  }
+
+  function recordNavigation(previousLocation: NavigationLocation) {
+    setNavigationStack((stack) =>
+      pushNavigationLocation(replaceNavigationLocation(stack, previousLocation), currentLocation()),
+    );
+  }
 
   const installUpdate = useCallback(async (): Promise<void> => {
     if (!(await flushAll())) return;
@@ -775,9 +782,7 @@ export default function App() {
         snapshot: opensLibrary || view === 'settings' ? null : state.snapshot,
         search: opensLibrary && !currentIsLibrary ? '' : state.search,
       });
-      setNavigationStack((stack) =>
-        pushNavigationLocation(replaceNavigationLocation(stack, previousLocation), currentLocation()),
-      );
+      recordNavigation(previousLocation);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'The project library could not be refreshed.');
     }
@@ -799,7 +804,6 @@ export default function App() {
         const target = moved.location;
         if (target.projectPath && ['workspace', 'context'].includes(target.view)) {
           const nativeMutationToken = persistence.beginNativeMutation();
-          let adopted = false;
           let snapshot: ProjectSnapshot;
           try {
             snapshot = await window.imnota.loadProject(target.projectPath);
@@ -816,21 +820,14 @@ export default function App() {
             await persistence.cancelNativeMutation(nativeMutationToken);
             return;
           }
-          if (snapshot.project.status === 'archived') {
-            await persistence.cancelNativeMutation(nativeMutationToken);
-            candidateStack = moved.stack;
-            moved = moveNavigationLocation(candidateStack, direction);
-            continue;
-          }
           const collection = snapshot.project.collections.find((entry) => entry.id === target.collectionId);
-          if (!collection) {
+          if (snapshot.project.status === 'archived' || !collection) {
             await persistence.cancelNativeMutation(nativeMutationToken);
             candidateStack = moved.stack;
             moved = moveNavigationLocation(candidateStack, direction);
             continue;
           }
-          adopted = await persistence.adoptAuthoritativeSnapshot(snapshot, nativeMutationToken);
-          if (!adopted) return;
+          if (!(await persistence.adoptAuthoritativeSnapshot(snapshot, nativeMutationToken))) return;
           if (identity !== navigationIdentity.current) return;
           const state = useAppStore.getState();
           state.setActiveCollection(collection.id);
@@ -844,11 +841,8 @@ export default function App() {
           if (['projects', 'recent', 'favourites', 'archived'].includes(target.view)) await refreshProjects();
           if (identity !== navigationIdentity.current) return;
           useAppStore.getState().set({ view: target.view, snapshot: null, search: target.search });
-          if (
-            target.view === 'settings' &&
-            SETTINGS_CATEGORIES.includes(target.settingsCategory as SettingsCategory)
-          )
-            setSettingsCategory(target.settingsCategory as SettingsCategory);
+          if (target.view === 'settings' && target.settingsCategory)
+            setSettingsCategory(target.settingsCategory);
         }
         clearSearchSelection();
         setNavigationStack(
@@ -926,9 +920,7 @@ export default function App() {
       clearSearchSelection();
       adoptSnapshot(snapshot);
       useAppStore.getState().recordCollectionOpen();
-      setNavigationStack((stack) =>
-        pushNavigationLocation(replaceNavigationLocation(stack, previousLocation), currentLocation()),
-      );
+      recordNavigation(previousLocation);
       showToast('Project created');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Project could not be created.');
@@ -1095,7 +1087,7 @@ export default function App() {
     const state = useAppStore.getState();
     let destination = lastUsedCurrentDestination(state.projects, state.recentCollections);
     if (!destination) {
-      const choices = captureDestinationChoices(state.projects, state.recentCollections, state.snapshot);
+      const choices = captureDestinationChoices(state.snapshot);
       if (choices.length === 0) {
         setError(
           state.snapshot
@@ -1145,104 +1137,45 @@ export default function App() {
       }
       const current = useAppStore.getState();
       const destination = currentCaptureDestination(current.snapshot, current.activeCollectionId);
-      if (repeatLast) {
-        if (!destination || !current.snapshot) {
-          setError('Open a project and choose a current collection before repeating a capture.');
-          return;
-        }
-        const target = {
-          projectPath: destination.projectPath,
-          projectId: current.snapshot.project.id,
-          collectionId: destination.collectionId,
-          navigationIdentity: navigationIdentity.current,
-        };
-        nativeMutationToken = await beginCurrentProjectMutation();
-        if (nativeMutationToken === null) return;
-        const afterFlush = useAppStore.getState();
-        const afterSnapshot = afterFlush.snapshot;
-        const activeCollection = afterSnapshot?.project.collections.find(
-          (item) => item.id === target.collectionId,
-        );
-        if (
-          navigationIdentity.current !== target.navigationIdentity ||
-          !afterSnapshot ||
-          afterSnapshot.projectPath !== target.projectPath ||
-          afterSnapshot.project.id !== target.projectId ||
-          afterFlush.activeCollectionId !== target.collectionId ||
-          !activeCollection
-        ) {
-          await persistence.cancelNativeMutation(nativeMutationToken);
-          nativeMutationToken = null;
-          return;
-        }
-        const result = workflowValue(
-          await window.imnota.repeatLastRegionCapture({
-            projectPath: target.projectPath,
-            collectionId: target.collectionId,
-          }),
-        );
-        if ('quickAccess' in result) {
-          await persistence.cancelNativeMutation(nativeMutationToken);
-          nativeMutationToken = null;
-          return;
-        }
-        const accepted = await finishCapturedScreenshot(
-          result.snapshot,
-          result.screenshotId,
-          nativeMutationToken,
-        );
-        nativeMutationToken = null;
-        if (!accepted) return;
+      if (repeatLast && (!destination || !current.snapshot)) {
+        setError('Open a project and choose a current collection before repeating a capture.');
         return;
       }
       if (destination && current.snapshot) {
-        const target = {
-          projectPath: destination.projectPath,
-          projectId: current.snapshot.project.id,
-          collectionId: destination.collectionId,
-          navigationIdentity: navigationIdentity.current,
+        const { projectPath, collectionId } = destination;
+        const projectId = current.snapshot.project.id;
+        const identity = navigationIdentity.current;
+        const targetIsCurrent = () => {
+          const { snapshot, activeCollectionId } = useAppStore.getState();
+          return (
+            navigationIdentity.current === identity &&
+            snapshot?.projectPath === projectPath &&
+            snapshot.project.id === projectId &&
+            activeCollectionId === collectionId &&
+            snapshot.project.collections.some((item) => item.id === collectionId)
+          );
         };
-        const afterChoice = useAppStore.getState();
-        const chosenSnapshot = afterChoice.snapshot;
-        const chosenCollection = chosenSnapshot?.project.collections.find(
-          (item) => item.id === target.collectionId,
-        );
-        if (
-          navigationIdentity.current !== target.navigationIdentity ||
-          !chosenSnapshot ||
-          chosenSnapshot.projectPath !== target.projectPath ||
-          chosenSnapshot.project.id !== target.projectId ||
-          afterChoice.activeCollectionId !== target.collectionId ||
-          !chosenCollection
-        )
-          return;
+        if (!repeatLast && !targetIsCurrent()) return;
         nativeMutationToken = await beginCurrentProjectMutation();
         if (nativeMutationToken === null) return;
-        const afterFlush = useAppStore.getState();
-        const afterSnapshot = afterFlush.snapshot;
-        const activeCollection = afterSnapshot?.project.collections.find(
-          (item) => item.id === target.collectionId,
-        );
-        if (
-          navigationIdentity.current !== target.navigationIdentity ||
-          !afterSnapshot ||
-          afterSnapshot.projectPath !== target.projectPath ||
-          afterSnapshot.project.id !== target.projectId ||
-          afterFlush.activeCollectionId !== target.collectionId ||
-          !activeCollection
-        ) {
+        if (!targetIsCurrent()) {
           await persistence.cancelNativeMutation(nativeMutationToken);
           nativeMutationToken = null;
           return;
         }
-        const result = workflowValue(
-          await window.imnota.startRegionCapture({
-            projectPath: target.projectPath,
-            collectionId: target.collectionId,
-            overlayMode,
-            ...(delaySeconds ? { delaySeconds } : {}),
-          }),
-        );
+        const result:
+          | { snapshot: ProjectSnapshot; screenshotId: string; overlayAction?: 'save' | 'annotate' }
+          | { buffered: true; overlayAction: 'save' | 'annotate' }
+          | { quickAccess: true } = repeatLast
+          ? workflowValue(await window.imnota.repeatLastRegionCapture({ projectPath, collectionId }))
+          : workflowValue(
+              await window.imnota.startRegionCapture({
+                projectPath,
+                collectionId,
+                overlayMode,
+                ...(delaySeconds ? { delaySeconds } : {}),
+              }),
+            );
         if ('quickAccess' in result) {
           await persistence.cancelNativeMutation(nativeMutationToken);
           nativeMutationToken = null;
@@ -1255,14 +1188,13 @@ export default function App() {
           await settleBufferedCapture();
           return;
         }
-        const accepted = await finishCapturedScreenshot(
+        await finishCapturedScreenshot(
           result.snapshot,
           result.screenshotId,
           nativeMutationToken,
           result.overlayAction,
         );
         nativeMutationToken = null;
-        if (!accepted) return;
         return;
       }
       const result = workflowValue(
@@ -1301,9 +1233,7 @@ export default function App() {
       if (identity !== navigationIdentity.current) return;
       clearSearchSelection();
       useAppStore.getState().set({ activeScreenshotId: id });
-      setNavigationStack((stack) =>
-        pushNavigationLocation(replaceNavigationLocation(stack, previousLocation), currentLocation()),
-      );
+      recordNavigation(previousLocation);
     }
   }
   async function addContent(kind: 'drawing' | 'text') {
@@ -1351,7 +1281,7 @@ export default function App() {
         showToast(`${item.kind === 'drawing' ? 'Drawing' : 'Text block'} moved to trash.`, {
           label: 'Undo',
           run: () => {
-            void undoContent(input.projectPath, result.undoToken, item.id);
+            void undoDeletedItem('content', input.projectPath, result.undoToken, item.id);
           },
         });
       }
@@ -1364,7 +1294,7 @@ export default function App() {
       );
     }
   }
-  async function requestContentDeletion(requestedId?: string) {
+  async function requestDeletion(kind: PendingDeletion['kind'], requestedId?: string) {
     const identity = ++navigationIdentity.current;
     const before = useAppStore.getState();
     if (!(await flushAll())) return;
@@ -1376,21 +1306,28 @@ export default function App() {
       return;
     const targetId =
       !requestedId || requestedId === before.activeScreenshotId ? current.activeScreenshotId : requestedId;
-    const item = current.snapshot?.project.contentItems?.find((entry) => entry.id === targetId);
-    if (!current.snapshot || !item) return;
+    if (!current.snapshot) return;
+    const { projectPath, project } = current.snapshot;
+    const items = kind === 'screenshot' ? project.screenshots : project.contentItems;
+    const item = items?.find((entry) => entry.id === targetId);
+    if (!item) return;
     const pending = {
-      kind: 'content' as const,
-      projectPath: current.snapshot.projectPath,
+      kind,
+      projectPath,
       itemId: item.id,
-      title: item.kind === 'drawing' ? item.title : 'Text block',
+      title: 'title' in item ? item.title : 'Text block',
     };
     if (store.settings.confirmBeforeDeletion) {
       setPendingDeletion(pending);
       return;
     }
-    await mutateContent('delete', pending);
+    await deleteNow(pending);
   }
-  async function undoContent(
+  function deleteNow(pending: PendingDeletion) {
+    return pending.kind === 'screenshot' ? deleteScreenshotNow(pending) : mutateContent('delete', pending);
+  }
+  async function undoDeletedItem(
+    kind: 'content' | 'screenshot',
     projectPath: string,
     undoToken: string,
     itemId: string,
@@ -1412,7 +1349,10 @@ export default function App() {
         await persistence.cancelNativeMutation(token);
         return false;
       }
-      const snapshot = await window.imnota.undoDeleteContentItem({ projectPath, undoToken });
+      const snapshot =
+        kind === 'screenshot'
+          ? await window.imnota.undoDeleteScreenshot({ projectPath, undoToken })
+          : await window.imnota.undoDeleteContentItem({ projectPath, undoToken });
       if (useAppStore.getState().snapshot?.projectPath !== projectPath) {
         await persistence.cancelNativeMutation(token);
         onError('The original project was restored, but a different project is now open.');
@@ -1434,7 +1374,13 @@ export default function App() {
           ? (reason as Error).message
           : undefined,
       );
-      onError(reason instanceof Error ? reason.message : 'The item could not be restored.');
+      onError(
+        reason instanceof Error
+          ? reason.message
+          : kind === 'screenshot'
+            ? 'The screenshot could not be restored.'
+            : 'The item could not be restored.',
+      );
       return false;
     }
   }
@@ -1474,18 +1420,14 @@ export default function App() {
         selected.activeCollectionId === collectionId
       )
         selected.recordCollectionOpen();
-      setNavigationStack((stack) =>
-        pushNavigationLocation(replaceNavigationLocation(stack, previousLocation), currentLocation()),
-      );
+      recordNavigation(previousLocation);
     }
   }
   async function openProject(projectPath: string) {
     const previousLocation = currentLocation();
     clearSearchSelection();
     if (!(await guardedSnapshot(() => window.imnota.loadProject(projectPath), 'Opening the project'))) return;
-    setNavigationStack((stack) =>
-      pushNavigationLocation(replaceNavigationLocation(stack, previousLocation), currentLocation()),
-    );
+    recordNavigation(previousLocation);
   }
   /** Copies a project through the hardened backend, then opens the copy like a new project. */
   async function duplicateProject(projectPath: string) {
@@ -1518,9 +1460,7 @@ export default function App() {
       // overwritten by this history update.
       if (opened) {
         clearSearchSelection();
-        setNavigationStack((stack) =>
-          pushNavigationLocation(replaceNavigationLocation(stack, previousLocation), currentLocation()),
-        );
+        recordNavigation(previousLocation);
       }
       // The copy exists even if newer navigation or adoption prevented opening it.
       try {
@@ -1540,9 +1480,7 @@ export default function App() {
     const previousLocation = currentLocation();
     clearSearchSelection();
     if (!(await guardedSnapshot(() => window.imnota.openProjectDialog(), 'Opening the project'))) return;
-    setNavigationStack((stack) =>
-      pushNavigationLocation(replaceNavigationLocation(stack, previousLocation), currentLocation()),
-    );
+    recordNavigation(previousLocation);
   }
   async function openContentSearchResult(result: ContentSearchResult) {
     const previousLocation = currentLocation();
@@ -1587,9 +1525,7 @@ export default function App() {
     if (result.itemId) state.set({ activeScreenshotId: result.itemId });
     state.set({ leftPanelOpen: true });
     setSearchTarget({ result, identity, query: state.search });
-    setNavigationStack((stack) =>
-      pushNavigationLocation(replaceNavigationLocation(stack, previousLocation), currentLocation()),
-    );
+    recordNavigation(previousLocation);
   }
   async function duplicateScreenshot() {
     const current = useAppStore.getState();
@@ -1616,32 +1552,6 @@ export default function App() {
       setError(reason instanceof Error ? reason.message : 'The screenshot could not be duplicated.');
     }
   }
-  async function requestScreenshotDeletion(requestedId?: string) {
-    const identity = ++navigationIdentity.current;
-    const before = useAppStore.getState();
-    if (!(await flushAll())) return;
-    const current = useAppStore.getState();
-    if (
-      identity !== navigationIdentity.current ||
-      current.snapshot?.projectPath !== before.snapshot?.projectPath
-    )
-      return;
-    const targetId =
-      !requestedId || requestedId === before.activeScreenshotId ? current.activeScreenshotId : requestedId;
-    const shot = current.snapshot?.project.screenshots.find((entry) => entry.id === targetId);
-    if (!current.snapshot || !shot) return;
-    const pending = {
-      kind: 'screenshot' as const,
-      projectPath: current.snapshot.projectPath,
-      itemId: shot.id,
-      title: shot.title,
-    };
-    if (store.settings.confirmBeforeDeletion) {
-      setPendingDeletion(pending);
-      return;
-    }
-    await deleteScreenshotNow(pending);
-  }
   async function deleteScreenshotNow(pending: PendingDeletion) {
     const current = useAppStore.getState();
     const shot = current.snapshot?.project.screenshots.find((entry) => entry.id === pending.itemId);
@@ -1665,59 +1575,12 @@ export default function App() {
         return;
       showToast('Screenshot moved to trash.', {
         label: 'Undo',
-        run: () => void undoDeletedScreenshot(current.snapshot!.projectPath, result.undoToken, shot.id),
+        run: () =>
+          void undoDeletedItem('screenshot', current.snapshot!.projectPath, result.undoToken, shot.id),
       });
     } catch (reason) {
       await persistence.cancelNativeMutation(nativeMutationToken);
       setError(reason instanceof Error ? reason.message : 'The screenshot could not be moved to trash.');
-    }
-  }
-  async function undoDeletedScreenshot(
-    projectPath: string,
-    undoToken: string,
-    screenshotId: string,
-    onError: (message: string) => void = setError,
-    onWarning?: (message: string) => void,
-  ): Promise<boolean> {
-    if (useAppStore.getState().snapshot?.projectPath !== projectPath) return false;
-    if (persistence.hasUnresolvedExternalChange()) {
-      persistence.revealExternalChange();
-      onError(
-        persistence.externalChange?.message ?? 'Reload and compare the project before restoring again.',
-      );
-      return false;
-    }
-    const nativeMutationToken = await beginCurrentProjectMutation();
-    if (nativeMutationToken === null) return false;
-    try {
-      if (useAppStore.getState().snapshot?.projectPath !== projectPath) {
-        await persistence.cancelNativeMutation(nativeMutationToken);
-        return false;
-      }
-      const restored = await window.imnota.undoDeleteScreenshot({ projectPath, undoToken });
-      if (useAppStore.getState().snapshot?.projectPath !== projectPath) {
-        await persistence.cancelNativeMutation(nativeMutationToken);
-        onError('The original project was restored, but a different project is now open.');
-        return false;
-      }
-      const accepted = await persistence.acceptMutationSnapshot(
-        restored,
-        screenshotId,
-        nativeMutationToken,
-        undefined,
-        restored.projectRevision,
-      );
-      if (accepted && restored.warnings?.length) onWarning?.(restored.warnings.join(' '));
-      return accepted;
-    } catch (reason) {
-      await persistence.cancelNativeMutation(
-        nativeMutationToken,
-        useAppStore.getState().snapshot?.projectPath === projectPath && isUnconfirmedRestore(reason)
-          ? (reason as Error).message
-          : undefined,
-      );
-      onError(reason instanceof Error ? reason.message : 'The screenshot could not be restored.');
-      return false;
     }
   }
   /** Recently deleted restores through the Undo path; its dialog shows the failure itself. */
@@ -1725,8 +1588,8 @@ export default function App() {
     const projectPath = useAppStore.getState().snapshot?.projectPath;
     if (!projectPath) return 'The project is no longer open.';
     const failure: { message?: string; warning?: string } = {};
-    const undo = item.kind === 'screenshot' ? undoDeletedScreenshot : undoContent;
-    const restored = await undo(
+    const restored = await undoDeletedItem(
+      item.kind === 'screenshot' ? 'screenshot' : 'content',
       projectPath,
       item.undoToken,
       item.itemId,
@@ -2076,9 +1939,7 @@ export default function App() {
     clearSearchSelection();
     if (target.annotationId && target.itemId)
       setPendingAnnotation({ target, identity: navigationIdentity.current });
-    setNavigationStack((stack) =>
-      pushNavigationLocation(replaceNavigationLocation(stack, previousLocation), currentLocation()),
-    );
+    recordNavigation(previousLocation);
   }
 
   const platform = detectShortcutPlatform();
@@ -2096,10 +1957,6 @@ export default function App() {
     (item) => item.id === store.activeCollectionId,
   );
   const captureEnabled = platform !== 'linux' && Boolean(activeCaptureCollection);
-  const captureDisabledLabel =
-    platform === 'linux'
-      ? 'Screen capture is unavailable on Linux — use Import or Paste'
-      : 'Choose a collection before capturing';
   const orderedShots = useMemo(
     () => (store.snapshot ? orderedCollectionItems(store.snapshot.project, store.activeCollectionId) : []),
     [store.activeCollectionId, store.snapshot],
@@ -2198,9 +2055,7 @@ export default function App() {
     // The request functions own the confirmation preference and the Undo toast.
     'item.delete': () => {
       if (!activeItem) return;
-      void (activeItem.kind === 'screenshot'
-        ? requestScreenshotDeletion(activeItem.id)
-        : requestContentDeletion(activeItem.id));
+      void requestDeletion(activeItem.kind === 'screenshot' ? 'screenshot' : 'content', activeItem.id);
     },
     'collection.new': () =>
       document.querySelector<HTMLButtonElement>('[data-testid="new-collection"]')?.click(),
@@ -2221,12 +2076,13 @@ export default function App() {
       }),
     [],
   );
-  useEffect(() => {
-    const unsubscribe = window.imnota.onCaptureTray((mode) => {
-      void captureRegionRef.current(undefined, false, mode);
-    });
-    return unsubscribe;
-  }, []);
+  useEffect(
+    () =>
+      window.imnota.onCaptureTray((mode) => {
+        void captureRegionRef.current(undefined, false, mode);
+      }),
+    [],
+  );
   useEffect(() => {
     if (booting || preferences.loading) return;
     void window.imnota.captureRendererReady();
@@ -2241,9 +2097,8 @@ export default function App() {
       </div>
     );
   const creationColorTool: ToolChoice = tool === 'select' ? 'text' : tool;
-  const creationKind: Annotation['kind'] = creationColorTool;
   const annotationColor =
-    toolColors[creationColorTool] ?? semanticAnnotationColor(creationKind, appearance.theme);
+    toolColors[creationColorTool] ?? semanticAnnotationColor(creationColorTool, appearance.theme);
   const selectedAnnotation = persistence.annotations.find((item) => item.id === selectedAnnotationId);
   const paletteColor = selectedAnnotation
     ? selectedAnnotation.kind === 'text'
@@ -2272,7 +2127,6 @@ export default function App() {
         navigationShortcuts={{
           projects: shortcutHint('navigation.projects'),
           recent: shortcutHint('navigation.recent'),
-          favourites: shortcutHint('navigation.favourites'),
           back: shortcutHint('navigation.back'),
           forward: shortcutHint('navigation.forward'),
           settings: shortcutHint('navigation.settings'),
@@ -2294,15 +2148,12 @@ export default function App() {
         onDropFiles={(files) =>
           importPaths(Array.from(files).map((file) => window.imnota.getDroppedFilePath(file)))
         }
-        renderUpdateControl={(placement) => (
+        renderUpdateControl={() => (
           <FloatingUpdateControl
             status={updateStatus}
-            placement={placement}
+
             onDownload={downloadUpdate}
             onCheck={() =>
-              window.imnota.checkForUpdates().catch(() => setError('Could not check for updates. Try again.'))
-            }
-            onRetry={() =>
               window.imnota.checkForUpdates().catch(() => setError('Could not check for updates. Try again.'))
             }
             onInstall={async () => {
@@ -2428,9 +2279,7 @@ export default function App() {
               });
               useAppStore.getState().set({ view: 'workspace' });
               useAppStore.getState().recordCollectionOpen();
-              setNavigationStack((stack) =>
-                pushNavigationLocation(replaceNavigationLocation(stack, previousLocation), currentLocation()),
-              );
+              recordNavigation(previousLocation);
               await refreshProjects();
               showToast(
                 result.mode === 'new'
@@ -2463,7 +2312,7 @@ export default function App() {
             onDelete={requestProjectDeletion}
             onSearch={openProjectSearch}
             onBrowseProjects={() => navigate('projects')}
-            onFilter={(filter) => navigate(filter)}
+            onFilter={navigate}
             onSelectContentResult={openContentSearchResult}
           />
         ) : (
@@ -2471,33 +2320,11 @@ export default function App() {
             sourceContextEnabled={preferences.settings.promptExport.includeSourceContext}
             content={contentPersistence.content}
             contentLoading={contentPersistence.loading}
-            contentSaveState={contentPersistence.saveState}
             onContentChange={contentPersistence.change}
-            onContentRetry={contentPersistence.retry}
             onAddContent={addContent}
             onDuplicateContent={() => mutateContent('duplicate')}
-            onDrawingTitle={(title) => {
-              const current = useAppStore.getState().snapshot?.project;
-              if (!current) return;
-              queueProjectSave({
-                ...current,
-                contentItems: current.contentItems?.map((item) =>
-                  item.id === store.activeScreenshotId && item.kind === 'drawing' ? { ...item, title } : item,
-                ),
-              });
-            }}
-            onDrawingDescription={(description) => {
-              const current = useAppStore.getState().snapshot?.project;
-              if (!current) return;
-              queueProjectSave({
-                ...current,
-                contentItems: current.contentItems?.map((item) =>
-                  item.id === store.activeScreenshotId && item.kind === 'drawing'
-                    ? { ...item, description }
-                    : item,
-                ),
-              });
-            }}
+            onDrawingTitle={(title) => updateDrawing({ title })}
+            onDrawingDescription={(description) => updateDrawing({ description })}
             image={persistence.image}
             imageLoadFailed={persistence.imageLoadFailed}
             onRetryImageLoad={persistence.retryImageLoad}
@@ -2509,7 +2336,6 @@ export default function App() {
             paletteColor={paletteColor}
             resolvedTheme={appearance.theme}
             stageRef={stageRef}
-            saveState={persistence.saveState}
             canUndo={history.length > 0}
             canRedo={redo.length > 0}
             canUndoDescription={canUndoDescription(descriptionHistory, activeShot?.id)}
@@ -2566,16 +2392,12 @@ export default function App() {
             onActualSize={() => dispatchCanvasCommand(stageRef.current, 'actual-size')}
             onCapture={captureEnabled ? (delaySeconds) => void captureRegion(delaySeconds) : undefined}
             capturePrimary={platform === 'windows'}
-            captureEnabled={captureEnabled}
             captureInProgress={capturing}
-            captureShortcut={
-              resolvedShortcuts['capture.region'] ? shortcutLabel('capture.region') : undefined
-            }
-            captureDisabledLabel={captureDisabledLabel}
+            captureShortcut={shortcutHint('capture.region')}
             onZoom={(delta) => dispatchCanvasCommand(stageRef.current, delta > 0 ? 'zoom-in' : 'zoom-out')}
             onFlush={flushAll}
             onSaveProject={persistence.saveProjectMetadata}
-            onUpdateProject={(project) => queueProjectSave(project)}
+            onUpdateProject={queueProjectSave}
             onSnapshot={async (snapshot, id) => {
               if (!(await persistence.acceptMutationSnapshot(snapshot, id)))
                 throw new Error(
@@ -2591,9 +2413,7 @@ export default function App() {
             onDescriptionChange={changeDescription}
             onUndoDescription={undoDescription}
             onDuplicate={duplicateScreenshot}
-            onDeleteItem={(id, kind) =>
-              kind === 'screenshot' ? requestScreenshotDeletion(id) : requestContentDeletion(id)
-            }
+            onDeleteItem={(id, kind) => requestDeletion(kind === 'screenshot' ? 'screenshot' : 'content', id)}
             onRestoreDeleted={restoreDeletedItem}
           />
         )}
@@ -2700,7 +2520,6 @@ export default function App() {
               onClick={() => {
                 const target = pendingDeletion;
                 setPendingDeletion(null);
-                if (!target) return;
                 if (target.kind === 'content') void mutateContent('delete', target);
                 else void deleteScreenshotNow(target);
               }}
@@ -2784,10 +2603,7 @@ function ErrorToastMessage({ message }: { message: string }) {
 }
 
 function projectPinErrorMessage(reason: unknown, pinned: boolean): string {
-  const message =
-    reason instanceof Error
-      ? reason.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
-      : '';
+  const message = reasonMessage(reason, '');
   const code =
     reason instanceof Error && 'code' in reason && typeof reason.code === 'string'
       ? reason.code.toUpperCase()

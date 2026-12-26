@@ -52,3 +52,13 @@ it('removes an action when switching projects', () => {
   rerender(<Fixture project="/different" />);
   expect(screen.queryByRole('status')).not.toBeInTheDocument();
 });
+
+it('expires an untouched action toast on its initial deadline', () => {
+  vi.useFakeTimers();
+  render(<Fixture />);
+  fireEvent.click(screen.getByText('Delete'));
+  act(() => vi.advanceTimersByTime(TOAST_ACTION_MS - 1));
+  expect(screen.getByText('Undo')).toBeVisible();
+  act(() => vi.advanceTimersByTime(1));
+  expect(screen.queryByRole('status')).not.toBeInTheDocument();
+});

@@ -46,17 +46,13 @@ export interface CollectionRailProps {
   onCapture?(delaySeconds?: CaptureDelaySeconds): void;
   /** Windows makes capture the primary screenshot action; other platforms keep import primary. */
   capturePrimary?: boolean;
-  captureEnabled?: boolean;
   captureInProgress?: boolean;
-  captureDisabledLabel?: string;
   captureShortcut?: string;
   /** Formatted binding for deleting the current item, shown on that item's delete button. */
   deleteShortcut?: string;
-  /** Bindings that move the focused item; null when cleared. Defaults match the shortcut defaults. */
-  reorderBindings?: { up: string | null; down: string | null };
+  /** Bindings that move the focused item; null when cleared. */
+  reorderBindings: { up: string | null; down: string | null };
 }
-
-const DEFAULT_REORDER_BINDINGS = { up: 'Alt+ArrowUp', down: 'Alt+ArrowDown' };
 
 export function CollectionControls({
   onFlush,
@@ -64,21 +60,15 @@ export function CollectionControls({
   onSnapshot,
   onSaveProject,
   onUpdateProject,
-}: {
-  onFlush(): Promise<boolean | void>;
-  onSelectCollection?(id: string): void | Promise<void>;
-  onSnapshot?(snapshot: ProjectSnapshot, selectScreenshotId?: string): void | Promise<void>;
-  onSaveProject?(project: ProjectData): Promise<boolean>;
-  onUpdateProject?(project: ProjectData): void;
-}) {
+}: Pick<
+  CollectionRailProps,
+  'onFlush' | 'onSaveProject' | 'onUpdateProject' | 'onSelectCollection' | 'onSnapshot'
+>) {
   const store = useAppStore(
     useShallow((state) => ({
       snapshot: state.snapshot,
       activeCollectionId: state.activeCollectionId,
       activeScreenshotId: state.activeScreenshotId,
-      setActiveCollection: state.setActiveCollection,
-      setProject: state.setProject,
-      updateProject: state.updateProject,
     })),
   );
   const project = store.snapshot?.project;
@@ -94,7 +84,6 @@ export function CollectionControls({
   const pickerTriggerRef = useRef<HTMLButtonElement>(null);
   const pickerMenuRef = useRef<HTMLDivElement>(null);
   const pickerItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const restorePickerFocusAfterRename = useRef(false);
   const pickerId = useId().replace(/:/g, '');
   const collections = project?.collections ?? [];
   const collectionLabel = (collection: (typeof collections)[number]) =>
@@ -148,7 +137,7 @@ export function CollectionControls({
   };
   const chooseCollection = (collectionId: string) => {
     closePicker(true);
-    void (onSelectCollection ?? ((id) => store.setActiveCollection(id)))(collectionId);
+    void onSelectCollection(collectionId);
   };
   const movePickerFocus = (nextIndex: number, direction = 0) => {
     const lastItemIndex = collections.length * 3 - 1;
@@ -182,16 +171,12 @@ export function CollectionControls({
   const renaming = renamingId ? collections.find((collection) => collection.id === renamingId) : undefined;
   const beginRename = (collection: (typeof collections)[number]) => {
     closePicker();
-    restorePickerFocusAfterRename.current = true;
     setName(collection.name);
     setRenamingId(collection.id);
   };
   const closeRename = () => {
     setRenamingId(null);
-    if (restorePickerFocusAfterRename.current) {
-      restorePickerFocusAfterRename.current = false;
-      window.requestAnimationFrame(() => pickerTriggerRef.current?.focus());
-    }
+    window.requestAnimationFrame(() => pickerTriggerRef.current?.focus());
   };
 
   async function apply(action: 'create' | 'rename' | 'archive' | 'restore', collectionId = current!.id) {
@@ -208,11 +193,11 @@ export function CollectionControls({
         name: action === 'rename' ? name : undefined,
       });
       const createdId = action === 'create' ? snapshot.project.collections.at(-1)?.id : undefined;
-      await (onSnapshot ?? ((next) => store.setProject(next)))(
+      await onSnapshot(
         snapshot,
         createdId ? undefined : (useAppStore.getState().activeScreenshotId ?? undefined),
       );
-      if (createdId) await (onSelectCollection ?? ((id) => store.setActiveCollection(id)))(createdId);
+      if (createdId) await onSelectCollection(createdId);
       if (action === 'rename') closeRename();
     } catch (reason) {
       setError(reasonMessage(reason, 'The collection could not be saved.'));
@@ -232,7 +217,7 @@ export function CollectionControls({
           : collection,
       ),
     };
-    (onUpdateProject ?? store.updateProject)(next);
+    onUpdateProject(next);
   };
 
   return (
@@ -240,13 +225,11 @@ export function CollectionControls({
       <div className="collection-control-heading">
         <span className="field-label">Collection</span>
         <div className="collection-heading-actions">
-          {onSaveProject && (
-            <ScreenshotComparison
-              key={`${store.snapshot?.projectPath}:${store.activeCollectionId}`}
-              onFlush={async () => (await onFlush()) !== false}
-              onSaveProject={onSaveProject}
-            />
-          )}
+          <ScreenshotComparison
+            key={`${store.snapshot?.projectPath}:${store.activeCollectionId}`}
+            onFlush={onFlush}
+            onSaveProject={onSaveProject}
+          />
           <IconButton
             data-testid="new-collection"
             className="new-collection-button"
@@ -384,16 +367,6 @@ export function CollectionControls({
           placeholder="What should the agent understand about this collection?"
           value={current.overallContext}
           onChange={(event) => updateOverallContext(event.target.value)}
-          onBlur={() => {
-            if (onUpdateProject) return;
-            const latest = useAppStore.getState().snapshot?.project;
-            if (latest)
-              void (
-                onSaveProject
-                  ? onSaveProject(latest)
-                  : window.imnota.saveProject(store.snapshot!.projectPath, latest).then(() => true)
-              ).then((saved) => !saved && setError('Overall context could not be saved.'));
-          }}
         />
       </details>
       {error && !renaming && (
@@ -456,12 +429,10 @@ export function CollectionRail({
   onRestoreDeleted,
   onCapture,
   capturePrimary = false,
-  captureEnabled = false,
   captureInProgress = false,
-  captureDisabledLabel,
   captureShortcut,
   deleteShortcut,
-  reorderBindings = DEFAULT_REORDER_BINDINGS,
+  reorderBindings,
 }: CollectionRailProps) {
   const store = useAppStore(
     useShallow((state) => ({
@@ -493,7 +464,7 @@ export function CollectionRail({
     () => (project ? orderedCollectionItems(project, store.activeCollectionId) : []),
     [project, store.activeCollectionId],
   );
-  const captureIsPrimary = capturePrimary && captureEnabled && Boolean(onCapture);
+  const captureIsPrimary = capturePrimary && Boolean(onCapture);
   const addItemOptions: Array<{
     id: string;
     label: string;
@@ -514,14 +485,12 @@ export function CollectionRail({
           {
             id: 'capture',
             label: 'Take screenshot',
-            description: !captureEnabled
-              ? (captureDisabledLabel ?? 'Screen capture is unavailable')
-              : captureDelay
-                ? `Captures after ${captureDelay} seconds, so menus can open first`
-                : `Capture a screen area${captureShortcut ? ` (${captureShortcut})` : ''}`,
+            description: captureDelay
+              ? `Captures after ${captureDelay} seconds, so menus can open first`
+              : `Capture a screen area${captureShortcut ? ` (${captureShortcut})` : ''}`,
             icon: captureDelay ? Timer : Camera,
             run: () => (captureDelay ? onCapture(captureDelay) : onCapture()),
-            disabled: !captureEnabled || captureInProgress,
+            disabled: captureInProgress,
           },
         ]
       : []),
@@ -591,7 +560,6 @@ export function CollectionRail({
     const latestTarget = ordered.findIndex((item) => item.id === remap(targetId));
     if (latestSource < 0 || latestTarget < 0) return;
     const [moved] = ordered.splice(latestSource, 1);
-    if (!moved) return;
     ordered.splice(latestTarget, 0, moved);
     const positions = new Map(ordered.map((item, position) => [item.id, position]));
     const next = {
@@ -710,9 +678,7 @@ export function CollectionRail({
             <div
               className="add-item-menu"
               ref={addMenuRef}
-              data-capture-state={
-                !onCapture ? undefined : captureInProgress ? 'busy' : captureEnabled ? 'ready' : 'unavailable'
-              }
+              data-capture-state={!onCapture ? undefined : captureInProgress ? 'busy' : 'ready'}
             >
               <div className="add-item-primary">
                 <Button

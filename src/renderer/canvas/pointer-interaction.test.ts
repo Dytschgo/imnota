@@ -135,32 +135,29 @@ describe('pointer interaction lifecycle', () => {
     expect(capture.captured.size).toBe(0);
   });
 
-  test.each(['window blur', 'lostpointercapture'])(
-    '%s cleanup stops and persists a drag exactly once',
-    () => {
-      const persist = vi.fn();
-      const node = {
-        x: () => 140,
-        y: () => 90,
-        position: vi.fn(),
-        getLayer: () => null,
-        isDragging: () => true,
-        stopDrag: vi.fn(),
-      };
-      const drag: ActiveAnnotationDrag = {
-        id: 'ellipse',
-        kind: 'ellipse',
-        width: 40,
-        height: 20,
-        node,
-        finalized: false,
-      };
+  test('cleanup stops and persists a drag exactly once', () => {
+    const persist = vi.fn();
+    const node = {
+      x: () => 140,
+      y: () => 90,
+      position: vi.fn(),
+      getLayer: () => null,
+      isDragging: () => true,
+      stopDrag: vi.fn(),
+    };
+    const drag: ActiveAnnotationDrag = {
+      id: 'ellipse',
+      kind: 'ellipse',
+      width: 40,
+      height: 20,
+      node,
+      finalized: false,
+    };
 
-      expect(finalizeAnnotationDrag(drag, persist)).toBe(true);
-      expect(finalizeAnnotationDrag(drag, persist)).toBe(false);
-      expect(node.stopDrag).toHaveBeenCalledOnce();
-      expect(persist).toHaveBeenCalledOnce();
-      expect(persist).toHaveBeenCalledWith('ellipse', { x: 120, y: 80 });
-    },
-  );
+    expect(finalizeAnnotationDrag(drag, persist)).toBe(true);
+    expect(finalizeAnnotationDrag(drag, persist)).toBe(false);
+    expect(node.stopDrag).toHaveBeenCalledOnce();
+    expect(persist).toHaveBeenCalledOnce();
+    expect(persist).toHaveBeenCalledWith('ellipse', { x: 120, y: 80 });
+  });
 });

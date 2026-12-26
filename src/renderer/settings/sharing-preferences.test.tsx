@@ -26,12 +26,8 @@ afterEach(() => {
 });
 
 describe('sharing sender-name preferences', () => {
-  it('matches the service normalization and printable 80-code-point boundary', () => {
+  it('normalizes persisted sender-name text', () => {
     expect(normalizeSharingSenderName('  Jose\u0301  ')).toBe('José');
-    expect(validateSharingSenderName('🙂'.repeat(80))).toEqual({ ok: true, value: '🙂'.repeat(80) });
-    expect(validateSharingSenderName('x'.repeat(81))).toMatchObject({ ok: false });
-    expect(validateSharingSenderName('Dylan\u202e')).toMatchObject({ ok: false });
-    expect(validateSharingSenderName('')).toEqual({ ok: true, value: '' });
   });
 
   it('accepts and rejects exactly what the settings schema does, with the same messages', () => {

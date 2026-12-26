@@ -108,10 +108,6 @@
   flex: 1;
 }
 
-.drawing-editor-canvas .excalidraw {
-  height: 100%;
-}
-
 /* The host toolbar provides the intentionally small tool set above. Excalidraw's
    footer remains available for undo/redo, zoom, and panning controls. */
 .drawing-editor .drawing-editor-canvas .excalidraw .App-toolbar-container,
@@ -128,10 +124,8 @@
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34);
 }
 
-.drawing-editor .excalidraw .context-menu button,
 .drawing-editor .excalidraw .context-menu-item {
   color: var(--ink-2);
-  font-family: inherit;
   font-size: 12px;
 }
 
@@ -290,9 +284,4 @@
   padding-left: 12px;
   border-left: 2px solid var(--imnota-accent);
   color: var(--ink-2);
-}
-
-.markdown-preview img {
-  max-width: 100%;
-  height: auto;
 }

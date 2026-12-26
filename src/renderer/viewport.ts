@@ -17,7 +17,7 @@ export interface ViewportSize {
   height: number;
 }
 
-export interface ViewportBounds extends ViewportSize {
+interface ViewportBounds extends ViewportSize {
   x: number;
   y: number;
 }
@@ -35,15 +35,6 @@ export function fitViewport(size: ViewportSize, bounds: ViewportBounds): Viewpor
   };
 }
 
-/** Keeps the zoom and the image point at the canvas centre when the canvas changes size. */
-export function recentreViewport(viewport: Viewport, previous: ViewportSize, next: ViewportSize): Viewport {
-  return {
-    ...viewport,
-    x: viewport.x + (next.width - previous.width) / 2,
-    y: viewport.y + (next.height - previous.height) / 2,
-  };
-}
-
 /**
  * The viewport after the screenshot, canvas size or source bounds changed. Refits unless the user's
  * adjusted view of the same screenshot should be preserved; then the zoom and centred point survive.
@@ -56,5 +47,9 @@ export function viewportForLayoutChange(
   preserve: boolean,
 ): Viewport {
   if (!previousSize || !preserve) return fitViewport(nextSize, bounds);
-  return recentreViewport(current, previousSize, nextSize);
+  return {
+    ...current,
+    x: current.x + (nextSize.width - previousSize.width) / 2,
+    y: current.y + (nextSize.height - previousSize.height) / 2,
+  };
 }

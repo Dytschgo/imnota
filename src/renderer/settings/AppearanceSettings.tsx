@@ -8,13 +8,17 @@ import {
   BACKGROUND_IMAGE_MAX_DATA_URL_LENGTH,
   BACKGROUND_IMAGE_MAX_DIMENSION,
   BACKGROUND_IMAGE_MAX_PIXELS,
-  appearanceBackdrop,
   backdropPresetValue,
   type BackdropPreset,
 } from '../../shared/preferences';
 import { backdropPresetUrl, type EffectiveAppearance } from '../app/useAppearance';
 import { Button } from '../components/ui';
-import type { AccentPreset, AppearanceMode, AppearancePreferences, GlassLevel } from './preferences';
+import type {
+  AccentPreset,
+  AppearanceMode,
+  AppearancePreferences,
+  GlassLevel,
+} from '../../shared/preferences';
 import './settings.css';
 import {
   savedBackgrounds,
@@ -28,7 +32,6 @@ export interface AppearanceSettingsProps {
   onChange: (next: AppearancePreferences) => void | Promise<void>;
   effectiveAppearance?: EffectiveAppearance;
   disabled?: boolean;
-  showHeading?: boolean;
 }
 
 const THEMES: Array<{ value: AppearanceMode; label: string; icon: typeof Monitor }> = [
@@ -62,14 +65,7 @@ async function loadImage(dataUrl: string): Promise<HTMLImageElement> {
   const image = new Image();
   image.decoding = 'async';
   image.src = dataUrl;
-  if (typeof image.decode === 'function') {
-    await image.decode();
-    return image;
-  }
-  await new Promise<void>((resolve, reject) => {
-    image.onload = () => resolve();
-    image.onerror = () => reject(new Error('Image decode failed.'));
-  });
+  await image.decode();
   return image;
 }
 
@@ -108,7 +104,6 @@ export function AppearanceSettings({
   onChange,
   effectiveAppearance,
   disabled = false,
-  showHeading = true,
 }: AppearanceSettingsProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -185,7 +180,6 @@ export function AppearanceSettings({
   };
 
   const controlsDisabled = disabled || busy;
-  const activeBackdrop = appearanceBackdrop(value);
   // Choosing a backdrop while glass is off turns glass on, so the choice is visible.
   const updateBackdrop = (image: string) =>
     update(
@@ -195,7 +189,7 @@ export function AppearanceSettings({
       },
       { invalidateUpload: true },
     );
-  const showOpacity = value.glassLevel !== 'off' && Boolean(activeBackdrop.image);
+  const showOpacity = value.glassLevel !== 'off' && Boolean(value.backgroundImage);
   const fallbackMessage =
     effectiveAppearance?.glassFallbackReason === 'reduced-transparency'
       ? 'Solid surfaces are active because the operating system requests reduced transparency.'
@@ -204,20 +198,7 @@ export function AppearanceSettings({
         : null;
 
   return (
-    <section
-      className="imnota-preference-section"
-      aria-labelledby={showHeading ? 'appearance-settings-title' : undefined}
-      aria-label={showHeading ? undefined : 'Appearance settings'}
-    >
-      {showHeading && (
-        <header className="imnota-preference-heading">
-          <div>
-            <h2 id="appearance-settings-title">Appearance</h2>
-            <p>Choose how Imnota looks on this device. Exports keep their neutral white background.</p>
-          </div>
-        </header>
-      )}
-
+    <section className="imnota-preference-section" aria-label="Appearance settings">
       <div className="imnota-preference-row">
         <div className="imnota-preference-copy">
           <strong>Theme</strong>
@@ -302,7 +283,7 @@ export function AppearanceSettings({
               <ImagePlus size={14} aria-hidden="true" />
               Choose image
             </Button>
-            {activeBackdrop.image && (
+            {value.backgroundImage && (
               <Button
                 variant="ghost"
                 disabled={controlsDisabled}
@@ -367,7 +348,7 @@ export function AppearanceSettings({
         </div>
         {showOpacity && (
           <BackdropOpacity
-            value={activeBackdrop.opacity}
+            value={value.backgroundOpacity}
             saving={controlsDisabled}
             onCommit={(opacity) => update({ backgroundOpacity: opacity }, { invalidateUpload: false })}
           />
@@ -380,7 +361,7 @@ export function AppearanceSettings({
             <span>{label}</span>
             <div>
               {presets.map((preset) => {
-                const selected = activeBackdrop.image === backdropPresetValue(preset);
+                const selected = value.backgroundImage === backdropPresetValue(preset);
                 return (
                   <button
                     type="button"
@@ -408,7 +389,7 @@ export function AppearanceSettings({
                   type="button"
                   className="imnota-backdrop-preset"
                   disabled={controlsDisabled}
-                  aria-pressed={activeBackdrop.image === entry.dataUrl}
+                  aria-pressed={value.backgroundImage === entry.dataUrl}
                   onClick={() => void updateBackdrop(entry.dataUrl)}
                 >
                   <img src={entry.preview ?? entry.dataUrl} alt="" loading="lazy" />
@@ -435,14 +416,14 @@ export function AppearanceSettings({
           {!library.length && (
             <p>Uploaded images stay on this device so you can select them again. Up to 12 images.</p>
           )}
-          {activeBackdrop.image.startsWith('data:') &&
-            !library.some((entry) => entry.dataUrl === activeBackdrop.image) && (
+          {value.backgroundImage.startsWith('data:') &&
+            !library.some((entry) => entry.dataUrl === value.backgroundImage) && (
               <Button
                 variant="soft"
                 disabled={controlsDisabled}
                 onClick={async () => {
                   try {
-                    await saveBackground('Previous uploaded image', activeBackdrop.image);
+                    await saveBackground('Previous uploaded image', value.backgroundImage);
                     setLibrary(await savedBackgrounds());
                   } catch {
                     setError(

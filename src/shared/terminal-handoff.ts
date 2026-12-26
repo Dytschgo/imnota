@@ -1,3 +1,5 @@
+import { CONTROL_CHARACTERS } from './source-context.js';
+
 /**
  * "Copy for terminal": plain text that pastes into an agent CLI (Claude Code, Codex, Copilot CLI)
  * running in Windows Terminal, a WSL shell, macOS/Linux terminals or an SSH session. Terminals do
@@ -10,9 +12,9 @@
  * Omitting a trailing newline does not make multiline text safe to paste at a shell prompt.
  */
 
-export type TerminalPathStyle = 'windows' | 'posix';
+type TerminalPathStyle = 'windows' | 'posix';
 
-export interface TerminalHandoffInput {
+interface TerminalHandoffInput {
   markdownPath: string;
   /** Absent for a text-only bundle. */
   pngPath?: string;
@@ -27,13 +29,10 @@ export interface TerminalHandoffInput {
 const MAX_SUMMARY_LINE = 160;
 const MAX_LISTED_TITLES = 4;
 
-// eslint-disable-next-line no-control-regex
-const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
-
 /** One line of plain, printable text without terminal control or bidi override characters. */
-export function terminalSafeLine(value: string, maximum = MAX_SUMMARY_LINE): string {
+export function terminalSafeLine(value: string): string {
   const line = value.replace(CONTROL_CHARACTERS, ' ').replace(/\s+/g, ' ').trim();
-  return line.length > maximum ? `${line.slice(0, maximum - 1).trimEnd()}…` : line;
+  return line.length > MAX_SUMMARY_LINE ? `${line.slice(0, MAX_SUMMARY_LINE - 1).trimEnd()}…` : line;
 }
 
 /**

@@ -79,6 +79,7 @@ function projectSnapshot(): ProjectSnapshot {
 
 function props(overrides: Partial<CollectionRailProps> = {}): CollectionRailProps {
   return {
+    reorderBindings: { up: 'Alt+ArrowUp', down: 'Alt+ArrowDown' },
     onFlush: vi.fn(async () => true),
     onSaveProject: vi.fn(async () => true),
     onUpdateProject: vi.fn(),
@@ -314,7 +315,7 @@ describe('CollectionRail', () => {
     ).toBe('screenshot-alpha');
   });
 
-  it('makes Add screenshot the primary action and can restore the combined Add item button', () => {
+  it('makes Add screenshot the primary action and keeps import in the Add menu', () => {
     const onImport = vi.fn();
     const onCapture = vi.fn();
     render(
@@ -323,7 +324,7 @@ describe('CollectionRail', () => {
           onImport,
           onCapture,
           capturePrimary: true,
-          captureEnabled: true,
+
           onAddContent: vi.fn(),
         })}
       />,
@@ -340,7 +341,7 @@ describe('CollectionRail', () => {
   it('keeps import as the primary screenshot action outside Windows', () => {
     const onImport = vi.fn();
     const onCapture = vi.fn();
-    render(<CollectionRail {...props({ onImport, onCapture, captureEnabled: true })} />);
+    render(<CollectionRail {...props({ onImport, onCapture })} />);
     fireEvent.click(screen.getByRole('button', { name: 'Add screenshot' }));
     expect(onImport).toHaveBeenCalledOnce();
     expect(onCapture).not.toHaveBeenCalled();
@@ -348,11 +349,7 @@ describe('CollectionRail', () => {
 
   it('disables the Windows capture primary action while a capture is in progress', () => {
     const onCapture = vi.fn();
-    render(
-      <CollectionRail
-        {...props({ onCapture, capturePrimary: true, captureEnabled: true, captureInProgress: true })}
-      />,
-    );
+    render(<CollectionRail {...props({ onCapture, capturePrimary: true, captureInProgress: true })} />);
     const addScreenshot = screen.getByRole('button', { name: 'Add screenshot' });
     expect(addScreenshot).toBeDisabled();
     expect(addScreenshot).toHaveAttribute('aria-busy', 'true');
@@ -367,7 +364,6 @@ describe('CollectionRail', () => {
         {...props({
           onImport,
           capturePrimary: true,
-          captureEnabled: false,
         })}
       />,
     );
@@ -388,7 +384,7 @@ describe('CollectionRail', () => {
           onAddContent: vi.fn(),
           onCapture,
           onPaste,
-          captureEnabled: true,
+
           captureShortcut: 'Ctrl+Shift+5',
         })}
       />,
@@ -419,25 +415,6 @@ describe('CollectionRail', () => {
     fireEvent.click(await screen.findByTestId('add-item-paste'));
     expect(onPaste).toHaveBeenCalledOnce();
     expect(screen.queryByRole('button', { name: /Paste from clipboard/ })).not.toBeInTheDocument();
-
-    rerender(
-      <CollectionRail
-        {...props({
-          onAddContent: vi.fn(),
-          onCapture,
-          captureEnabled: false,
-          captureDisabledLabel: 'Choose a current collection before capturing',
-        })}
-      />,
-    );
-    fireEvent.click(screen.getByTestId('add-item-trigger'));
-    expect(document.querySelector('.add-item-menu')).toHaveAttribute('data-capture-state', 'unavailable');
-    const disabledCapture = await screen.findByTestId('add-item-capture');
-    expect(disabledCapture).toHaveAttribute('aria-disabled', 'true');
-    expect(disabledCapture).toHaveTextContent('Choose a current collection before capturing');
-    fireEvent.click(disabledCapture);
-    expect(onCapture).toHaveBeenCalledTimes(4);
-    expect(screen.getByRole('menu')).toBeVisible();
 
     rerender(<CollectionRail {...props({ onAddContent: vi.fn() })} />);
     expect(screen.queryByTestId('add-item-capture')).not.toBeInTheDocument();
@@ -567,11 +544,7 @@ describe('CollectionRail', () => {
       };
     });
     window.imnota = { editCollection } as unknown as ImnotaBridge;
-    const onSnapshot = vi.fn<CollectionRailProps['onSnapshot']>((snapshot, selectedId) => {
-      useAppStore.getState().setProject(snapshot);
-      if (selectedId) useAppStore.getState().set({ activeScreenshotId: selectedId });
-    });
-    const railProps = props({ onSnapshot });
+    const railProps = props();
     render(<CollectionRail {...railProps} />);
 
     expect(screen.queryByRole('button', { name: /^Archive / })).toBeNull();
@@ -603,7 +576,7 @@ describe('CollectionRail', () => {
       action: 'archive',
       name: undefined,
     });
-    expect(onSnapshot).toHaveBeenNthCalledWith(1, expect.any(Object), 'alpha');
+    expect(railProps.onSnapshot).toHaveBeenNthCalledWith(1, expect.any(Object), 'alpha');
     expect(useAppStore.getState().snapshot?.project.collections[0].archived).toBe(true);
     expect(screen.getByRole('button', { name: 'Add screenshot' })).toBeEnabled();
     expect(screen.getByTestId('add-item-trigger')).toBeEnabled();
@@ -622,7 +595,7 @@ describe('CollectionRail', () => {
       action: 'restore',
       name: undefined,
     });
-    expect(onSnapshot).toHaveBeenNthCalledWith(2, expect.any(Object), 'alpha');
+    expect(railProps.onSnapshot).toHaveBeenNthCalledWith(2, expect.any(Object), 'alpha');
     const restored = useAppStore.getState().snapshot!.project;
     expect(restored.collections[0].archived).toBe(false);
     expect(restored.collections.map((collection) => collection.id)).toEqual(['collection-a', 'collection-b']);

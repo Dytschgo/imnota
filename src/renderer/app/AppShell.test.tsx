@@ -6,6 +6,19 @@ import { FloatingUpdateControl } from '../components/FloatingUpdateControl';
 import { AppShell } from './AppShell';
 import { SideNav } from './SideNav';
 
+function shellProps() {
+  return {
+    onNavigate: vi.fn(),
+    onNewProject: vi.fn(),
+    onOpenProject: vi.fn(),
+    onOpenCollection: vi.fn(),
+    onSearch: vi.fn(),
+    onOpenPromptBundles: vi.fn(),
+    onToggleFavourite: vi.fn(),
+    onAbout: vi.fn(),
+  };
+}
+
 const projects: ProjectListItem[] = [
   {
     projectPath: '/workspace/atlas',
@@ -56,19 +69,7 @@ describe('AppShell navigation', () => {
   it('places Back before the location toolbar and hides Forward until history exists', () => {
     const onBack = vi.fn();
     render(
-      <AppShell
-        searchShortcut="Ctrl+F"
-        onNavigate={vi.fn()}
-        onNewProject={vi.fn()}
-        onOpenProject={vi.fn()}
-        onOpenCollection={vi.fn()}
-        onSearch={vi.fn()}
-        onBack={onBack}
-        canGoBack
-        onOpenPromptBundles={vi.fn()}
-        onToggleFavourite={vi.fn()}
-        onAbout={vi.fn()}
-      >
+      <AppShell {...shellProps()} searchShortcut="Ctrl+F" onBack={onBack} canGoBack>
         <div>Workbench</div>
       </AppShell>,
     );
@@ -86,23 +87,15 @@ describe('AppShell navigation', () => {
     const onCheck = vi.fn();
     render(
       <AppShell
+        {...shellProps()}
         searchShortcut="Ctrl+F"
-        onNavigate={vi.fn()}
-        onNewProject={vi.fn()}
-        onOpenProject={vi.fn()}
-        onOpenCollection={vi.fn()}
-        onSearch={vi.fn()}
-        onOpenPromptBundles={vi.fn()}
-        onToggleFavourite={vi.fn()}
-        onAbout={vi.fn()}
-        renderUpdateControl={(placement) => (
+        renderUpdateControl={() => (
           <FloatingUpdateControl
             status={{ state: 'idle' }}
-            placement={placement}
+
             onCheck={onCheck}
             onDownload={vi.fn()}
             onInstall={vi.fn()}
-            onRetry={vi.fn()}
           />
         )}
       >
@@ -120,23 +113,15 @@ describe('AppShell navigation', () => {
     const onDownload = vi.fn();
     const shell = (
       <AppShell
+        {...shellProps()}
         searchShortcut="Ctrl+F"
-        onNavigate={vi.fn()}
-        onNewProject={vi.fn()}
-        onOpenProject={vi.fn()}
-        onOpenCollection={vi.fn()}
-        onSearch={vi.fn()}
-        onOpenPromptBundles={vi.fn()}
-        onToggleFavourite={vi.fn()}
-        onAbout={vi.fn()}
-        renderUpdateControl={(placement) => (
+        renderUpdateControl={() => (
           <FloatingUpdateControl
             status={{ state: 'available', version: '0.3.0', channel: 'nightly' }}
-            placement={placement}
+
             onCheck={vi.fn()}
             onDownload={onDownload}
             onInstall={vi.fn()}
-            onRetry={vi.fn()}
           />
         )}
       >
@@ -159,7 +144,6 @@ describe('AppShell navigation', () => {
     useAppStore.setState({ navigationOpen: false });
     rerender(shell);
     const updateIndicator = screen.getByTestId('update-indicator');
-    expect(updateIndicator).toHaveClass('floating-update-topbar');
     expect(updateIndicator.closest('.topbar')).not.toBeNull();
     expect(screen.getByRole('button', { name: 'Download update' })).toBeVisible();
   });
@@ -169,15 +153,10 @@ describe('AppShell navigation', () => {
     const onOpenCollection = vi.fn();
     render(
       <AppShell
+        {...shellProps()}
         searchShortcut="Ctrl+P"
         onNavigate={onNavigate}
-        onNewProject={vi.fn()}
-        onOpenProject={vi.fn()}
         onOpenCollection={onOpenCollection}
-        onSearch={vi.fn()}
-        onOpenPromptBundles={vi.fn()}
-        onToggleFavourite={vi.fn()}
-        onAbout={vi.fn()}
       >
         <div>Workbench</div>
       </AppShell>,
@@ -219,23 +198,15 @@ describe('AppShell navigation', () => {
   it('lets the update popover handle Arrow Down without moving sidebar focus', () => {
     render(
       <AppShell
+        {...shellProps()}
         searchShortcut="Ctrl+F"
-        onNavigate={vi.fn()}
-        onNewProject={vi.fn()}
-        onOpenProject={vi.fn()}
-        onOpenCollection={vi.fn()}
-        onSearch={vi.fn()}
-        onOpenPromptBundles={vi.fn()}
-        onToggleFavourite={vi.fn()}
-        onAbout={vi.fn()}
-        renderUpdateControl={(placement) => (
+        renderUpdateControl={() => (
           <FloatingUpdateControl
             status={{ state: 'not-available', channel: 'nightly', manualDownload: true }}
-            placement={placement}
+
             onCheck={vi.fn()}
             onDownload={vi.fn()}
             onInstall={vi.fn()}
-            onRetry={vi.fn()}
           />
         )}
       >
@@ -254,17 +225,7 @@ describe('AppShell navigation', () => {
 
   it('skips controls inside collapsed regions when moving shortcut focus', () => {
     render(
-      <AppShell
-        searchShortcut="Ctrl+P"
-        onNavigate={vi.fn()}
-        onNewProject={vi.fn()}
-        onOpenProject={vi.fn()}
-        onOpenCollection={vi.fn()}
-        onSearch={vi.fn()}
-        onOpenPromptBundles={vi.fn()}
-        onToggleFavourite={vi.fn()}
-        onAbout={vi.fn()}
-      >
+      <AppShell {...shellProps()} searchShortcut="Ctrl+P">
         <div>Workbench</div>
       </AppShell>,
     );

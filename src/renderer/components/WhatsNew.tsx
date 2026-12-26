@@ -74,7 +74,7 @@ export function WhatsNewDialog({
   return (
     <Modal title={release.title} description={release.summary} onClose={onClose}>
       <div className="whats-new-dialog" data-testid="whats-new-dialog">
-        {release.preview && <p className="whats-new-preview">Nightly preview</p>}
+        {release.channel === 'nightly' && <p className="whats-new-preview">Nightly preview</p>}
         <FeatureCards release={release} onAction={onAction} />
         <div className="modal-actions">
           <Button variant="ghost" onClick={onLater}>

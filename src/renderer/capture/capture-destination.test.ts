@@ -90,13 +90,7 @@ describe('capture destination', () => {
       collectionId: '002-collection',
     });
     expect(
-      currentCaptureDestination(
-        { ...snapshot, project: { ...snapshot.project, collections: [archived, other] } },
-        'archived',
-      ) ?? lastUsedCurrentDestination(projects, recents),
-    ).toEqual({ projectPath: snapshot.projectPath, collectionId: 'archived' });
-    expect(
-      captureDestinationChoices(projects, [], {
+      captureDestinationChoices({
         ...snapshot,
         project: { ...snapshot.project, collections: [archived, other] },
       }).map((choice) => choice.collectionId),

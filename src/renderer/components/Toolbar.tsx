@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -106,6 +107,10 @@ const ALL_TOOLS = [...PRIMARY_TOOLS, ...MORE_TOOLS];
 const TRANSFORM_TOOLS = MORE_TOOLS.filter((tool) => ['blur', 'crop'].includes(tool.id));
 const DRAWING_TOOLS = MORE_TOOLS.filter((tool) => !['blur', 'crop'].includes(tool.id));
 
+function withShortcut(label: string, shortcut: string | undefined): string {
+  return `${label}${shortcut ? ` (${shortcut})` : ''}`;
+}
+
 function ToolTooltip({
   children,
   id,
@@ -121,10 +126,10 @@ function ToolTooltip({
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pointerFocus = useRef(false);
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
-  const hide = () => {
+  const hide = useCallback(() => {
     clearTimeout(timer.current);
     setPosition(null);
-  };
+  }, []);
   const show = () => {
     clearTimeout(timer.current);
     if (disabled) return;
@@ -138,23 +143,19 @@ function ToolTooltip({
     }, 320);
   };
   useEffect(() => {
-    const dismiss = () => {
-      clearTimeout(timer.current);
-      setPosition(null);
-    };
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') dismiss();
+      if (event.key === 'Escape') hide();
     };
-    window.addEventListener('resize', dismiss);
-    window.addEventListener('scroll', dismiss, true);
+    window.addEventListener('resize', hide);
+    window.addEventListener('scroll', hide, true);
     document.addEventListener('keydown', escape);
     return () => {
       clearTimeout(timer.current);
-      window.removeEventListener('resize', dismiss);
-      window.removeEventListener('scroll', dismiss, true);
+      window.removeEventListener('resize', hide);
+      window.removeEventListener('scroll', hide, true);
       document.removeEventListener('keydown', escape);
     };
-  }, []);
+  }, [hide]);
   return (
     <span
       ref={anchor}
@@ -225,7 +226,7 @@ function ToolButton({
       <IconButton
         data-testid={`tool-${definition.id}`}
         data-tool-id={definition.id}
-        label={`${definition.label}${definition.shortcut ? ` (${definition.shortcut})` : ''}`}
+        label={withShortcut(definition.label, definition.shortcut)}
         title={undefined}
         aria-describedby={tooltipId}
         className={active ? 'is-active' : ''}
@@ -322,9 +323,8 @@ export interface ToolbarProps {
   canRedo: boolean;
   onZoom: (delta: number) => void;
   onFit: () => void;
-  onActualSize?: () => void;
-  /** Enables the compact quick palette when supplied. */
-  onColorSelect?: (color: string) => void;
+  onActualSize: () => void;
+  onColorSelect: (color: string) => void;
   selectedColor?: string;
   shortcutLabels?: Partial<
     Record<ToolChoice | 'undo' | 'redo' | 'fit' | 'actualSize' | 'zoomIn' | 'zoomOut', string>
@@ -389,7 +389,6 @@ export function Toolbar({
     };
   }, [moreFocusedIndex, moreOpen]);
 
-  const hasColorSelect = Boolean(onColorSelect);
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
     const primary = primaryRef.current;
@@ -446,10 +445,10 @@ export function Toolbar({
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measure);
     observer.observe(toolbar);
-    // View labels, optional colors and UI scaling can change the reserved width.
+    // View labels and UI scaling can change the reserved width.
     for (const child of toolbar.children) observer.observe(child);
     return () => observer.disconnect();
-  }, [visibleCount, hasColorSelect]);
+  }, [visibleCount]);
 
   return (
     <div ref={toolbarRef} className="toolbar annotation-toolbar" role="toolbar" aria-label="Annotation tools">
@@ -558,64 +557,40 @@ export function Toolbar({
         )}
       </div>
 
-      {onColorSelect && (
-        <>
-          <div className="toolbar-divider" />
-          <div className="annotation-palette" role="group" aria-label="Quick annotation colors">
-            {ANNOTATION_COLORS.map((color) => (
-              <button
-                key={color}
-                type="button"
-                className={selectedColor?.toLowerCase() === color ? 'is-active' : ''}
-                aria-label={`Use color ${color}`}
-                aria-pressed={selectedColor?.toLowerCase() === color}
-                style={{ '--swatch': color } as CSSProperties}
-                onClick={() => onColorSelect(color)}
-              />
-            ))}
-          </div>
-        </>
-      )}
+      <div className="toolbar-divider" />
+      <div className="annotation-palette" role="group" aria-label="Quick annotation colors">
+        {ANNOTATION_COLORS.map((color) => (
+          <button
+            key={color}
+            type="button"
+            className={selectedColor?.toLowerCase() === color ? 'is-active' : ''}
+            aria-label={`Use color ${color}`}
+            aria-pressed={selectedColor?.toLowerCase() === color}
+            style={{ '--swatch': color } as CSSProperties}
+            onClick={() => onColorSelect(color)}
+          />
+        ))}
+      </div>
 
       <div className="toolbar-divider" />
       <div className="tool-group annotation-view-tools" aria-label="View">
-        <IconButton
-          label={`Undo${shortcutLabels.undo ? ` (${shortcutLabels.undo})` : ''}`}
-          disabled={!canUndo}
-          onClick={onUndo}
-        >
+        <IconButton label={withShortcut('Undo', shortcutLabels.undo)} disabled={!canUndo} onClick={onUndo}>
           <Undo2 size={17} />
         </IconButton>
-        <IconButton
-          label={`Redo${shortcutLabels.redo ? ` (${shortcutLabels.redo})` : ''}`}
-          disabled={!canRedo}
-          onClick={onRedo}
-        >
+        <IconButton label={withShortcut('Redo', shortcutLabels.redo)} disabled={!canRedo} onClick={onRedo}>
           <Redo2 size={17} />
         </IconButton>
         <span className="toolbar-divider" />
-        <IconButton
-          label={`Zoom out${shortcutLabels.zoomOut ? ` (${shortcutLabels.zoomOut})` : ''}`}
-          onClick={() => onZoom(-0.1)}
-        >
+        <IconButton label={withShortcut('Zoom out', shortcutLabels.zoomOut)} onClick={() => onZoom(-0.1)}>
           <ZoomOut size={17} />
         </IconButton>
-        <IconButton
-          label={`Zoom in${shortcutLabels.zoomIn ? ` (${shortcutLabels.zoomIn})` : ''}`}
-          onClick={() => onZoom(0.1)}
-        >
+        <IconButton label={withShortcut('Zoom in', shortcutLabels.zoomIn)} onClick={() => onZoom(0.1)}>
           <ZoomIn size={17} />
         </IconButton>
-        <IconButton
-          label={`Fit screenshot${shortcutLabels.fit ? ` (${shortcutLabels.fit})` : ''}`}
-          onClick={onFit}
-        >
+        <IconButton label={withShortcut('Fit screenshot', shortcutLabels.fit)} onClick={onFit}>
           <Maximize2 size={17} />
         </IconButton>
-        <IconButton
-          label={`Actual size${shortcutLabels.actualSize ? ` (${shortcutLabels.actualSize})` : ''}`}
-          onClick={onActualSize ?? (() => window.dispatchEvent(new KeyboardEvent('keydown', { key: '1' })))}
-        >
+        <IconButton label={withShortcut('Actual size', shortcutLabels.actualSize)} onClick={onActualSize}>
           <span className="actual-size-label">1:1</span>
         </IconButton>
       </div>

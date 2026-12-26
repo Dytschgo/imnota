@@ -22,7 +22,6 @@ async function safeCleanup(directory: string): Promise<void> {
   if (path.dirname(resolved) !== parent || !path.basename(resolved).startsWith('imnota-trash-test-'))
     throw new Error(`Refusing unsafe fixture cleanup: ${resolved}`);
   await fs.rm(resolved, { recursive: true, force: true });
-  await expect(fs.stat(resolved)).rejects.toMatchObject({ code: 'ENOENT' });
 }
 
 afterEach(async () => {
@@ -341,12 +340,10 @@ describe('screenshot trash and Undo transactions', () => {
     deletedB.project.description = 'Edited after both deletes';
     await atomicWrite(targets.metadata, JSON.stringify(deletedB.project));
 
-    await expect(recoverScreenshotTrashTransactions(dir)).resolves.toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ status: 'deletion-committed', undoAvailable: true }),
-        expect.objectContaining({ status: 'deletion-committed', undoAvailable: true }),
-      ]),
-    );
+    await expect(recoverScreenshotTrashTransactions(dir)).resolves.toMatchObject([
+      { status: 'deletion-committed', undoAvailable: true },
+      { status: 'deletion-committed', undoAvailable: true },
+    ]);
     const restoredA = await undoScreenshotDelete(dir, deletedB.project, deletedA.undoToken);
     expect(restoredA.project.name).toBe('Renamed between deletes');
     expect(restoredA.project.description).toBe('Edited after both deletes');

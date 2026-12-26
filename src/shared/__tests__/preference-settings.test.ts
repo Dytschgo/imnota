@@ -7,12 +7,7 @@ import {
   resolvePreferenceSettings,
 } from '../preference-settings';
 import { shouldShowOnboarding } from '../preferences';
-import {
-  BACKDROP_PRESETS,
-  backdropPresetValue,
-  appearanceBackdrop,
-  type PreferenceSettings,
-} from '../preferences';
+import { BACKDROP_PRESETS, backdropPresetValue, type PreferenceSettings } from '../preferences';
 
 describe('profile-aware preference settings', () => {
   it('keeps quick access off for older profiles and preserves chosen corners across unrelated changes and restart', () => {
@@ -99,7 +94,8 @@ describe('profile-aware preference settings', () => {
           preferenceSettingsEnvelope({}, settings, initial.profile),
           true,
         );
-        expect(appearanceBackdrop(restarted.settings.appearance).image).toBe(image);
+        expect(restarted.settings.appearance.backgroundImage).toBe(image);
+        expect(restarted.settings.appearance.backgroundOpacity).toBe(settings.appearance.backgroundOpacity);
         expect(restarted.settings.appearance.useSameBackdropForBoth).toBe(true);
       }
     },
@@ -123,29 +119,23 @@ describe('profile-aware preference settings', () => {
     expect(result.settings.agentAccess.enabled).toBe(false);
   });
 
+  it.each([
+    ['capture', { experimentalRegionCapture: false }],
+    ['workbench', { screenshotFirstAdd: true }],
+    ['nativeCopy', { defaultFunction: 'files' }],
+    ['promptExport', { includeRecognisedText: false, includeSourceContext: false }],
+    ['agentAccess', { enabled: false }],
+  ] as const)('defaults an older profile without %s', (section, expected) => {
+    const current = resolvePreferenceSettings(undefined, false).settings;
+    const restored = resolvePreferenceSettings({ preferences: { ...current, [section]: undefined } }, true);
+    expect(restored.settings[section]).toEqual(expected);
+  });
+
   it('keeps older saved preferences compatible while adding capture opt-in', () => {
     const current = resolvePreferenceSettings(undefined, false).settings;
-    const restored = resolvePreferenceSettings({ preferences: { ...current, capture: undefined } }, true);
-    expect(restored.settings.capture.experimentalRegionCapture).toBe(false);
-    const withoutWorkbench = resolvePreferenceSettings(
-      { preferences: { ...current, workbench: undefined } },
-      true,
-    );
-    expect(withoutWorkbench.settings.workbench.screenshotFirstAdd).toBe(true);
-    const withoutNativeCopy = resolvePreferenceSettings(
-      { preferences: { ...current, nativeCopy: undefined } },
-      true,
-    );
-    expect(withoutNativeCopy.settings.nativeCopy.defaultFunction).toBe('files');
-    const withoutPromptExport = resolvePreferenceSettings(
-      { preferences: { ...current, promptExport: undefined } },
-      true,
-    );
-    expect(withoutPromptExport.settings.promptExport.includeRecognisedText).toBe(false);
     expect(
       mergePreferenceSettings(current, { promptExport: { includeRecognisedText: false } }).promptExport,
     ).toEqual({ includeRecognisedText: false, includeSourceContext: false });
-    expect(withoutPromptExport.settings.promptExport.includeSourceContext).toBe(false);
     expect(resolvePreferenceSettings(undefined, false).settings.promptExport.includeSourceContext).toBe(
       false,
     );
@@ -177,11 +167,6 @@ describe('profile-aware preference settings', () => {
     expect(
       mergePreferenceSettings(current, { updates: { whatsNewAcknowledgedVersion: '0.2.8' } }).updates,
     ).toEqual({ whatsNewAcknowledgedVersion: '0.2.8' });
-    const withoutAgentAccess = resolvePreferenceSettings(
-      { preferences: { ...current, agentAccess: undefined } },
-      true,
-    );
-    expect(withoutAgentAccess.settings.agentAccess.enabled).toBe(false);
     expect(mergePreferenceSettings(current, { agentAccess: { enabled: true } }).agentAccess).toEqual({
       enabled: true,
     });
@@ -256,7 +241,7 @@ describe('profile-aware preference settings', () => {
     expect(shouldShowOnboarding(restarted.settings.onboarding, restarted.profile)).toBe(true);
   });
 
-  it('keeps supported local backdrops while clearing legacy remote backdrop URLs', () => {
+  it('clears legacy remote backdrop URLs', () => {
     const base = resolvePreferenceSettings(undefined, false).settings;
     const remote = resolvePreferenceSettings(
       {
@@ -268,12 +253,6 @@ describe('profile-aware preference settings', () => {
       true,
     );
     expect(remote.settings.appearance.backgroundImage).toBe('');
-
-    const preset = resolvePreferenceSettings(
-      { preferences: { ...base, appearance: { ...base.appearance, backgroundImage: 'preset:amber' } } },
-      true,
-    );
-    expect(preset.settings.appearance.backgroundImage).toBe('preset:amber');
   });
 
   it('migrates a shared backdrop into the new per-theme format without changing its result', () => {
@@ -342,7 +321,7 @@ describe('profile-aware preference settings', () => {
       darkBackgroundOpacity: 0.6,
     });
     expect(split.useSameBackdropForBoth).toBe(true);
-    expect(appearanceBackdrop(split)).toEqual({ image: 'preset:emerald', opacity: 0.6 });
+    expect(split).toMatchObject({ backgroundImage: 'preset:emerald', backgroundOpacity: 0.6 });
 
     const lightOnly = load({
       useSameBackdropForBoth: false,
@@ -350,13 +329,16 @@ describe('profile-aware preference settings', () => {
       darkBackgroundImage: '',
       lightBackgroundOpacity: 0.25,
     });
-    expect(appearanceBackdrop(lightOnly)).toEqual({ image: 'preset:indigo', opacity: 0.25 });
+    expect(lightOnly).toMatchObject({ backgroundImage: 'preset:indigo', backgroundOpacity: 0.25 });
 
     const neither = load({
       useSameBackdropForBoth: false,
       lightBackgroundImage: '',
       darkBackgroundImage: '',
     });
-    expect(appearanceBackdrop(neither).image).toBe('');
+    expect(neither).toMatchObject({
+      backgroundImage: '',
+      backgroundOpacity: base.settings.appearance.backgroundOpacity,
+    });
   });
 });

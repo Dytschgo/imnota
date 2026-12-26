@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AgentAccessSettings } from './AgentAccessSettings';
-import { localAgentAccessHttpSnippet, localAgentAccessStdioSnippet } from './preferences';
+import { localAgentAccessHttpSnippet, localAgentAccessStdioSnippet } from '../../shared/preferences';
 
 afterEach(() => {
   cleanup();

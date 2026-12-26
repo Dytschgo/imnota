@@ -452,11 +452,6 @@
   background: var(--imnota-accent-hover);
 }
 
-.imnota-copy-format-trigger:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-
 .imnota-copy-format-menu {
   position: absolute;
   z-index: 5;
@@ -625,12 +620,6 @@
   .imnota-onboarding {
     background: var(--surface);
     backdrop-filter: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .imnota-onboarding * {
-    transition-duration: 0.01ms !important;
   }
 }
 

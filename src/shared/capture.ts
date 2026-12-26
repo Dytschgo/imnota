@@ -19,7 +19,24 @@ export type CaptureDelaySeconds = (typeof CAPTURE_DELAY_SECONDS)[number];
 export const CAPTURE_OVERLAY_MODES = ['region', 'window', 'display'] as const;
 export type CaptureOverlayMode = (typeof CAPTURE_OVERLAY_MODES)[number];
 
-/** Shown when Window mode is selected but the OS did not identify any windows. */
+export interface CaptureSelectionState {
+  selection: CaptureRectangle | null;
+  complete: boolean;
+  actionsDisplayId: number | null;
+  mode: CaptureOverlayMode;
+  windowTitle: string | null;
+  windowMessage: string | null;
+}
+
+export interface CaptureOverlayPayload {
+  displayId: number;
+  displayBounds: CaptureRectangle;
+  imageDataUrl: string;
+  lastRegion: CaptureRectangle | null;
+  lastRegionAvailable: boolean;
+  quickAccess?: boolean;
+}
+
 /** macOS denies screen access; ad-hoc signed updates lose the earlier grant. */
 export const MAC_CAPTURE_PERMISSION_MESSAGE =
   'Imnota is not allowed to record the screen. macOS resets this permission after each Imnota update. Choose Fix permission, or use Import or Paste.';
@@ -46,15 +63,11 @@ export const MAX_CAPTURE_DIMENSION = 16_384;
 /** 8K fits; prohibit decoded images that would require excessive native memory. */
 export const MAX_CAPTURE_PIXELS = 64_000_000;
 
-function finite(value: number): boolean {
-  return Number.isFinite(value);
-}
-
 export function normalizeCaptureRectangle(
   raw: CaptureRectangle,
   displaySize: Pick<CaptureRectangle, 'width' | 'height'>,
 ): CaptureRectangle | null {
-  if (![raw.x, raw.y, raw.width, raw.height, displaySize.width, displaySize.height].every(finite))
+  if (![raw.x, raw.y, raw.width, raw.height, displaySize.width, displaySize.height].every(Number.isFinite))
     return null;
   if (displaySize.width <= 0 || displaySize.height <= 0 || raw.width <= 0 || raw.height <= 0) return null;
   const left = Math.min(Math.max(raw.x, 0), displaySize.width);
@@ -74,8 +87,8 @@ export function captureRectangleToImagePixels(
   const normalized = normalizeCaptureRectangle(selection, displaySize);
   if (
     !normalized ||
-    !finite(imageSize.width) ||
-    !finite(imageSize.height) ||
+    !Number.isFinite(imageSize.width) ||
+    !Number.isFinite(imageSize.height) ||
     imageSize.width < 1 ||
     imageSize.height < 1 ||
     imageSize.width > MAX_CAPTURE_DIMENSION ||

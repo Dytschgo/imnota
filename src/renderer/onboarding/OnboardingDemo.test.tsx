@@ -1,6 +1,7 @@
 import { COMMITTED_WRITE_WARNING } from '../../shared/write-outcome';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ClipboardFormatsReport } from '../../shared/workflow-bridge';
 import type { Annotation } from '../../shared/types';
 import { OnboardingDemo, type OnboardingDemoProps } from './OnboardingDemo';
 
@@ -80,14 +81,12 @@ describe('OnboardingDemo', () => {
   it.each(['deferred', 'fast', 'failure'] as const)(
     'correlates files-only then Files + text completion (%s)',
     async (mode) => {
-      let finish!: (value: { files: boolean; text: boolean; html: boolean; image: boolean }) => void;
+      let finish!: (value: ClipboardFormatsReport) => void;
       let fail!: (reason: Error) => void;
-      const deferred = new Promise<{ files: boolean; text: boolean; html: boolean; image: boolean }>(
-        (resolve, reject) => {
-          finish = resolve;
-          fail = reject;
-        },
-      );
+      const deferred = new Promise<ClipboardFormatsReport>((resolve, reject) => {
+        finish = resolve;
+        fail = reject;
+      });
       const files = { files: true, text: false, html: false, image: false };
       const combined = { ...files, text: true };
       const onCopyHandoff = vi

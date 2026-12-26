@@ -12,6 +12,8 @@ function props(overrides: Partial<ToolbarProps> = {}): ToolbarProps {
     canRedo: true,
     onZoom: vi.fn(),
     onFit: vi.fn(),
+    onActualSize: vi.fn(),
+    onColorSelect: vi.fn(),
     ...overrides,
   };
 }
@@ -190,7 +192,7 @@ describe('annotation toolbar', () => {
 
   test('fills available container space and keeps overflow navigation and focus correct on resize', async () => {
     // Six primary tools plus Redact fit; Crop, Freehand and Ellipse overflow into More.
-    let width = 540;
+    let width = 622;
     let resize = () => {};
     vi.stubGlobal(
       'ResizeObserver',
@@ -218,7 +220,7 @@ describe('annotation toolbar', () => {
     });
     const setTool = vi.fn();
     const initialProps = props({ setTool, tool: 'blur' });
-    const { rerender } = render(<Toolbar {...initialProps} />);
+    render(<Toolbar {...initialProps} />);
     expect(screen.getByRole('button', { name: 'Redact' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.queryByRole('button', { name: 'Crop' })).toBeNull();
     const trigger = screen.getByRole('button', { name: 'More annotation tools' });
@@ -240,7 +242,7 @@ describe('annotation toolbar', () => {
     expect(screen.getByRole('button', { name: 'Crop' })).toHaveFocus();
     expect(screen.getByRole('button', { name: 'Ellipse' })).toBeInTheDocument();
     act(() => {
-      width = 400;
+      width = 482;
       resize();
     });
     expect(screen.getByRole('button', { name: 'More annotation tools' })).toHaveFocus();
@@ -250,16 +252,19 @@ describe('annotation toolbar', () => {
     fireEvent.click(screen.getByRole('menuitemradio', { name: /^Crop/ }));
     expect(setTool).toHaveBeenCalledWith('crop');
     act(() => {
-      width = 600;
+      width = 682;
       resize();
     });
     expect(screen.getByRole('button', { name: 'Crop' })).toBeInTheDocument();
-    rerender(<Toolbar {...initialProps} onColorSelect={vi.fn()} />);
+    act(() => {
+      width = 600;
+      resize();
+    });
     expect(screen.queryByRole('button', { name: 'Crop' })).toBeNull();
     expect(screen.getByRole('group', { name: 'Quick annotation colors' })).toBeInTheDocument();
   });
 
-  test('renders the optional ten-color quick palette and reports selection', () => {
+  test('renders the ten-color quick palette and reports selection', () => {
     const onColorSelect = vi.fn();
     render(<Toolbar {...props({ selectedColor: '#22c55e', onColorSelect })} />);
     const palette = screen.getByRole('group', { name: 'Quick annotation colors' });

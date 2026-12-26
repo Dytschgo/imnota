@@ -25,9 +25,7 @@ describe('collectionDisplayName', () => {
     '\\\\server\\share\\Imnota\\imnota-feedback\\',
   ])('shortens names produced by project creation at %s', (projectPath) => {
     const project = emptyProject('Imnota Feedback', '', 'Imnota');
-    const original = structuredClone(project);
     expect(collectionDisplayName(project.collections[0]!.name, projectPath)).toBe('Collection 01');
-    expect(project).toEqual(original);
   });
 
   it('preserves custom names, unrelated prefixes and empty suffixes', () => {

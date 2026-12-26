@@ -103,7 +103,6 @@ function harness() {
       status: 'completed',
       published: true,
       bundles: grants(sessionId),
-      hasMasterMarkdown: false,
       warnings: [],
     });
   const bridge: PromptBundleControllerBridge = {
@@ -172,7 +171,6 @@ function harness() {
         width: image.width,
         height: image.height,
         bounds: { x: 0, y: 0, width: image.width, height: image.height },
-        sourceBounds: { x: 0, y: 0, width: image.width, height: image.height },
       };
     },
     async compose(bundle, options) {
@@ -263,17 +261,6 @@ const SEEDS = Array.from({ length: 40 }, (_, index) => 0x5eed + index);
 const CONTENT_VERSIONS = 3;
 
 describe('prompt export controller work invariants', () => {
-  test('Markdown-first copies text without rendering or exporting files', async () => {
-    const h = harness();
-    await h.controller.open();
-    expect(await ACTIONS.copyMarkdown(h, true)).toMatchObject({ ok: true });
-    expect(h.bridge.copyPromptExportMarkdown).toHaveBeenCalledWith(expect.stringContaining('Description 1'));
-    expect(h.renders).toBe(0);
-    expect(h.bridge.startPromptExport).not.toHaveBeenCalled();
-    expect(h.bridge.writePromptExportBundle).not.toHaveBeenCalled();
-    expect(h.folders).toEqual([]);
-  });
-
   test.each(SEEDS)('seed %i: each content version renders and exports at most once', async (seed) => {
     const random = seededRandom(seed);
     const h = harness();
@@ -315,8 +302,6 @@ describe('prompt export controller work invariants', () => {
       expect(renders, trace.join(' ')).toBeLessThanOrEqual(1);
     }
     // Smoke: one bundle folder per content version, each holding that version's pixels.
-    expect(h.folders).toHaveLength(CONTENT_VERSIONS);
-    expect(new Set(h.folders).size).toBe(CONTENT_VERSIONS);
     expect(new Set(h.writes.map((write) => write.pngDataUrl)).size).toBe(CONTENT_VERSIONS);
   });
 });

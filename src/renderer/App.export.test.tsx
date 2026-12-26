@@ -1,16 +1,11 @@
-import { renderEditingProject } from './__tests__/app-fixtures';
+import { renderEditingProject, screenshotContent } from './__tests__/app-fixtures';
 import { fireEvent, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ImnotaBridge } from '../shared/types';
 
 describe('feedback controls', () => {
   it('shows prompt-open failures once in the sharing dialog without an App error toast', async () => {
-    const loadScreenshotContent = vi.fn<ImnotaBridge['loadScreenshotContent']>(async () => ({
-      image: { filename: 'screen.png', dataUrl: '', width: 100, height: 100 },
-      annotations: [],
-      description: 'Original note',
-      contentRevision: 'a'.repeat(64),
-    }));
+    const loadScreenshotContent = vi.fn<ImnotaBridge['loadScreenshotContent']>(screenshotContent);
     await renderEditingProject({ loadScreenshotContent });
     loadScreenshotContent.mockRejectedValue(new Error('IPC rejected D:/private/screenshot.png'));
     const trigger = screen.getByTestId('share-prompt-bundles');
@@ -29,12 +24,7 @@ describe('feedback controls', () => {
   });
 
   it('keeps prompt shortcut failures in the App toast when the sharing dialog is closed', async () => {
-    const loadScreenshotContent = vi.fn<ImnotaBridge['loadScreenshotContent']>(async () => ({
-      image: { filename: 'screen.png', dataUrl: '', width: 100, height: 100 },
-      annotations: [],
-      description: 'Original note',
-      contentRevision: 'a'.repeat(64),
-    }));
+    const loadScreenshotContent = vi.fn<ImnotaBridge['loadScreenshotContent']>(screenshotContent);
     await renderEditingProject({ loadScreenshotContent });
     loadScreenshotContent.mockRejectedValue(new Error('IPC rejected D:/private/screenshot.png'));
     fireEvent.keyDown(window, { key: 'C', code: 'KeyC', ctrlKey: true, shiftKey: true });

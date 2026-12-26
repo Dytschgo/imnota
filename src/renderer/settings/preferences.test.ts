@@ -5,7 +5,7 @@ import {
   ONBOARDING_VERSION,
   shouldShowOnboarding,
   type AppearancePreferences,
-} from './preferences';
+} from '../../shared/preferences';
 
 describe('appearance resolution', () => {
   it('follows live system theme input while keeping accent independent from glass', () => {

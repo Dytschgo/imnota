@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeBundleDelivery, describeCopyDelivery, describeCopyMessage } from './clipboard-delivery';
+import { describeBundleDelivery, describeCopyDelivery } from './clipboard-delivery';
 
 describe('clipboard variant reporting', () => {
   it('capitalizes an image-only confirmation', () => {
@@ -21,9 +21,6 @@ describe('clipboard variant reporting', () => {
     expect(describeCopyDelivery('rich', { text: true, html: true, image: true, files: false }, true)).toEqual(
       { outcome: 'combined' },
     );
-    expect(describeCopyMessage('rich', { text: true, html: true, image: true, files: false })).toMatch(
-      /may paste only one format/i,
-    );
   });
 
   it('reports exact file-list readback separately from plain paths', () => {
@@ -44,7 +41,6 @@ describe('clipboard variant reporting', () => {
       outcome: 'files',
       warning: expect.stringMatching(/files, Markdown, HTML and image.*chooses/i),
     });
-    expect(describeCopyMessage('files-rich', placed)).toMatch(/may choose only one representation/i);
   });
 
   it('points partial rich copies at exact separate fallbacks', () => {
@@ -75,12 +71,6 @@ describe('clipboard variant reporting', () => {
         /could not be confirmed.*Copy Markdown only, Copy image only, or Open files/,
       ),
     });
-    expect(describeCopyMessage('rich', { text: true, html: true, image: false, files: false })).toMatch(
-      /Image was not confirmed/i,
-    );
-    expect(describeCopyMessage('rich', { text: false, html: false, image: true, files: false })).toMatch(
-      /Markdown was not confirmed/i,
-    );
   });
 });
 

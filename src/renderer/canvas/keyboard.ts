@@ -1,12 +1,8 @@
+import type { Delta as NudgeDelta } from './constrain';
 import type { Annotation } from '../../shared/types';
 
-export interface NudgeDelta {
-  x: number;
-  y: number;
-}
-
-export const NUDGE_STEP = 1;
-export const NUDGE_LARGE_STEP = 10;
+const NUDGE_STEP = 1;
+const NUDGE_LARGE_STEP = 10;
 
 /** Image-pixel offset for an arrow key, or null for any other key. */
 export function nudgeDeltaForKey(key: string, large: boolean): NudgeDelta | null {
@@ -31,10 +27,8 @@ export function nudgeAnnotation(annotations: Annotation[], id: string, delta: Nu
 /** Annotations reachable from the keyboard, in the order they are stacked on the canvas. */
 export function keyboardSelectionOrder(annotations: Annotation[]): Annotation[] {
   return annotations
-    .map((annotation, index) => ({ annotation, index }))
-    .filter(({ annotation }) => annotation.kind !== 'crop')
-    .sort((left, right) => left.annotation.zIndex - right.annotation.zIndex || left.index - right.index)
-    .map(({ annotation }) => annotation);
+    .filter((annotation) => annotation.kind !== 'crop')
+    .sort((left, right) => left.zIndex - right.zIndex);
 }
 
 /**

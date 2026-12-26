@@ -3,6 +3,28 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ImnotaBridge } from '../shared/types';
 
+async function expectGuardedClose(
+  {
+    note,
+    save,
+    close,
+  }: Pick<Awaited<ReturnType<typeof renderEditingProject>>, 'note' | 'save'> & {
+    close: ReturnType<typeof vi.spyOn>;
+  },
+  description: string,
+) {
+  fireEvent.change(note, { target: { value: description } });
+  const beforeUnload = new Event('beforeunload', { cancelable: true });
+  expect(window.dispatchEvent(beforeUnload)).toBe(false);
+  expect(beforeUnload.defaultPrevented).toBe(true);
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ screenshot: expect.objectContaining({ description }) }),
+    ),
+  );
+  await waitFor(() => expect(close).toHaveBeenCalledOnce());
+}
+
 describe('feedback controls', () => {
   it('downloads an available update from the app banner', async () => {
     const downloadUpdate = vi.fn(async () => {});
@@ -59,18 +81,7 @@ describe('feedback controls', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Restart to update' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Installation could not start');
 
-    fireEvent.change(note, { target: { value: 'Edit after rejected install' } });
-    const beforeUnload = new Event('beforeunload', { cancelable: true });
-    expect(window.dispatchEvent(beforeUnload)).toBe(false);
-    expect(beforeUnload.defaultPrevented).toBe(true);
-    await waitFor(() =>
-      expect(save).toHaveBeenCalledWith(
-        expect.objectContaining({
-          screenshot: expect.objectContaining({ description: 'Edit after rejected install' }),
-        }),
-      ),
-    );
-    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    await expectGuardedClose({ note, save, close }, 'Edit after rejected install');
     close.mockRestore();
   });
 
@@ -104,18 +115,7 @@ describe('feedback controls', () => {
       }),
     );
 
-    fireEvent.change(note, { target: { value: 'Edit after native rollback' } });
-    const beforeUnload = new Event('beforeunload', { cancelable: true });
-    expect(window.dispatchEvent(beforeUnload)).toBe(false);
-    expect(beforeUnload.defaultPrevented).toBe(true);
-    await waitFor(() =>
-      expect(save).toHaveBeenCalledWith(
-        expect.objectContaining({
-          screenshot: expect.objectContaining({ description: 'Edit after native rollback' }),
-        }),
-      ),
-    );
-    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    await expectGuardedClose({ note, save, close }, 'Edit after native rollback');
     finishInstall();
     close.mockRestore();
   });
@@ -136,18 +136,7 @@ describe('feedback controls', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Restart to update' }));
     await waitFor(() => expect(installUpdate).toHaveBeenCalledOnce());
 
-    fireEvent.change(note, { target: { value: 'Edit after completed handoff' } });
-    const beforeUnload = new Event('beforeunload', { cancelable: true });
-    expect(window.dispatchEvent(beforeUnload)).toBe(false);
-    expect(beforeUnload.defaultPrevented).toBe(true);
-    await waitFor(() =>
-      expect(save).toHaveBeenCalledWith(
-        expect.objectContaining({
-          screenshot: expect.objectContaining({ description: 'Edit after completed handoff' }),
-        }),
-      ),
-    );
-    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    await expectGuardedClose({ note, save, close }, 'Edit after completed handoff');
     close.mockRestore();
   });
 

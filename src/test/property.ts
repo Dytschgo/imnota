@@ -18,7 +18,7 @@ function integerFromEnvironment(name: string): number | undefined {
   return value;
 }
 
-export const propertySeed: number = integerFromEnvironment('IMNOTA_PROPERTY_SEED') ?? DEFAULT_SEED;
+const propertySeed: number = integerFromEnvironment('IMNOTA_PROPERTY_SEED') ?? DEFAULT_SEED;
 if (propertySeed < -0x80000000 || propertySeed > 0x7fffffff)
   throw new Error('IMNOTA_PROPERTY_SEED must be a signed 32-bit integer.');
 

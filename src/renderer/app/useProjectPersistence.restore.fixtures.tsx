@@ -1,8 +1,8 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { renderHook, waitFor } from '@testing-library/react';
-import { beforeEach, expect, vi } from 'vitest';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, vi } from 'vitest';
 import type { IpcMainInvokeEvent } from 'electron';
 import type { ImnotaBridge, ProjectData, ProjectSnapshot, ScreenshotRecord } from '../../shared/types';
 import type { WorkflowBridge, ProjectWatchEvent } from '../../shared/workflow-bridge';
@@ -25,11 +25,20 @@ import {
   type PersistenceLedger,
 } from '../../test/persistence-ledger';
 import { useProjectPersistence } from './useProjectPersistence';
+import { COMMITTED_WRITE_WARNING } from '../../shared/write-outcome';
 
 export const platform = process.platform;
 export const session = persistenceSession();
 export const { ledger, it } = session;
 beforeEach(session.start);
+afterEach(async (context) => {
+  try {
+    await session.cleanup(context);
+  } finally {
+    vi.restoreAllMocks();
+    Object.defineProperty(process, 'platform', { value: platform });
+  }
+});
 // Real candidate writes, fsync and rename. Windows substitutes only POSIX directory handles.
 export function fault(target: string, code: string) {
   return persistenceFault(ledger(), target, 'directory', code, { requireDirectory: true });
@@ -257,7 +266,6 @@ async function buildFixture(
   onSnapshot.mockClear();
   return {
     write,
-    operations,
     search,
     root,
     watchedReads,
@@ -294,3 +302,22 @@ const codeByKind = { screenshot: 'EIO', text: 'EACCES', drawing: 'EPERM' } as co
   string
 >;
 export const cases = kinds.map((kind) => ({ kind, code: codeByKind[kind] }));
+
+export function cancelFailedRestore(
+  f: Awaited<ReturnType<typeof fixture>>,
+  { queuedName, detail }: { queuedName?: string; detail?: string } = {},
+) {
+  return act(async () => {
+    const token = f.hook.result.current.beginNativeMutation();
+    if (queuedName !== undefined)
+      f.hook.result.current.queueProjectMetadata({ ...f.source.project, name: queuedName });
+    try {
+      await f.restore();
+      throw new Error('Unexpected success');
+    } catch (error) {
+      expect((error as Error).message).toContain(COMMITTED_WRITE_WARNING);
+      if (detail) expect((error as Error).message).toContain(detail);
+      await f.hook.result.current.cancelNativeMutation(token, (error as Error).message);
+    }
+  });
+}

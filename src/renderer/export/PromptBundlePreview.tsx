@@ -18,7 +18,6 @@ export function PromptBundlePreview({
       description={`${preview.width} × ${preview.height}px`}
       variant="preview"
       onClose={onClose}
-      closeTestId="prompt-preview-close"
     >
       <div className="prompt-preview-content">
         <div className="prompt-preview-controls" role="group" aria-label="Preview scale">
@@ -37,7 +36,6 @@ export function PromptBundlePreview({
         <div
           key={mode}
           className={`prompt-large-preview prompt-preview-${mode}`}
-          data-testid="prompt-large-preview"
           // Start on the image so arrow keys scroll it and Close is not pre-focused.
           data-autofocus
           tabIndex={0}

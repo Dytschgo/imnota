@@ -64,22 +64,9 @@ function rotatedPathPoints(annotation: Annotation, points: number[]): Array<{ x:
   return absolute;
 }
 
-function rotatedRectangle(x: number, y: number, width: number, height: number, degrees = 0): ImageBounds {
-  if (!degrees) return { x, y, width, height };
-  const radians = (degrees * Math.PI) / 180;
-  const cosine = Math.cos(radians);
-  const sine = Math.sin(radians);
-  return boundsFromPoints(
-    [
-      { x: 0, y: 0 },
-      { x: width, y: 0 },
-      { x: width, y: height },
-      { x: 0, y: height },
-    ].map((point) => ({
-      x: x + point.x * cosine - point.y * sine,
-      y: y + point.x * sine + point.y * cosine,
-    })),
-  );
+function rotatedRectangle(annotation: Annotation, width: number, height: number): ImageBounds {
+  if (!annotation.rotation) return { x: annotation.x, y: annotation.y, width, height };
+  return boundsFromPoints(rotatedPathPoints(annotation, [0, 0, width, 0, width, height, 0, height]));
 }
 
 function ellipseBounds(annotation: Annotation, width: number, height: number): ImageBounds {
@@ -121,19 +108,14 @@ export function annotationExportBounds(
     const badgeWidth = noteNumber ? NOTE_BADGE_GAP + noteBadgeWidth(noteNumber) : 0;
     return padded(
       rotatedRectangle(
-        annotation.x,
-        annotation.y,
+        annotation,
         layout.width + badgeWidth,
         Math.max(layout.height, noteNumber ? NOTE_BADGE_HEIGHT : 0),
-        annotation.rotation,
       ),
       annotation.kind === 'text' ? 3 : 1,
     );
   }
-  return padded(
-    rotatedRectangle(annotation.x, annotation.y, width, height, annotation.rotation),
-    strokePadding,
-  );
+  return padded(rotatedRectangle(annotation, width, height), strokePadding);
 }
 
 function union(left: ImageBounds, right: ImageBounds): ImageBounds {
@@ -152,9 +134,9 @@ export function expandedExportBounds(
   width: number,
   height: number,
   annotations: readonly Annotation[],
-  margin = EXPORT_SAFETY_MARGIN,
   measureWidth?: TextWidthMeasurer,
 ): ImageBounds {
+  const margin = EXPORT_SAFETY_MARGIN;
   const source = exportBounds(width, height, annotations);
   const noteNumbers = textAnnotationNoteNumbers(annotations);
   let content = source;

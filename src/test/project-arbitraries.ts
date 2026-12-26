@@ -23,7 +23,7 @@ export const schemaName: fc.Arbitrary<string> = fc.oneof(
 );
 
 /** Markdown-like user text: line breaks, headings, CRs, astral characters and lone surrogates. */
-export const userText: fc.Arbitrary<string> = fc.oneof(
+const userText: fc.Arbitrary<string> = fc.oneof(
   fc.string({ maxLength: 40 }),
   fc.string({ unit: 'grapheme', maxLength: 40 }),
   fc.string({ unit: 'binary', maxLength: 40 }),
@@ -63,7 +63,7 @@ export const timestamp: fc.Arbitrary<string> = fc
   )
   .map((milliseconds) => new Date(milliseconds).toISOString());
 
-export const recordId: fc.Arbitrary<string> = fc.oneof(
+const recordId: fc.Arbitrary<string> = fc.oneof(
   fc.stringMatching(/^[a-z]{1,8}_[0-9a-f]{1,8}$/),
   fc.string({ unit: 'grapheme', minLength: 1, maxLength: 12 }),
 );
@@ -91,7 +91,7 @@ interface ItemSeed {
   preview: string | undefined;
 }
 
-export interface CurrentProjectOptions {
+interface CurrentProjectOptions {
   version?: 3 | 4;
   names?: fc.Arbitrary<string>;
   ids?: fc.Arbitrary<string>;

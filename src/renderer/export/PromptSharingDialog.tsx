@@ -1,21 +1,20 @@
 import { AlertTriangle, CloudUpload, FolderOpen, Square } from 'lucide-react';
 import type { PromptBundleProgress } from '../../shared/prompt-bundles';
-import type { WindowsCopyVariantId } from '../../shared/workflow-bridge';
-import type { ShortcutPlatform } from '../../shared/shortcuts';
 import { Button, Modal } from '../components/ui';
 import {
   PromptBundleCard,
-  type PromptBundleActionRequest,
+  requestFor,
+  type PromptBundleCardProps,
   type PromptBundleCardModel,
 } from './PromptBundleCard';
 import type { PromptBundleControllerError, SavedHandoffReceipt } from './prompt-export-controller-core';
 import './prompt-bundles.css';
 
-export interface PromptSharingDialogProps {
+interface PromptSharingDialogProps extends Omit<
+  PromptBundleCardProps,
+  'bundle' | 'disabled' | 'active' | 'errorReported' | 'fallbackAvailable'
+> {
   hidden?: boolean;
-  fileClipboardAvailable?: boolean;
-  platform?: ShortcutPlatform;
-  defaultCopyVariant?: WindowsCopyVariantId;
   bundles: readonly PromptBundleCardModel[];
   progress?: PromptBundleProgress;
   error?: PromptBundleControllerError;
@@ -23,19 +22,6 @@ export interface PromptSharingDialogProps {
   cleanupPending?: boolean;
   noContentMessage?: string;
   onClose(): void;
-  onCopyFresh(request: PromptBundleActionRequest): void | Promise<void>;
-  onCopyVariant?(request: PromptBundleActionRequest, variant: WindowsCopyVariantId): void | Promise<void>;
-  onSelectCopyVariant?(
-    request: PromptBundleActionRequest,
-    variant: WindowsCopyVariantId,
-  ): void | Promise<void>;
-  onPrepareFreshFiles(request: PromptBundleActionRequest): void | Promise<void>;
-  onCopyMarkdown?(request: PromptBundleActionRequest): void | Promise<void>;
-  onCopyImage?(request: PromptBundleActionRequest): void | Promise<void>;
-  onOpenFiles?(request: PromptBundleActionRequest): void | Promise<void>;
-  onCopyPaths?(request: PromptBundleActionRequest): void | Promise<void>;
-  onCopyForTerminal?(request: PromptBundleActionRequest, wsl: boolean): void | Promise<void>;
-  onLoadPreview?(request: PromptBundleActionRequest): void | Promise<void>;
   onOpenExportFolder?(): void | Promise<void>;
   onCancel?(): void | Promise<void>;
   onRebuild?(): void | Promise<void>;
@@ -43,7 +29,6 @@ export interface PromptSharingDialogProps {
   onRetryCleanup?(): void | Promise<void>;
   onShareHosted?(): void | Promise<void>;
   savedHandoff?: SavedHandoffReceipt;
-  onAgentHandoff?(request: PromptBundleActionRequest): void | Promise<void>;
 }
 
 function collectionSummary(bundles: readonly PromptBundleCardModel[]): string {
@@ -87,16 +72,7 @@ export function PromptSharingDialog({
   cleanupPending = false,
   noContentMessage,
   onClose,
-  onCopyFresh,
-  onCopyVariant,
-  onSelectCopyVariant,
   onPrepareFreshFiles,
-  onCopyMarkdown,
-  onCopyImage,
-  onOpenFiles,
-  onCopyPaths,
-  onCopyForTerminal,
-  onLoadPreview,
   onOpenExportFolder,
   onCancel,
   onRetryCleanup,
@@ -105,6 +81,7 @@ export function PromptSharingDialog({
   onShareHosted,
   savedHandoff,
   onAgentHandoff,
+  ...cardProps
 }: PromptSharingDialogProps) {
   const busy = progress
     ? ['checking', 'planning', 'rendering', 'writing', 'copying'].includes(progress.phase)
@@ -182,7 +159,12 @@ export function PromptSharingDialog({
             </div>
             {updatingRows && <p>Updating bundles…</p>}
             {showProgressBar && (
-              <progress value={progressValue} max={100} aria-label="Prompt export progress" />
+              <progress
+                className="sr-only"
+                value={progressValue}
+                max={100}
+                aria-label="Prompt export progress"
+              />
             )}
           </div>
         )}
@@ -212,12 +194,7 @@ export function PromptSharingDialog({
                 variant="soft"
                 disabled={busy || cleanupPending}
                 onClick={() => {
-                  if (rebuildBundle)
-                    void onPrepareFreshFiles({
-                      planId: rebuildBundle.planId,
-                      artifactSessionId: rebuildBundle.artifactSessionId,
-                      bundleNumber: rebuildBundle.bundleNumber,
-                    });
+                  if (rebuildBundle) void onPrepareFreshFiles(requestFor(rebuildBundle));
                   else void onRebuild?.();
                 }}
               >
@@ -253,16 +230,8 @@ export function PromptSharingDialog({
                 defaultCopyVariant={defaultCopyVariant}
                 errorReported={Boolean(error)}
                 fallbackAvailable={Boolean(error?.fallbackAvailable && bundle === rebuildBundle)}
-                onCopyFresh={onCopyFresh}
-                onCopyVariant={onCopyVariant}
-                onSelectCopyVariant={onSelectCopyVariant}
+                {...cardProps}
                 onPrepareFreshFiles={onPrepareFreshFiles}
-                onCopyMarkdown={onCopyMarkdown}
-                onCopyImage={onCopyImage}
-                onOpenFiles={onOpenFiles}
-                onCopyPaths={onCopyPaths}
-                onCopyForTerminal={onCopyForTerminal}
-                onLoadPreview={onLoadPreview}
                 onAgentHandoff={singleHandoff ? undefined : onAgentHandoff}
               />
             ))}
