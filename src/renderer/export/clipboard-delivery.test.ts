@@ -2,6 +2,21 @@ import { describe, expect, it } from 'vitest';
 import { describeBundleDelivery, describeCopyDelivery, describeCopyMessage } from './clipboard-delivery';
 
 describe('clipboard variant reporting', () => {
+  it('capitalizes an image-only confirmation', () => {
+    expect(
+      describeCopyDelivery('rich', { files: false, text: false, html: false, image: true }, true).warning,
+    ).toMatch(/^Image was confirmed/);
+  });
+  it('reports a complete macOS Files + text onboarding copy', () => {
+    expect(
+      describeCopyDelivery('files-rich', { files: true, text: true, html: false, image: false }, true, 'mac'),
+    ).toEqual({
+      outcome: 'files-text',
+      warning:
+        'Files and Markdown were confirmed on the clipboard. The receiving app chooses which of these formats it pastes.',
+    });
+  });
+
   it('reports rich formats without claiming receiver behavior', () => {
     expect(describeCopyDelivery('rich', { text: true, html: true, image: true, files: false }, true)).toEqual(
       { outcome: 'combined' },

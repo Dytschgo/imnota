@@ -187,7 +187,17 @@ describe('shortcut runtime matching', () => {
     expect(keyboardEventToShortcut(letter, 'windows')).toBe('Ctrl+Z');
   });
 
-  it('ignores typing, dialogs, composition, repeats, and reserved bindings', () => {
+  it.each(['isComposing', 'repeat'] as const)('ignores %s outside editable fields', (flag) => {
+    const target = document.createElement('div');
+    const event = new KeyboardEvent('keydown', { key: 't', [flag]: true });
+    Object.defineProperty(event, 'target', { value: target });
+    expect(shouldIgnoreShortcutEvent(event)).toBe(true);
+    const ordinary = new KeyboardEvent('keydown', { key: 't' });
+    Object.defineProperty(ordinary, 'target', { value: target });
+    expect(shouldIgnoreShortcutEvent(ordinary)).toBe(false);
+  });
+
+  it('ignores typing, dialogs, and reserved bindings', () => {
     const input = document.createElement('input');
     const typingEvent = new KeyboardEvent('keydown', { key: 't' });
     input.dispatchEvent(typingEvent);

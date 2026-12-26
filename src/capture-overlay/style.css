@@ -193,7 +193,7 @@ button {
   background: rgb(255 255 255 / 0.12);
   outline: none;
 }
-.capture-actions .primary {
+.capture-actions button.primary {
   color: #101427;
   background: #c7d2fe;
   font-weight: 700;

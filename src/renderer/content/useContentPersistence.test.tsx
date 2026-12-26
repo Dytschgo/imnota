@@ -254,3 +254,80 @@ it('keeps a failed save retryable after its notice is dismissed', async () => {
   expect(hook.result.current.hasUnsavedChanges).toBe(true);
   hook.unmount();
 });
+
+it('keeps the excluded-conflict notice after retrying snapshot adoption without rewriting', async () => {
+  const save = vi
+    .fn<ImnotaBridge['saveContentItem']>()
+    .mockResolvedValue({ snapshot, itemId: item.id, contentRevision: 'r2', conflictCreated: true });
+  const accept = vi.fn(async () => true).mockResolvedValueOnce(false);
+  const hook = setup(save, accept);
+  await waitFor(() => expect(hook.result.current.content).not.toBeNull());
+  act(() => hook.result.current.change({ markdown: 'Local edits' }));
+  await act(async () => {
+    expect(await hook.result.current.flush()).toBe(false);
+  });
+  await act(async () => {
+    expect(await hook.result.current.flush()).toBe(true);
+  });
+  expect(hook.result.current.error).toMatch(/excluded conflict copy/);
+  expect(save).toHaveBeenCalledOnce();
+  hook.unmount();
+});
+
+it('clears a load failure on screenshot navigation and reset without discarding dirty drafts', async () => {
+  window.imnota = {
+    loadContentItem: vi.fn().mockRejectedValue(new Error('Damaged content')),
+  } as unknown as ImnotaBridge;
+  const hook = renderHook(
+    ({ selected }: { selected: string | null }) =>
+      useContentPersistence({
+        snapshot,
+        itemId: selected,
+        beforeSave: async () => true,
+        beginMutation: () => 1,
+        acceptSnapshot: async () => true,
+        cancelMutation: async () => true,
+      }),
+    { initialProps: { selected: item.id as string | null } },
+  );
+  await waitFor(() => expect(hook.result.current.error).toBe('Damaged content'));
+  hook.rerender({ selected: null });
+  expect(hook.result.current.error).toBe('');
+  expect(hook.result.current.saveState).toBe('saved');
+  hook.rerender({ selected: item.id });
+  await waitFor(() => expect(hook.result.current.error).toBe('Damaged content'));
+  act(() => hook.result.current.reset());
+  expect(hook.result.current.error).toBe('');
+  expect(hook.result.current.saveState).toBe('saved');
+  hook.unmount();
+});
+
+it('retains a failed dirty draft and its error if selection changes without a successful flush', async () => {
+  window.imnota = {
+    loadContentItem: vi.fn(async () => loaded),
+    saveContentItem: vi.fn().mockRejectedValue(new Error('Disk full')),
+  } as unknown as ImnotaBridge;
+  const hook = renderHook(
+    ({ selected }: { selected: string | null }) =>
+      useContentPersistence({
+        snapshot,
+        itemId: selected,
+        beforeSave: async () => true,
+        beginMutation: () => 1,
+        acceptSnapshot: async () => true,
+        cancelMutation: async () => true,
+      }),
+    { initialProps: { selected: item.id as string | null } },
+  );
+  await waitFor(() => expect(hook.result.current.content).not.toBeNull());
+  act(() => hook.result.current.change({ markdown: 'Keep these bytes' }));
+  await act(async () => {
+    expect(await hook.result.current.flush()).toBe(false);
+  });
+  hook.rerender({ selected: null });
+  expect(hook.result.current.content?.markdown).toBe('Keep these bytes');
+  expect(hook.result.current.hasUnsavedChanges).toBe(true);
+  expect(hook.result.current.error).toBe('Disk full');
+  expect(hook.result.current.saveState).toBe('error');
+  hook.unmount();
+});

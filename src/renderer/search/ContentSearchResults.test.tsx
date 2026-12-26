@@ -189,3 +189,24 @@ describe('content search responses', () => {
     expect(props.onSelect).toHaveBeenCalledWith(expect.objectContaining({ itemId: 'text' }));
   });
 });
+
+it('keeps a focused result mounted and clickable during a focus-only refresh', async () => {
+  const pending = deferred();
+  const onSelect = vi.fn();
+  searchContent.mockResolvedValueOnce(response('Initial')).mockReturnValueOnce(pending.promise);
+  render(<ContentSearchResults {...props} onSelect={onSelect} />);
+  await debounce();
+  const button = screen.getByRole('button', { name: /Initial/ });
+  button.focus();
+  fireEvent.focus(window);
+  expect(button.isConnected).toBe(true);
+  expect(button).toHaveFocus();
+  fireEvent.click(button);
+  expect(onSelect).toHaveBeenCalledOnce();
+  await debounce();
+  expect(button).toHaveFocus();
+  expect(searchContent).toHaveBeenLastCalledWith(expect.objectContaining({ refresh: true }));
+  await act(async () => pending.resolve(response('Fresh')));
+  expect(screen.getByRole('button', { name: /Fresh/ })).toBe(button);
+  expect(button).toHaveFocus();
+});

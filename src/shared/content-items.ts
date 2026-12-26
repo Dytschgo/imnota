@@ -54,7 +54,8 @@ export function orderedCollectionItems(
     (left, right) =>
       left.position - right.position ||
       left.createdAt.localeCompare(right.createdAt) ||
-      left.id.localeCompare(right.id),
+      left.id.localeCompare(right.id) ||
+      (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
   );
 }
 

@@ -435,7 +435,8 @@
 
 .prompt-bundle-primary .prompt-bundle-copy.is-copied,
 .prompt-bundle-primary .prompt-bundle-copy.is-copied:hover,
-.prompt-bundle-primary.is-copied .prompt-bundle-options > .btn {
+.prompt-bundle-primary.is-copied .prompt-bundle-options > .btn,
+.prompt-bundle-primary.is-copied .prompt-bundle-options > .btn:hover:not(:disabled) {
   background: var(--surface-3);
   color: var(--ink-2);
   box-shadow: none;

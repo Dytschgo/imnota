@@ -98,7 +98,8 @@ export function searchExcerpt(value: string, terms: readonly string[], maximum =
   const compact = value.replace(/\s+/g, ' ').trim();
   if (!compact) return undefined;
   const lower = compact.toLocaleLowerCase();
-  const first = Math.max(0, ...terms.map((term) => lower.indexOf(term)).filter((index) => index >= 0));
+  const matches = terms.map((term) => lower.indexOf(term)).filter((index) => index >= 0);
+  const first = matches.length ? Math.min(...matches) : 0;
   const start = Math.max(0, first - Math.floor(maximum / 3));
   const end = Math.min(compact.length, start + maximum);
   return `${start ? '…' : ''}${compact.slice(start, end)}${end < compact.length ? '…' : ''}`;

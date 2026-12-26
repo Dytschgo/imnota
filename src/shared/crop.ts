@@ -26,8 +26,8 @@ export function exportBounds(width: number, height: number, annotations: readonl
   return {
     x,
     y,
-    width: Math.max(1, Math.min(width - x, Math.floor(crop.width ?? width))),
-    height: Math.max(1, Math.min(height - y, Math.floor(crop.height ?? height))),
+    width: Math.max(1, Math.min(width, Math.ceil(crop.x + (crop.width ?? width))) - x),
+    height: Math.max(1, Math.min(height, Math.ceil(crop.y + (crop.height ?? height))) - y),
   };
 }
 

@@ -186,8 +186,12 @@ it('shows excluded-image and read-failure states and allows a bounded explicit r
   const load = vi.mocked(window.imnota.loadScreenshotContent);
   // StrictMode starts and abandons the first effect before running the live effect.
   load
-    .mockRejectedValueOnce(new Error('Image read failed'))
-    .mockRejectedValueOnce(new Error('Image read failed'));
+    .mockRejectedValueOnce(
+      new Error("Error invoking remote method 'screenshots:load-content': Error: Image read failed"),
+    )
+    .mockRejectedValueOnce(
+      new Error("Error invoking remote method 'screenshots:load-content': Error: Image read failed"),
+    );
   await open();
   expect(await screen.findByText(/Comparison incomplete for export/)).toBeVisible();
   await screen.findByText('Image read failed');
@@ -200,4 +204,12 @@ it('does not open comparison after a failed flush', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Compare screenshots' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Save the current edits');
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+});
+
+it.each(['drawing', 'text'])('defaults to distinct screenshots when %s content is selected', async (kind) => {
+  useAppStore.setState({ activeScreenshotId: `${kind}-item` });
+  await open();
+  expect(screen.getByLabelText('Current screenshot')).toHaveValue('one');
+  expect(screen.getByLabelText('Expected screenshot')).toHaveValue('two');
+  expect(screen.getByRole('button', { name: 'Save comparison' })).toBeEnabled();
 });

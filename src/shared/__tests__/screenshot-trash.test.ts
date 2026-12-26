@@ -138,6 +138,9 @@ describe('screenshot trash and Undo transactions', () => {
     'restores the byte-exact baseline when trash and local removal of %s both fail',
     async (failed) => {
       const { dir, project, targets } = await fixture();
+      const baseline = await Promise.all(
+        Object.values(targets).map(async (target) => [target, await fs.readFile(target)] as const),
+      );
       let injected = false;
       const trashItem = async (target: string) => {
         if (!injected && target === targets[failed]) {
@@ -159,6 +162,7 @@ describe('screenshot trash and Undo transactions', () => {
         code: 'delete-failed',
       });
       await expectPresent(targets);
+      for (const [target, bytes] of baseline) expect(await fs.readFile(target)).toEqual(bytes);
       expect(await screenshotCount(targets.metadata)).toBe(1);
       expect(await listScreenshotTrashTransactions(dir)).toEqual([]);
     },

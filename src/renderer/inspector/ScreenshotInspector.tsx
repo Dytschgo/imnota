@@ -1,4 +1,4 @@
-import { memo, type ReactNode } from 'react';
+import { memo, useEffect, useState, type ReactNode } from 'react';
 import { Copy, PanelRight, Trash2, Undo2 } from 'lucide-react';
 import type { Annotation, ScreenshotRecord } from '../../shared/types';
 import { ANNOTATION_COLORS } from '../canvas/annotation-layout';
@@ -19,6 +19,55 @@ export interface ScreenshotInspectorProps {
   duplicateShortcut?: string;
   /** Source info setting; defaults to off. */
   sourceContextEnabled?: boolean;
+}
+
+function AnnotationNumberInput({
+  label,
+  value,
+  onCommit,
+  min,
+  max,
+  step,
+  disabled,
+}: {
+  label: string;
+  value: number;
+  onCommit(value: number): void;
+  min?: number;
+  max?: number;
+  step?: number;
+  disabled?: boolean;
+}) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+  const commit = () => {
+    let next = Number(draft);
+    if (!draft.trim() || !Number.isFinite(next)) next = value;
+    if (step === 1) next = Math.round(next);
+    next = Math.max(min ?? -Infinity, Math.min(max ?? Infinity, next));
+    if (step === 1 && !Number.isSafeInteger(next)) next = value;
+    setDraft(String(next));
+    if (next !== value) onCommit(next);
+  };
+  return (
+    <TextInput
+      label={label}
+      type="number"
+      value={draft}
+      min={min}
+      max={max}
+      step={step}
+      disabled={disabled}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          commit();
+        }
+      }}
+    />
+  );
 }
 
 /** Memoized: Workspace keeps its handlers stable, so canvas-only changes skip the inspector. */
@@ -110,9 +159,15 @@ export const ScreenshotInspector = memo(function ScreenshotInspector({
             </p>
           )}
         </section>
-        <SourceInfoSection source={shot.source} enabled={sourceContextEnabled} onUpdateShot={onUpdateShot} />
+        <SourceInfoSection
+          key={shot.id}
+          source={shot.source}
+          enabled={sourceContextEnabled}
+          onUpdateShot={onUpdateShot}
+        />
         {selectedAnnotation && (
           <section
+            key={selectedAnnotation.id}
             className="annotation-properties inspector-section"
             aria-labelledby="selected-annotation-heading"
           >
@@ -158,22 +213,20 @@ export const ScreenshotInspector = memo(function ScreenshotInspector({
               </div>
             </fieldset>
             <div className="field-grid">
-              <TextInput
+              <AnnotationNumberInput
                 label="Stroke width"
-                type="number"
-                min="1"
-                max="20"
                 value={selectedAnnotation.strokeWidth ?? 4}
-                onChange={(event) => onChangeAnnotation({ strokeWidth: Number(event.target.value) })}
+                min={1}
+                max={20}
+                onCommit={(value) => onChangeAnnotation({ strokeWidth: value })}
               />
-              <TextInput
+              <AnnotationNumberInput
                 label="Opacity"
-                type="number"
-                min="0.1"
-                max="1"
-                step="0.1"
                 value={selectedAnnotation.opacity ?? 1}
-                onChange={(event) => onChangeAnnotation({ opacity: Number(event.target.value) })}
+                min={0.1}
+                max={1}
+                step={0.1}
+                onCommit={(value) => onChangeAnnotation({ opacity: value })}
               />
             </div>
             {(selectedAnnotation.kind === 'text' || selectedAnnotation.kind === 'callout') && (
@@ -184,31 +237,26 @@ export const ScreenshotInspector = memo(function ScreenshotInspector({
               />
             )}
             <div className="field-grid">
-              <TextInput
+              <AnnotationNumberInput
                 label="Layer order"
-                type="number"
                 value={selectedAnnotation.zIndex}
-                onChange={(event) => onChangeAnnotation({ zIndex: Number(event.target.value) })}
+                onCommit={(value) => onChangeAnnotation({ zIndex: value })}
               />
-              <TextInput
+              <AnnotationNumberInput
                 label="Rotation"
-                type="number"
-                disabled={['crop', 'pixelate'].includes(selectedAnnotation.kind)}
                 value={selectedAnnotation.rotation ?? 0}
-                onChange={(event) => onChangeAnnotation({ rotation: Number(event.target.value) })}
+                disabled={['crop', 'pixelate'].includes(selectedAnnotation.kind)}
+                onCommit={(value) => onChangeAnnotation({ rotation: value })}
               />
             </div>
             {['text', 'callout'].includes(selectedAnnotation.kind) && (
               <>
-                <TextInput
+                <AnnotationNumberInput
                   label="Font size"
-                  type="number"
-                  min="8"
-                  max="200"
                   value={selectedAnnotation.fontSize ?? 24}
-                  onChange={(event) =>
-                    onChangeAnnotation({ fontSize: Math.max(8, Math.min(200, Number(event.target.value))) })
-                  }
+                  min={8}
+                  max={200}
+                  onCommit={(value) => onChangeAnnotation({ fontSize: value })}
                 />
                 <TextInput
                   label="Font family"
@@ -242,14 +290,12 @@ export const ScreenshotInspector = memo(function ScreenshotInspector({
               </>
             )}
             {selectedAnnotation.kind === 'step' && (
-              <TextInput
+              <AnnotationNumberInput
                 label="Step number"
-                type="number"
-                min="1"
                 value={selectedAnnotation.stepNumber ?? 1}
-                onChange={(event) =>
-                  onChangeAnnotation({ stepNumber: Math.max(1, Number(event.target.value)) })
-                }
+                min={1}
+                step={1}
+                onCommit={(value) => onChangeAnnotation({ stepNumber: value })}
               />
             )}
             {selectedAnnotation.kind === 'arrow' && (
@@ -263,17 +309,12 @@ export const ScreenshotInspector = memo(function ScreenshotInspector({
               </label>
             )}
             {selectedAnnotation.kind === 'pixelate' && (
-              <TextInput
+              <AnnotationNumberInput
                 label="Pixel block size"
-                type="number"
-                min="4"
-                max="100"
                 value={selectedAnnotation.blurIntensity ?? 14}
-                onChange={(event) =>
-                  onChangeAnnotation({
-                    blurIntensity: Math.max(4, Math.min(100, Number(event.target.value))),
-                  })
-                }
+                min={4}
+                max={100}
+                onCommit={(value) => onChangeAnnotation({ blurIntensity: value })}
               />
             )}
             <Button variant="ghost" className="annotation-delete" onClick={onDeleteAnnotation}>

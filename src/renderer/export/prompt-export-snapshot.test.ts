@@ -35,9 +35,15 @@ describe('prompt export snapshot identity', () => {
     expect(new Set([plain, paired, reversed, reviewed]).size).toBe(4);
   });
   it('uses a versioned stable fingerprint for the same saved input', async () => {
-    expect(PROMPT_EXPORT_SNAPSHOT_VERSION).toBe(3);
+    expect(PROMPT_EXPORT_SNAPSHOT_VERSION).toBe(4);
     await expect(fingerprintPromptExportSnapshot(snapshot)).resolves.toBe(
       await fingerprintPromptExportSnapshot(snapshot),
+    );
+  });
+
+  it('still invalidates saved artifacts when the recognised-text preference changes', async () => {
+    expect(await fingerprintPromptExportSnapshot(snapshot, [], true)).not.toBe(
+      await fingerprintPromptExportSnapshot(snapshot, [], false),
     );
   });
 
@@ -108,6 +114,41 @@ describe('prompt export snapshot identity', () => {
     });
 
     expect(first).not.toBe(reordered);
+  });
+
+  it('ignores optional OCR results but detects saved screenshot changes', async () => {
+    const shot = {
+      id: 'shot-a',
+      kind: 'screenshot' as const,
+      position: 0,
+      title: 'Shot',
+      originalFilename: 'a.png',
+      description: 'Saved description',
+      priority: 'medium' as const,
+      includeInExport: true,
+      nativeWidth: 10,
+      nativeHeight: 10,
+      contentRevision: 'r1',
+      annotations: [],
+    };
+    const input = { ...snapshot, screenshots: [shot], items: [shot] };
+    const original = await fingerprintPromptExportSnapshot(input);
+    const recognized = { ...shot, visibleText: 'Optional label' };
+    await expect(
+      fingerprintPromptExportSnapshot({ ...input, screenshots: [recognized], items: [recognized] }),
+    ).resolves.toBe(original);
+    for (const changed of [
+      { ...recognized, description: 'Edited description' },
+      { ...recognized, contentRevision: 'r2' },
+      {
+        ...recognized,
+        annotations: [{ id: 'note', kind: 'text' as const, x: 1, y: 1, zIndex: 0, text: 'Saved note' }],
+      },
+    ]) {
+      await expect(
+        fingerprintPromptExportSnapshot({ ...input, screenshots: [changed], items: [changed] }),
+      ).resolves.not.toBe(original);
+    }
   });
 
   it('changes when included image bytes change without a metadata revision', async () => {

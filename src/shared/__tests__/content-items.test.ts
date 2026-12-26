@@ -74,6 +74,35 @@ describe('mixed content contract', () => {
     expect(validateProject(version4)).toMatchObject({ schemaVersion: 4, contentItems: [{ kind: 'text' }] });
   });
 
+  it('orders collation-equal legacy screenshot IDs independently of storage order', () => {
+    const project = emptyProject('Legacy', '');
+    project.screenshots = ['a\u0000', 'a'].map((id, index) => ({
+      collectionId: project.collections[0].id,
+      id,
+      originalFilename: `${index}.png`,
+      storedFilename: `${index}.png`,
+      title: 'Screen',
+      description: '',
+      position: 0,
+      createdAt: '2026-09-07T00:00:00.000Z',
+      updatedAt: '2026-09-07T00:00:00.000Z',
+      priority: 'medium',
+      annotationFile: `collections/${project.collections[0].id}/annotations/${index}.png.json`,
+      descriptionFile: `collections/${project.collections[0].id}/descriptions/${index}.png.md`,
+      originalWidth: 1,
+      originalHeight: 1,
+      includeInExport: true,
+    }));
+    expect('a'.localeCompare('a\u0000')).toBe(0);
+    for (const screenshots of [project.screenshots, [...project.screenshots].reverse()]) {
+      const validated = validateProject({ ...project, screenshots });
+      expect(orderedCollectionItems(validated, project.collections[0].id).map((item) => item.id)).toEqual([
+        'a',
+        'a\u0000',
+      ]);
+    }
+  });
+
   it('rejects IDs, paths, and positions that alias across mixed records', () => {
     const project = {
       ...emptyProject('Invalid', ''),

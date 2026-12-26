@@ -138,6 +138,7 @@ export function AppearanceSettings({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const readGeneration = useRef(0);
   const busyRef = useRef(false);
+  const savePending = useRef<Promise<void> | null>(null);
   const valueRef = useRef(value);
 
   useEffect(() => {
@@ -158,7 +159,7 @@ export function AppearanceSettings({
 
   const update = async (
     patch: Partial<AppearancePreferences>,
-    { invalidateUpload = true }: { invalidateUpload?: boolean } = {},
+    { invalidateUpload = false }: { invalidateUpload?: boolean } = {},
   ) => {
     if (invalidateUpload) invalidatePendingUpload();
     if (busyRef.current || disabled) return;
@@ -166,7 +167,9 @@ export function AppearanceSettings({
     setBusy(true);
     setError('');
     try {
-      await onChange({ ...valueRef.current, ...patch });
+      const pending = Promise.resolve(onChange({ ...valueRef.current, ...patch }));
+      savePending.current = pending;
+      await pending;
     } catch (reason) {
       setError(
         workflowMessage(
@@ -175,6 +178,7 @@ export function AppearanceSettings({
         ),
       );
     } finally {
+      savePending.current = null;
       busyRef.current = false;
       setBusy(false);
     }
@@ -184,10 +188,13 @@ export function AppearanceSettings({
   const activeBackdrop = appearanceBackdrop(value);
   // Choosing a backdrop while glass is off turns glass on, so the choice is visible.
   const updateBackdrop = (image: string) =>
-    update({
-      backgroundImage: image,
-      ...(image && value.glassLevel === 'off' ? { glassLevel: GLASS_ON_LEVEL } : {}),
-    });
+    update(
+      {
+        backgroundImage: image,
+        ...(image && valueRef.current.glassLevel === 'off' ? { glassLevel: GLASS_ON_LEVEL } : {}),
+      },
+      { invalidateUpload: true },
+    );
   const showOpacity = value.glassLevel !== 'off' && Boolean(activeBackdrop.image);
   const fallbackMessage =
     effectiveAppearance?.glassFallbackReason === 'reduced-transparency'
@@ -337,6 +344,7 @@ export function AppearanceSettings({
                       await saveBackground(file.name, normalized);
                       if (generation !== readGeneration.current) return;
                       setLibrary(await savedBackgrounds());
+                      await savePending.current?.catch(() => undefined);
                       if (generation === readGeneration.current) await updateBackdrop(normalized);
                     })
                     .catch((failure: unknown) => {
@@ -360,7 +368,7 @@ export function AppearanceSettings({
         {showOpacity && (
           <BackdropOpacity
             value={activeBackdrop.opacity}
-            disabled={disabled}
+            saving={controlsDisabled}
             onCommit={(opacity) => update({ backgroundOpacity: opacity }, { invalidateUpload: false })}
           />
         )}
@@ -464,27 +472,38 @@ export function AppearanceSettings({
  */
 function BackdropOpacity({
   value,
-  disabled,
+  saving,
   onCommit,
 }: {
   value: number;
-  disabled: boolean;
+  saving: boolean;
   onCommit(opacity: number): Promise<void>;
 }) {
   const [draft, setDraft] = useState<number | null>(null);
   const pending = useRef<number | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const shown = draft ?? value;
+  const savingRef = useRef(saving);
+  savingRef.current = saving;
+  const committing = useRef(false);
+  const wasSaving = useRef(saving);
 
   const commit = () => {
     window.clearTimeout(timer.current);
     const next = pending.current;
-    if (next === null) return;
+    if (next === null || savingRef.current || committing.current) return;
     pending.current = null;
+    committing.current = true;
     void onCommit(next).finally(() => {
+      committing.current = false;
       if (pending.current === null) setDraft(null);
+      else commit();
     });
   };
+  useEffect(() => {
+    if (!saving && wasSaving.current) commit();
+    wasSaving.current = saving;
+  });
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
   return (
@@ -500,7 +519,6 @@ function BackdropOpacity({
           max="1"
           step="0.01"
           value={shown}
-          disabled={disabled}
           onChange={(event) => {
             const next = Number(event.target.value);
             setDraft(next);

@@ -90,7 +90,7 @@ body {
   font-size: 11px;
 }
 .quick-capture-card:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--imnota-accent);
   outline-offset: -2px;
 }
 .quick-captures button:active:not(:disabled),

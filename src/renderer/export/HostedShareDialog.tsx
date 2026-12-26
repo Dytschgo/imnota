@@ -357,7 +357,7 @@ export function HostedShareDialog({
                 Earlier links remain in your history.
               </p>
             )}
-            {busy && (
+            {busy && uploading.current && (
               <p className="hosted-share-progress" role="status">
                 Creating your link…
               </p>
@@ -376,7 +376,7 @@ export function HostedShareDialog({
               <Button variant="ghost" disabled={busy} onClick={onClose}>
                 Back
               </Button>
-              {busy ? (
+              {busy && uploading.current ? (
                 <Button variant="soft" onClick={() => void cancel()}>
                   <Square size={13} /> Cancel upload
                 </Button>
@@ -384,7 +384,7 @@ export function HostedShareDialog({
                 <Button
                   variant="primary"
                   className="hosted-share-create"
-                  disabled={Boolean(quotaProblem) || !approved}
+                  disabled={busy || Boolean(quotaProblem) || !approved}
                   onClick={() => void upload()}
                 >
                   Create link

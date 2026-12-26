@@ -62,6 +62,7 @@ export interface PromptBundleCardModel {
   state: PromptBundleCardState;
   error?: string;
   outcome?: BundleDeliveryOutcome;
+  copyRevision?: number;
   /** The last Open action: the bundle's files or the export folder. */
   opened?: 'files' | 'folder';
   filenames?: readonly string[];
@@ -106,20 +107,22 @@ const busyStates: readonly PromptBundleCardState[] = ['preparing', 'writing', 'c
 export const COPY_CELEBRATION_MS = 2200;
 
 /** True only while a copy that just finished in this card is being acknowledged. */
-function useCopyCelebration({ state, outcome, opened, error, planId }: PromptBundleCardModel) {
+function useCopyCelebration({ state, outcome, opened, error, planId, copyRevision }: PromptBundleCardModel) {
   const failed = Boolean(error);
   const [celebrating, setCelebrating] = useState(false);
-  const previous = useRef({ state, outcome, planId });
+  const previous = useRef({ state, outcome, planId, copyRevision });
   useEffect(() => {
     const wasBusy = busyStates.includes(previous.current.state);
     const newOutcome = outcome !== previous.current.outcome || planId !== previous.current.planId;
-    previous.current = { state, outcome, planId };
+    const completedCopy =
+      copyRevision !== undefined ? copyRevision !== previous.current.copyRevision : wasBusy || newOutcome;
+    previous.current = { state, outcome, planId, copyRevision };
     setCelebrating(false);
     // Open retains the last clipboard outcome; copy completion clears `opened`.
     // Fallback copies finish idle; direct Markdown can also replace the plan
     // without making this card busy. A new outcome on that plan is completion.
     if (
-      (!wasBusy && !newOutcome) ||
+      !completedCopy ||
       !['idle', 'copied'].includes(state) ||
       failed ||
       opened ||
@@ -130,7 +133,7 @@ function useCopyCelebration({ state, outcome, opened, error, planId }: PromptBun
     setCelebrating(true);
     const timer = window.setTimeout(() => setCelebrating(false), COPY_CELEBRATION_MS);
     return () => window.clearTimeout(timer);
-  }, [failed, opened, outcome, planId, state]);
+  }, [failed, opened, outcome, planId, state, copyRevision]);
   return celebrating && ['idle', 'copied'].includes(state) && !failed && !opened;
 }
 

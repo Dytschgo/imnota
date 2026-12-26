@@ -188,6 +188,17 @@ describe('preference controls', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it('refuses a row reset when another action uses its default shortcut', () => {
+    const onChange = vi.fn();
+    render(
+      <ShortcutSettings value={{ bindings: { 'tool.text': 'M' } }} onChange={onChange} platform="windows" />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Reset Redact shortcut to default' }));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent(/already.*Text|Text.*already/i);
+    expect(screen.getByRole('button', { name: 'Shortcut for Redact' })).toHaveTextContent('Not set');
+  });
+
   it('offers replay without mutating completion state or workspace files', () => {
     const onReplay = vi.fn();
     render(<OnboardingSettings value={{ completed: true, completedVersion: 1 }} onReplay={onReplay} />);

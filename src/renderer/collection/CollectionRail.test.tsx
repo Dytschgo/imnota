@@ -844,3 +844,102 @@ describe('CollectionRail', () => {
     );
   });
 });
+
+it('keeps rename failures visible in the open dialog', async () => {
+  window.imnota = {
+    editCollection: vi.fn(async () => {
+      throw new Error('Rename unavailable');
+    }),
+  } as unknown as ImnotaBridge;
+  render(<CollectionRail {...props()} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Collection' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Rename Collection A' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Rename collection' }));
+  fireEvent.change(dialog.getByRole('textbox', { name: 'Collection name' }), {
+    target: { value: 'New label' },
+  });
+  fireEvent.click(dialog.getByRole('button', { name: 'Rename collection' }));
+  expect(await dialog.findByRole('alert')).toHaveTextContent('Rename unavailable');
+  expect(dialog.getByRole('textbox', { name: 'Collection name' })).toHaveValue('New label');
+});
+
+it.each(['archive', 'restore', 'rename'] as const)(
+  'preserves selection changed while %s is pending',
+  async (action) => {
+    const source = projectSnapshot();
+    if (action === 'restore') source.project.collections[0].archived = true;
+    useAppStore.setState({ snapshot: source });
+    let finish!: (value: ProjectSnapshot) => void;
+    const editCollection = vi.fn(
+      () =>
+        new Promise<ProjectSnapshot>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    window.imnota = { editCollection } as unknown as ImnotaBridge;
+    const onSnapshot = vi.fn((next: ProjectSnapshot, selectedId?: string) =>
+      useAppStore.getState().setProject(next, selectedId),
+    );
+    render(<CollectionRail {...props({ onSnapshot })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Collection' }));
+    fireEvent.click(
+      screen.getByRole('menuitem', {
+        name: `${action === 'archive' ? 'Archive' : action === 'restore' ? 'Restore' : 'Rename'} Collection A`,
+      }),
+    );
+    if (action === 'rename')
+      fireEvent.click(
+        within(screen.getByRole('dialog', { name: 'Rename collection' })).getByRole('button', {
+          name: 'Rename collection',
+        }),
+      );
+    await waitFor(() => expect(editCollection).toHaveBeenCalledOnce());
+    act(() => useAppStore.getState().setActiveCollection('collection-b'));
+    await act(async () => finish(source));
+    expect(onSnapshot).toHaveBeenCalledWith(source, 'outside');
+    expect(useAppStore.getState().activeCollectionId).toBe('collection-b');
+    expect(useAppStore.getState().activeScreenshotId).toBe('outside');
+  },
+);
+
+it('preserves the conflict-copy selection created by a collection preflight flush', async () => {
+  const source = projectSnapshot();
+  const copy = { ...source.project.screenshots[0], id: 'conflict-copy', position: 3 };
+  const next = {
+    ...source,
+    project: { ...source.project, screenshots: [...source.project.screenshots, copy] },
+  };
+  window.imnota = { editCollection: vi.fn(async () => next) } as unknown as ImnotaBridge;
+  const onSnapshot = vi.fn((value: ProjectSnapshot, selectedId?: string) =>
+    useAppStore.getState().setProject(value, selectedId),
+  );
+  render(
+    <CollectionRail
+      {...props({
+        onSnapshot,
+        onFlush: async () => {
+          useAppStore.getState().setProject(next, copy.id);
+          return true;
+        },
+      })}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Collection' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Archive Collection A' }));
+  await waitFor(() => expect(onSnapshot).toHaveBeenCalled());
+  expect(useAppStore.getState().activeScreenshotId).toBe(copy.id);
+});
+
+it('lets external file drops on a rail row reach the app import handler', () => {
+  const onDrop = vi.fn();
+  const onSaveProject = vi.fn(async () => true);
+  render(
+    <div onDrop={onDrop}>
+      <CollectionRail {...props({ onSaveProject })} />
+    </div>,
+  );
+  const file = new File(['image'], 'capture.png', { type: 'image/png' });
+  fireEvent.drop(row('alpha'), { dataTransfer: { files: [file], types: ['Files'] } });
+  expect(onDrop).toHaveBeenCalledOnce();
+  expect(onSaveProject).not.toHaveBeenCalled();
+});

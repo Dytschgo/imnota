@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ImnotaBridge } from '../../shared/types';
 import type { HostedShareRecord } from '../../shared/workflow-bridge';
@@ -162,7 +162,7 @@ describe('SharingSettings', () => {
     const confirmation = screen.getByRole('dialog', { name: 'Revoke this hosted link?' });
     expect(revokeHostedShare).not.toHaveBeenCalled();
     fireEvent.click(within(confirmation).getByRole('button', { name: 'Revoke link' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Revocation is offline.');
+    expect(await within(confirmation).findByRole('alert')).toHaveTextContent('Revocation is offline.');
     expect(native.revokeHostedShare).toHaveBeenCalledTimes(1);
 
     fireEvent.click(within(confirmation).getByRole('button', { name: 'Revoke link' }));
@@ -196,11 +196,9 @@ describe('SharingSettings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     await waitFor(() => expect(dismiss).toHaveBeenCalledWith({ id: warning.id }));
     await waitFor(() => expect(screen.queryByText(warning.message)).not.toBeInTheDocument());
-    finishRefresh({
-      ok: true,
-      value: { records: [active], recoveryWarnings: [warning] },
+    await act(async () => {
+      finishRefresh({ ok: true, value: { records: [active], recoveryWarnings: [warning] } });
     });
-    await Promise.resolve();
     expect(screen.queryByText(warning.message)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled();
   });
@@ -230,11 +228,9 @@ describe('SharingSettings', () => {
       }),
     );
     await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled());
-    finishRefresh({
-      ok: true,
-      value: { records: [active], recoveryWarnings: [] },
+    await act(async () => {
+      finishRefresh({ ok: true, value: { records: [active], recoveryWarnings: [] } });
     });
-    await Promise.resolve();
     expect(screen.getByText('revoked')).toBeInTheDocument();
   });
 });

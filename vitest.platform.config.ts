@@ -7,7 +7,7 @@ import policy from './tests/platform-test-policy.json';
 if (
   new Set(policy.linuxQualityOnly).size !== policy.linuxQualityOnly.length ||
   policy.linuxQualityOnly.some(
-    (file) => !/^src\/renderer\/[\w/-]+\.test\.tsx?$/.test(file) || !existsSync(file),
+    (file) => !/^src\/renderer\/(?:[\w-]+\/)*[\w.-]+\.test\.tsx?$/.test(file) || !existsSync(file),
   )
 ) {
   throw new Error('Platform test policy must contain unique, existing renderer test file paths.');

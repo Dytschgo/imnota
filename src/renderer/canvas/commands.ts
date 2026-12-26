@@ -1,4 +1,4 @@
-import { zoomAt, type Viewport } from '../viewport';
+import { fitViewport, zoomAt, type Viewport } from '../viewport';
 
 export const CANVAS_COMMAND_EVENT = 'imnota:canvas-command';
 
@@ -30,17 +30,7 @@ export function viewportForCanvasCommand(
   canvas: CanvasDimensions,
   image: CanvasDimensions,
 ): Viewport {
-  if (command === 'fit') {
-    const scale = Math.max(
-      0.02,
-      Math.min((canvas.width - 64) / image.width, (canvas.height - 64) / image.height, 1),
-    );
-    return {
-      x: (canvas.width - image.width * scale) / 2,
-      y: (canvas.height - image.height * scale) / 2,
-      scale,
-    };
-  }
+  if (command === 'fit') return fitViewport(canvas, { ...image, x: 0, y: 0 });
   if (command === 'actual-size') {
     return {
       x: (canvas.width - image.width) / 2,

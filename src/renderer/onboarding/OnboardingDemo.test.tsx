@@ -62,6 +62,21 @@ function chooseCopyFormat(name: RegExp): void {
 }
 
 describe('OnboardingDemo', () => {
+  it.each([false, true])('contains initial Tab navigation (backward: %s)', (shiftKey) => {
+    render(
+      <>
+        <button>Background</button>
+        <OnboardingDemo onMarkCompleted={vi.fn()} onCreateFirstProject={vi.fn()} />
+      </>,
+    );
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveFocus();
+    expect(fireEvent.keyDown(dialog, { key: 'Tab', shiftKey })).toBe(false);
+    expect(
+      screen.getByRole('button', { name: shiftKey ? 'Use sample screenshot' : 'Skip guide' }),
+    ).toHaveFocus();
+  });
+
   it.each(['deferred', 'fast', 'failure'] as const)(
     'correlates files-only then Files + text completion (%s)',
     async (mode) => {
@@ -109,7 +124,10 @@ describe('OnboardingDemo', () => {
       if (mode === 'failure') {
         expect(screen.queryByText('Files ready')).not.toBeInTheDocument();
         expect(screen.getByRole('alert')).toHaveTextContent('clipboard is unavailable');
-      } else expect(screen.getByRole('status')).toHaveTextContent('Files ready');
+      } else {
+        expect(screen.getByRole('status')).toHaveTextContent('Files + text ready');
+        expect(screen.getByTestId('onboarding-copy-warning')).not.toHaveTextContent('Try another');
+      }
       expect(onCopyHandoff).toHaveBeenCalledTimes(2);
     },
   );
