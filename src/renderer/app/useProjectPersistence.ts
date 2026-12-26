@@ -29,6 +29,7 @@ interface EditorDraft {
   contentRevision: string;
   editRevision: number;
   savedRevision: number;
+  saveFailed?: boolean;
   lastAccess: number;
 }
 
@@ -622,7 +623,8 @@ export function useProjectPersistence({
       };
       drafts.current.set(activeKey, synced);
       setDraft(synced);
-      setSaveState(synced.editRevision === synced.savedRevision ? 'saved' : 'saving');
+      if (synced.editRevision === synced.savedRevision) setSaveState('saved');
+      else setSaveState(synced.saveFailed && !inFlight.current.has(activeKey) ? 'error' : 'saving');
       evictCleanDrafts();
       return;
     }
@@ -673,7 +675,6 @@ export function useProjectPersistence({
   const saveKey = useCallback(
     (key: string): Promise<boolean> => {
       if (pendingScreenshots.current.has(key)) return Promise.resolve(false);
-      const originalKey = key;
       const existing = inFlight.current.get(key);
       if (existing) return existing;
       const operationHolder: { current?: Promise<boolean> } = {};
@@ -691,6 +692,8 @@ export function useProjectPersistence({
               annotations: structuredClone(source.annotations),
               contentRevision: source.contentRevision,
             });
+            // A restore may have replaced this draft with another using the same key.
+            if (inFlight.current.get(key) !== operationHolder.current) return false;
             const current = drafts.current.get(key);
             if (!current) return true;
             const resultRevision = (result as typeof result & RevisionBearingResult).projectRevision;
@@ -714,6 +717,7 @@ export function useProjectPersistence({
                   : serverShot,
                 contentRevision: result.contentRevision,
                 savedRevision: saveRevision,
+                saveFailed: false,
                 lastAccess: ++accessCounter.current,
               };
               drafts.current.set(conflictKey, conflictDraft);
@@ -768,6 +772,7 @@ export function useProjectPersistence({
               screenshot: hasNewerEdits ? current.screenshot : (serverShot ?? current.screenshot),
               contentRevision: result.contentRevision,
               savedRevision: Math.max(current.savedRevision, saveRevision),
+              saveFailed: false,
               lastAccess: ++accessCounter.current,
             };
             drafts.current.set(key, next);
@@ -793,6 +798,9 @@ export function useProjectPersistence({
             evictCleanDrafts();
             if (next.editRevision === next.savedRevision) return true;
           } catch (reason) {
+            if (inFlight.current.get(key) !== operationHolder.current) return false;
+            const failed = drafts.current.get(key);
+            if (failed) drafts.current.set(key, { ...failed, saveFailed: true });
             if (activeKeyRef.current === key) setSaveState('error');
             setError(
               screenshotSaveError(source.screenshot, snapshotRef.current?.project.screenshots ?? [], reason),
@@ -802,8 +810,7 @@ export function useProjectPersistence({
         }
       })().finally(() => {
         for (const [trackedKey, pending] of inFlight.current) {
-          if (trackedKey === originalKey || pending === operationHolder.current)
-            inFlight.current.delete(trackedKey);
+          if (pending === operationHolder.current) inFlight.current.delete(trackedKey);
         }
       });
       operationHolder.current = operation;
@@ -1341,7 +1348,8 @@ export function useProjectPersistence({
   return {
     image: draft?.image ?? null,
     annotations: draft?.annotations ?? [],
-    loadedScreenshotId: draft?.screenshot.id ?? null,
+    // An old draft may share its screenshot ID with the next project during navigation.
+    loadedScreenshotId: draft?.key === activeKey ? draft.screenshot.id : null,
     imageLoadFailed: activeKey !== null && failedLoadKey === activeKey && !draft,
     retryImageLoad() {
       setFailedLoadKey(null);

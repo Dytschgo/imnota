@@ -255,7 +255,7 @@ export function SideNav({
                   );
                 })
               ) : (
-                <p className="side-nav-empty">Pin a project from Recent to keep it here.</p>
+                <p className="side-nav-empty">Pin a project from Recent.</p>
               )}
             </div>
           </section>

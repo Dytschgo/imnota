@@ -233,9 +233,11 @@ export function AppShell({
                   variant="primary"
                   onClick={() => void onOpenPromptBundles()}
                   data-testid="share-prompt-bundles"
+                  aria-haspopup="dialog"
+                  title="Review and copy bundles"
                 >
                   <Sparkles size={15} aria-hidden="true" />
-                  Copy Bundle
+                  Bundles
                 </Button>
                 <IconButton
                   label={store.snapshot.project.favourite ? 'Remove from favourites' : 'Add to favourites'}
