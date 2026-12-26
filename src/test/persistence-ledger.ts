@@ -326,12 +326,15 @@ export function persistenceTest(
 export function trackWatch(ledger: PersistenceLedger, manager: object) {
   const watched = manager as {
     flush: (state: unknown) => Promise<void>;
+    checkStartup: (state: unknown) => Promise<void>;
     start: (projectPath: string) => Promise<unknown>;
     stopAll: () => void;
   };
   const flush = watched.flush.bind(manager);
+  const checkStartup = watched.checkStartup.bind(manager);
   const start = watched.start.bind(manager);
   watched.flush = (state) => ledger.span('watch flush', () => flush(state));
+  watched.checkStartup = (state) => ledger.span('watch flush', () => checkStartup(state));
   watched.start = (projectPath) =>
     ledger.span('watch start lifetime', async () => {
       if (ledger.isClosing()) throw new Error('Fixture watch is closing');

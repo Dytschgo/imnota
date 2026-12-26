@@ -268,6 +268,7 @@ it.each(
     let reading = false;
     let actualReadPath: 'self-marker' | 'unmarked' | undefined;
     let holdReads = false;
+    const reported = new Set<string>();
     let write: Promise<void> | undefined;
     const diagnostics = new PersistenceDiagnostics(() => path.join(root, 'diagnostics'), {
       version: 'test',
@@ -293,13 +294,33 @@ it.each(
       saveProject: async () => {
         throw new Error('unused');
       },
-      emit: () => {},
+      emit: (event) => event.changedPaths.forEach((changed) => reported.add(changed)),
+      // The startup recheck reads through the other path. This case needs a real watch event.
+      ...(readPath === 'self-marker'
+        ? {
+            schedule: (callback: () => void, milliseconds: number) =>
+              setTimeout(milliseconds === 500 ? () => undefined : callback, milliseconds),
+          }
+        : {}),
     });
     trackWatch(ledger, manager);
     ledger.stop(() => manager.stopAll());
     try {
       await fs.writeFile(file, JSON.stringify(project));
       await manager.start(projectRoot);
+      if (readPath === 'self-marker')
+        // macOS drops events while a watch starts. Continue only once every probe that can
+        // still arrive has been reported, so no late probe read is held instead.
+        for (let probe = 0; ; probe++) {
+          expect(probe).toBeLessThan(10);
+          const name = `probe-${probe}.txt`;
+          await fs.writeFile(path.join(projectRoot, name), '');
+          const arrived = await vi
+            .waitFor(() => expect(reported).toContain(name), { timeout: 1_000 })
+            .then(() => true)
+            .catch(() => false);
+          if (arrived) break;
+        }
       holdReads = true;
       // Explicit fixture precondition; cleanup must cover either real flush read path.
       if (readPath === 'self-marker') manager.recordSelfWrite(file, nextSource);

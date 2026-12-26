@@ -1,7 +1,16 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { assertNoLinks, atomicWrite, CommittedWriteError, isWithin } from './files.js';
+import {
+  assertNoLinks,
+  atomicWrite,
+  CommittedWriteError,
+  isWithin,
+  syncDirectoryEntry,
+  writeNewFiles,
+  type NewFile,
+  type WriteNewFiles,
+} from './files.js';
 import { quarantineDamagedJournal, type DamagedJournalReporter } from './journal-quarantine.js';
 
 const TRANSACTION_DIRECTORY = '.imnota-transactions';
@@ -60,6 +69,8 @@ export interface ScreenshotTransactionRecoveryResult {
 
 export interface ScreenshotTransactionOperations {
   write: typeof atomicWrite;
+  /** Create the unreferenced journal blobs together. Without it, each goes through `write`. */
+  writeNewFiles?: WriteNewFiles;
   unlink: (target: string) => Promise<void>;
   removeDirectory: (target: string) => Promise<void>;
   /** Told when an unreadable journal was moved aside instead of blocking open or save. */
@@ -68,6 +79,7 @@ export interface ScreenshotTransactionOperations {
 
 const defaultOperations: ScreenshotTransactionOperations = {
   write: atomicWrite,
+  writeNewFiles,
   unlink: (target) => fs.unlink(target),
   removeDirectory: (target) => fs.rm(target, { recursive: true, force: true }),
 };
@@ -667,11 +679,11 @@ export async function stageScreenshotTransaction(
   const token = `txn-${randomUUID()}`;
   const rootDirectory = journalRoot(root);
   await assertNoLinks(rootDirectory);
-  await fs.mkdir(rootDirectory, { recursive: true });
+  const createdRoot = await fs.mkdir(rootDirectory, { recursive: true });
   await assertNoLinks(rootDirectory);
   const directory = transactionDirectory(root, token);
   const entries: TransactionEntry[] = [];
-  let manifest: TransactionManifest;
+  let manifest: TransactionManifest | undefined;
   let directoryCreated = false;
   try {
     await assertNoLinks(directory);
@@ -679,17 +691,24 @@ export async function stageScreenshotTransaction(
     directoryCreated = true;
     await assertNoLinks(directory);
 
+    const blobs: NewFile[] = [];
     for (const [index, { write, before }] of snapshots.entries()) {
       const beforeBlob = before === null ? null : `before-${String(index).padStart(4, '0')}.bin`;
       const afterBlob = write.after === null ? null : `after-${String(index).padStart(4, '0')}.bin`;
-      if (beforeBlob) await writeJournalFile(path.join(directory, beforeBlob), before!, operations);
-      if (afterBlob) await writeJournalFile(path.join(directory, afterBlob), write.after!, operations);
+      if (beforeBlob) blobs.push({ name: beforeBlob, content: before! });
+      if (afterBlob) blobs.push({ name: afterBlob, content: write.after! });
       entries.push({
         relativePath: write.relativePath,
         before: storedImage(beforeBlob, before),
         after: storedImage(afterBlob, write.after),
       });
     }
+
+    // Recovery rejects a manifest whose blobs are missing, so they must be durable first.
+    if (operations.writeNewFiles) await operations.writeNewFiles(directory, blobs);
+    else
+      for (const { name, content } of blobs)
+        await writeJournalFile(path.join(directory, name), content, operations);
 
     manifest = {
       version: 1,
@@ -701,10 +720,17 @@ export async function stageScreenshotTransaction(
       entries,
     };
     await writeManifest(directory, manifest, operations);
+    // Live files change next. Persist the journal's own name so a power loss cannot drop it.
+    await syncDirectoryEntry(rootDirectory);
+    if (createdRoot) await syncDirectoryEntry(root);
+    await assertExpectedState(root, directory, entries, ['before']);
   } catch (error) {
     if (!directoryCreated) throw error;
     try {
-      await cleanupIncompleteTransaction(directory, operations);
+      // The caller never receives this token and no live file has changed. A journal left here
+      // would make a later open fail once the project has moved on.
+      if (!(await cleanupIncompleteTransaction(directory, operations)) && manifest)
+        await cleanupTransaction(directory, manifest, operations);
     } catch (cleanupError) {
       throw new ScreenshotTransactionError(
         'cleanup-failed',
@@ -714,9 +740,12 @@ export async function stageScreenshotTransaction(
         { cause: error },
       );
     }
+    // Only the removed journal was written, so do not report a completed file replacement.
+    if (error instanceof CommittedWriteError) throw error.cause ?? error;
+    if (error instanceof ScreenshotTransactionError)
+      throw new ScreenshotTransactionError(error.code, error.message);
     throw error;
   }
-  await assertExpectedState(root, directory, entries, ['before']);
   return {
     token,
     kind: manifest.kind,
@@ -811,12 +840,14 @@ export async function commitScreenshotTransaction(
       );
     }
     if (error instanceof ScreenshotTransactionError) throw error;
+    // The replacement was just rolled back, so do not repeat its "completed" warning.
+    const failure = error instanceof CommittedWriteError ? (error.cause ?? error) : error;
     throw new ScreenshotTransactionError(
       'commit-failed',
-      `Save failed; committed content was restored and the candidate remains recoverable: ${error instanceof Error ? error.message : String(error)}`,
+      `Save failed; committed content was restored and the candidate remains recoverable: ${failure instanceof Error ? failure.message : String(failure)}`,
       token,
       true,
-      { cause: error },
+      { cause: failure },
     );
   }
 }

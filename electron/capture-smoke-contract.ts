@@ -1,3 +1,5 @@
+import { annotationSchema } from '../src/shared/schema.js';
+import type { CanvasGeometry } from './stable-canvas.js';
 import type { CaptureDisplay, CaptureRectangle } from '../src/shared/capture.js';
 
 export interface SyntheticCaptureColor {
@@ -83,4 +85,40 @@ export function planCrossDisplaySmokeSelection(
     }
   }
   return null;
+}
+
+/** The canvas can have large gutters or a partially visible, panned image. */
+export function captureRectangleDrag({ stage, image }: CanvasGeometry) {
+  const left = Math.max(stage.x, image.x);
+  const top = Math.max(stage.y, image.y);
+  const width = Math.min(stage.x + stage.width, image.x + image.width) - left;
+  const height = Math.min(stage.y + stage.height, image.y + image.height) - top;
+  if (!(width >= 32 && height >= 32))
+    throw new Error(`Not enough visible capture for a rectangle: ${JSON.stringify({ stage, image })}`);
+  const point = (fraction: number) => ({
+    x: Math.round(left + width * fraction),
+    y: Math.round(top + height * fraction),
+  });
+  return { from: point(0.3), to: point(0.7) };
+}
+
+/** A newly captured image starts with an empty sidecar. Saved alone can predate the gesture. */
+export async function waitForCapturedRectangle(read: () => Promise<unknown>): Promise<void> {
+  const started = Date.now();
+  do {
+    const annotations = annotationSchema.array().parse(await read());
+    if (annotations.length) {
+      const [shape] = annotations;
+      if (
+        annotations.length === 1 &&
+        shape?.kind === 'rectangle' &&
+        (shape.width ?? 0) > 0 &&
+        (shape.height ?? 0) > 0
+      )
+        return;
+      throw new Error('Expected exactly one non-empty rectangle on the saved capture.');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  } while (Date.now() - started < 10_000);
+  throw new Error('The captured screenshot never saved its rectangle annotation.');
 }

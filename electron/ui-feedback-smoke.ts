@@ -567,6 +567,10 @@ export async function exerciseUiFeedback(
     selector: '[data-testid="global-search-result"][data-annotation-id="feedback-search-note"]',
   });
   await driver.waitFor({ selector: '[data-image-scale]' });
+  await driver.waitFor({
+    selector: '[data-testid="annotation-canvas-status"]',
+    text: 'quartzannotationprobe',
+  });
   await driver.evaluate(`new Promise((resolve,reject) => {
     const deadline=Date.now()+10000;
     const check=() => {

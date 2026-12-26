@@ -44,6 +44,12 @@ describe('terminal hand-off', () => {
     );
   });
 
+  it('does not mistake user text for a position in a single saved bundle', () => {
+    const single =
+      '# Checkout\n\nBundle reference: Checkout - 260907-184205 - 01\n\n## Context\n\nBundle 4 of 7';
+    expect(terminalHandoffSummary(single)[0]).toBe('Imnota: Checkout');
+  });
+
   it('quotes Windows paths with double quotes and keeps backslashes and spaces literal', () => {
     expect(
       formatTerminalHandoff({ markdownPath: windowsMd, pngPath: windowsPng, markdown, style: 'windows' }),

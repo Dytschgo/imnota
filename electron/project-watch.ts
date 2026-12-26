@@ -12,6 +12,9 @@ import { NativeWorkflowError } from './workflow-errors.js';
 import { CommittedWriteError } from './files.js';
 
 const WATCH_DEBOUNCE_MS = 180;
+// macOS delivers no events for changes made while a new watch is still starting. Local
+// measurements lost about half of the immediate edits and none after 50 ms.
+const WATCH_STARTUP_CHECK_MS = 500;
 
 interface WatchHandle {
   close(): void;
@@ -41,6 +44,7 @@ interface WatchState {
   changedPaths: Set<string>;
   selfFileRevisions: Map<string, string | null>;
   timer?: ReturnType<typeof setTimeout>;
+  startupTimer?: ReturnType<typeof setTimeout>;
 }
 
 export function projectRevisionForSource(source: string | Uint8Array): string {
@@ -146,12 +150,17 @@ export class ProjectWatchManager {
       });
     });
     this.watches.set(watchId, state);
+    state.startupTimer = this.dependencies.schedule(() => {
+      state.startupTimer = undefined;
+      void this.checkStartup(state);
+    }, WATCH_STARTUP_CHECK_MS);
     return { watchId, projectPath, projectRevision };
   }
 
   stop(watchId: string): void {
     const state = this.state(watchId);
     if (state.timer) this.dependencies.cancelSchedule(state.timer);
+    if (state.startupTimer) this.dependencies.cancelSchedule(state.startupTimer);
     state.watcher.close();
     this.watches.delete(watchId);
   }
@@ -319,9 +328,27 @@ export class ProjectWatchManager {
       ignoredProjectWatchPath(relativePath)
     )
       return;
+    if (relativePath === 'project.json' && state.startupTimer) {
+      // Events for this file now arrive, so its normal flush covers the startup interval.
+      this.dependencies.cancelSchedule(state.startupTimer);
+      state.startupTimer = undefined;
+    }
     state.changedPaths.add(relativePath);
     if (state.timer) this.dependencies.cancelSchedule(state.timer);
     state.timer = this.dependencies.schedule(() => void this.flush(state), WATCH_DEBOUNCE_MS);
+  }
+
+  /** Find a project.json edit that the operating system never reported while the watch started. */
+  private async checkStartup(state: WatchState): Promise<void> {
+    const before = state.projectRevision;
+    // A missing or unreadable project is reported by the operation that needs it.
+    const source = await this.dependencies.readProjectSource(state.projectPath).catch(() => null);
+    if (source === null) return;
+    const revision = projectRevisionForSource(source);
+    // A local save or reload during the read has its own marker and event handling.
+    if (state.projectRevision !== before || revision === before) return;
+    // Reuse the normal debounce and self-write checks. A stopped watch is ignored there.
+    this.recordChange(state.watchId, 'project.json');
   }
 
   private async flush(state: WatchState): Promise<void> {

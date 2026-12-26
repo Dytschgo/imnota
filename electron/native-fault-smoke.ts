@@ -922,6 +922,21 @@ async function recoveryCase(
   };
 }
 
+// The toast lifetime and the native save response have independent clocks.
+// Keep the same Undo generation held until both postconditions are satisfied.
+export async function queueUndoSave(
+  controller: Pick<OwnedSmokeFaultController, 'command' | 'uiSaveBlocked'>,
+) {
+  const queued = await controller.command('queue-fixture-metadata');
+  requireThat(queued.pendingMetadata, 'Undo metadata was not queued.');
+  await waitObservation(controller, (state) => {
+    requireThat(!state.externalChange, 'Undo metadata blocked by an external change.');
+    requireThat(!state.error, 'Undo metadata reported a save error.');
+    requireThat(state.pendingMetadata, 'Undo metadata settled before the real response barrier.');
+    return controller.uiSaveBlocked;
+  });
+}
+
 async function uiCase(
   driver: NativeUiDriver,
   host: SmokeWorkflowHost,
@@ -960,7 +975,6 @@ async function uiCase(
   } else {
     const original = await fs.readFile(path.join(snapshot.projectPath, shot.descriptionFile));
     await driver.click({ selector: `[data-testid="item-delete-${shot.id}"]` });
-    await driver.waitFor({ selector: '.toast-action', text: 'Undo', exact: true });
     const bounds = await driver.waitFor({ selector: '.toast-action', text: 'Undo', exact: true });
     // Keep the React-owned DOM reference in the renderer; only a cloneable result crosses the bridge.
     await driver.evaluate(
@@ -989,7 +1003,7 @@ async function uiCase(
       text: 'Undo',
       exact: true,
     });
-    await controller.command('queue-fixture-metadata');
+    await queueUndoSave(controller);
     await driver.evaluate(`new Promise((resolve,reject) => {
       const deadline=performance.now()+15000;
       const check=()=>{ const observed=window.__imnotaFaultToast;

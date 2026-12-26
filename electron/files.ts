@@ -318,13 +318,49 @@ async function writeFileAtomically(
   return identity;
 }
 
+export interface NewFile {
+  name: string;
+  content: Uint8Array;
+}
+export type WriteNewFiles = (directory: string, files: readonly NewFile[]) => Promise<void>;
+const NEW_FILE_CONCURRENCY = 4;
+
+/**
+ * Create files that nothing refers to yet, such as journal blobs before their manifest.
+ * Each file's bytes are flushed, then their directory once. The caller must publish a
+ * reference only after this resolves, and owns removal of partial output after a failure.
+ */
+export const writeNewFiles: WriteNewFiles = async (directory, files) => {
+  const parent = path.resolve(directory);
+  await assertNoLinks(parent);
+  for (let index = 0; index < files.length; index += NEW_FILE_CONCURRENCY) {
+    // Settle the whole group, so cleanup after a failure never races a remaining write.
+    const results = await Promise.allSettled(
+      files.slice(index, index + NEW_FILE_CONCURRENCY).map(async ({ name, content }) => {
+        const target = path.join(parent, name);
+        if (path.dirname(target) !== parent) throw new Error('A new file name is invalid.');
+        const handle = await fs.open(target, 'wx');
+        try {
+          await handle.writeFile(content);
+          await handle.sync();
+        } finally {
+          await handle.close();
+        }
+      }),
+    );
+    const failed = results.find((result) => result.status === 'rejected');
+    if (failed) throw failed.reason;
+  }
+  await syncDirectoryEntry(parent);
+};
+
 /**
  * Persist the rename where Node supports directory fsync. On Windows only file bytes
  * are explicitly flushed; rename durability across power loss is not guaranteed.
  * Unsupported POSIX directory sync is best-effort. Permission and I/O errors propagate
  * even though replacement has already happened, so recovery must inspect live bytes.
  */
-async function syncDirectoryEntry(
+export async function syncDirectoryEntry(
   directory: string,
   beforeSync?: (
     directory: string,

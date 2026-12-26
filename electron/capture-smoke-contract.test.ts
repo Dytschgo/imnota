@@ -1,7 +1,12 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { CaptureDisplay } from '../src/shared/capture.js';
-import { planCrossDisplaySmokeSelection, syntheticCaptureColor } from './capture-smoke-contract.js';
+import {
+  captureRectangleDrag,
+  waitForCapturedRectangle,
+  planCrossDisplaySmokeSelection,
+  syntheticCaptureColor,
+} from './capture-smoke-contract.js';
 
 const display = (id: number, x: number, y: number, width: number, height: number): CaptureDisplay => ({
   id,
@@ -40,5 +45,48 @@ describe('capture smoke contract', () => {
     expect(syntheticCaptureColor(0)).not.toEqual(syntheticCaptureColor(4));
     expect(syntheticCaptureColor(0).alpha).toBe(255);
     expect(syntheticCaptureColor(216)).toEqual(syntheticCaptureColor(0));
+  });
+});
+
+describe('synthetic capture annotation', () => {
+  it('draws inside the fitted image even when the drag would start in the gutter', () => {
+    const stage = { x: 400, y: 100, width: 364, height: 742 };
+    const image = { x: 432, y: 414.5, width: 300, height: 113, scale: 300 / 1720 };
+    const { from, to } = captureRectangleDrag({ stage, image });
+    expect(from.x).toBeGreaterThan(image.x);
+    expect(from.y).toBeGreaterThan(image.y);
+    expect(to.x).toBeLessThan(image.x + image.width);
+    expect(to.y).toBeLessThan(image.y + image.height);
+    expect(to.x - from.x).toBeGreaterThan(10);
+    expect(to.y - from.y).toBeGreaterThan(10);
+  });
+
+  it('rejects a missing visible image instead of dragging outside the stage', () => {
+    const stage = { x: 420, y: 210, width: 300, height: 460 };
+    expect(() => captureRectangleDrag({ stage, image: { ...stage, x: 0, scale: 1 } })).toThrow(/visible/);
+  });
+
+  it('requires an actual rectangle to be saved even when the UI already says Saved', async () => {
+    const rectangle = { id: 'r', kind: 'rectangle', x: 10, y: 10, width: 30, height: 40, zIndex: 0 };
+    const read = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([rectangle]);
+    await waitForCapturedRectangle(read);
+    expect(read).toHaveBeenCalledTimes(2);
+    for (const invalid of [
+      { ...rectangle, kind: 'arrow' },
+      { ...rectangle, height: 0 },
+    ]) {
+      await expect(waitForCapturedRectangle(async () => [invalid])).rejects.toThrow(/rectangle/);
+    }
+  });
+
+  it('fails if the new capture never acquires an annotation', async () => {
+    vi.useFakeTimers();
+    try {
+      const failure = expect(waitForCapturedRectangle(async () => [])).rejects.toThrow(/rectangle/);
+      await vi.advanceTimersByTimeAsync(10000);
+      await failure;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
