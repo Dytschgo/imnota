@@ -141,6 +141,7 @@ describe('closed packaged native fault gate', () => {
         },
       };
       assert.doesNotThrow(() => assertFaultReport(report, proof));
+      assert.throws(() => assertFaultReport({ ...report, version: 'foreign' }, proof));
       assert.throws(() => assertFaultReport(report, { ...proof, nonce: 'foreign' }));
       assert.throws(() =>
         assertFaultReport({ ...report, faults: { ...report.faults, disarmed: false } }, proof),

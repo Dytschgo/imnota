@@ -23,6 +23,35 @@ const powershells = (process.platform === 'win32' ? ['powershell.exe', 'pwsh'] :
   (command) => spawnSync(command, ['-NoProfile', '-NonInteractive', '-Command', 'exit 0']).status === 0,
 );
 
+test(
+  'Windows installer accepts a drive-root TEMP without creating or downloading anything',
+  {
+    skip: process.platform !== 'win32' || powershells.length === 0,
+  },
+  () => {
+    const preamble = fs.readFileSync(powershellInstaller, 'utf8').split('$temporaryCreated = $false')[0];
+    for (const shell of powershells) {
+      const result = spawnSync(
+        shell,
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          `
+$env:TEMP = [System.IO.Path]::GetPathRoot($env:SystemRoot)
+${preamble}
+if ([System.IO.Path]::GetDirectoryName($temporaryDirectory) -cne $env:TEMP) { throw 'Wrong parent' }
+Write-Output 'accepted'
+`,
+        ],
+        { encoding: 'utf8', env: { ...process.env, IMNOTA_RELEASE_TAG: 'v1.2.3' } },
+      );
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout.trim(), 'accepted');
+    }
+  },
+);
+
 const powershellHarness = String.raw`
 param([string]$Script)
 function Invoke-WebRequest {

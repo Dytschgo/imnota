@@ -24,6 +24,7 @@ function run(source, body) {
   try {
     return spawnSync(bash, ['-c', `source "$1"\n${body}`, 'test', script.replaceAll('\\', '/')], {
       encoding: 'utf8',
+      env: { ...process.env, TMPDIR: root.replaceAll('\\', '/') },
       timeout: 5000,
     });
   } finally {
@@ -38,6 +39,54 @@ for (const [name, source] of sources) {
       ? 'backup_path="$stage_dir/previous-Imnota.app"'
       : `backup_root="$root/.imnota-backups.noindex"
 backup_path="$backup_root/.rollback-$$.app"`;
+
+  test(`${name}: signals during cleanup do not interrupt rollback or lock release`, () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'imnota-cleanup-signal-'));
+    try {
+      const result = run(
+        source,
+        `
+root='${root.replaceAll('\\', '/')}'
+root="$(cd "$root" && pwd -P)"
+stage_dir="$root/stage"; staging_directory="$stage_dir"
+app_path="$root/Imnota.app"; application_path="$app_path"
+${rollbackSetup}
+mkdir -p "$app_path" "$stage_dir" "$backup_path"
+chmod 700 "$root" "$stage_dir" "\${backup_path%/*}"
+printf old > "$backup_path/marker"
+printf new > "$app_path/marker"
+rollback_path="$backup_path"; rollback_owned=1
+replacement_started=1; replacement_launched=1
+lock_dir="$root/lock"; lock_directory="$lock_dir"; lock_owned=1
+mkdir "$lock_dir"; printf '%s\\n' "$$" > "$lock_dir/pid"
+quiesce_replacement() {
+  kill -TERM $$
+  kill -INT $$
+  kill -HUP $$
+  printf quiesced > "$root/quiesced"
+}
+in_app=1; app_quit_observed=1
+is_app_running() { return 1; }
+launch_app() { [[ "$(cat "$app_path/marker")" == old && ! -d "$lock_dir" ]]; }
+wait_for_replacement() { return 0; }
+show_update_failure() { printf '%s' "$1" > "$root/notice"; }
+trap cleanup EXIT
+trap 'exit 130' HUP INT TERM
+exit 1
+`,
+      );
+      assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
+      assert.equal(fs.readFileSync(path.join(root, 'quiesced'), 'utf8'), 'quiesced');
+      assert.equal(fs.readFileSync(path.join(root, 'Imnota.app/marker'), 'utf8'), 'old');
+      assert.equal(fs.existsSync(path.join(root, 'lock')), false);
+      if (name === 'update-macos.sh') {
+        assert.match(fs.readFileSync(path.join(root, 'notice'), 'utf8'), /previous app was reopened/);
+        assert.ok(fs.existsSync(path.join(root, 'stage/update-result.txt')));
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 
   test(`${name}: missing/failing ps is reported before readiness polling`, () => {
     const result = run(
@@ -196,7 +245,7 @@ fi
 bounded_quit_request() { printf quit >> "$root/signals"; if [[ "$mode" == graceful ]]; then alive=0; fi; return 0; }
 /bin/sleep() { SECONDS=$((SECONDS + $1)); }
 kill() {
-  [[ "$*" == "-TERM $owned_pid" ]] || { printf 'Unowned signal: %s\\n' "$*" >&2; return 1; }
+  [[ "$*" == "-TERM $owned_pid" ]] || { printf 'Unowned signal: %s\\n' "$*" >> "$root/unowned-signals"; return 1; }
   printf term >> "$root/signals"
   [[ "$mode" == unstoppable ]] || alive=0
 }
@@ -224,7 +273,7 @@ if [[ "$mode" == ps-failure || "$mode" == pid-ps-failure ]]; then
   [[ ! -e "$root/signals" ]]
   grep -q 'Could not run /bin/ps' "$root/out"
 fi
-! grep -q 'Unowned signal'  "$root/out"
+if [[ -e "$root/unowned-signals" ]]; then cat "$root/unowned-signals" >&2; exit 1; fi
 `,
       );
       assert.equal(result.error, undefined, result.error?.message);

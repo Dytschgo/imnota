@@ -90,8 +90,7 @@ export function runWalkthroughChild(
         ? undefined
         : setTimeout(() => {
             timedOut = true;
-            child.kill('SIGTERM');
-            forceKill = setTimeout(() => stop('SIGKILL', 0), 5_000);
+            stop('SIGTERM', 5_000);
           }, timeoutMs);
     for (const signal of ['SIGINT', 'SIGTERM']) {
       const handler = () => {
