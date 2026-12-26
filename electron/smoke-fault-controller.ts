@@ -505,6 +505,10 @@ export class OwnedSmokeFaultController {
       return result; // The genuine handler value, never a replacement workflow outcome or snapshot.
     });
   }
+  get uiSaveBlocked(): boolean {
+    this.assertHealthy();
+    return this.uiBarrier !== undefined;
+  }
   releaseUiBarrier(): void {
     if (!this.uiBarrier) this.fail('Expected real CAS response barrier was not reached.');
     this.uiBarrier.release();

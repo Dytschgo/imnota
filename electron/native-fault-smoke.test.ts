@@ -13,6 +13,7 @@ import {
   createNativeFaultProject,
   editExternalFaultMember,
   observeRecoveryReload,
+  queueUndoSave,
 } from './native-fault-smoke.js';
 import { NativeUiDriver } from './smoke-native-driver.js';
 
@@ -209,3 +210,50 @@ it.each([null, 'old-revision'])(
     }
   },
 );
+
+it('holds Undo until the real save response arrives even past the original toast lifetime', async () => {
+  vi.useFakeTimers();
+  try {
+    const started = Date.now();
+    const command = vi.fn(
+      async () => ({ pendingMetadata: true, acceptedRevision: 'saved' }) as FaultObservation,
+    );
+    const controller = {
+      command,
+      get uiSaveBlocked() {
+        return Date.now() - started >= 4500;
+      },
+    };
+    const ready = vi.fn();
+    const waiting = queueUndoSave(controller).then(ready);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(ready).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(500);
+    await waiting;
+    expect(ready).toHaveBeenCalledOnce();
+    expect(command).toHaveBeenNthCalledWith(1, 'queue-fixture-metadata');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([
+  [{ pendingMetadata: false }, 'not queued'],
+  [{ externalChange: 'watch event' }, 'external change'],
+  [{ error: 'failed' }, 'save error'],
+] as const)('rejects unsafe Undo save state %j', async (state, message) => {
+  const command = async () => ({ pendingMetadata: true, ...state }) as FaultObservation;
+  await expect(queueUndoSave({ command, uiSaveBlocked: true })).rejects.toThrow(message);
+});
+
+it('fails a missing save response without substituting a timer for the barrier', async () => {
+  vi.useFakeTimers();
+  try {
+    const command = async () => ({ pendingMetadata: true }) as FaultObservation;
+    const result = expect(queueUndoSave({ command, uiSaveBlocked: false })).rejects.toThrow('15 seconds');
+    await vi.advanceTimersByTimeAsync(15000);
+    await result;
+  } finally {
+    vi.useRealTimers();
+  }
+});

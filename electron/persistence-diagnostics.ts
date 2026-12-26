@@ -75,6 +75,8 @@ export class PersistenceDiagnostics {
   private storageFailed = false;
   private stalledWrite?: symbol;
   private stage: StorageStage = 'idle';
+  /** The current log holds records whose flush was left to a later record. */
+  private unflushed = false;
   private dropped = 0;
   private stalls = 0;
   private recoveries = 0;
@@ -150,6 +152,14 @@ export class PersistenceDiagnostics {
       this.stage = stage;
     };
     const operationId = this.context.getStore();
+    // Flushing every checkpoint doubled the time of a save. Inside an operation, ordinary write
+    // progress is appended at once, which survives an application crash, and the operation's
+    // final record flushes it. Failures and the start of a removal are always flushed.
+    const deferFlush =
+      operationId !== undefined &&
+      event.category === 'filesystem' &&
+      (event.phase === 'complete' ||
+        (event.phase === 'begin' && (event.action === 'write' || event.action === 'copy')));
     const line =
       JSON.stringify({
         schema: 1,
@@ -183,6 +193,7 @@ export class PersistenceDiagnostics {
       }) + '\n';
     this.pending++;
     let stored = false;
+    let timedOut = false;
     const work = this.queue
       .then(async () => {
         setStage('directory');
@@ -202,6 +213,8 @@ export class PersistenceDiagnostics {
         });
         if ((stat?.size ?? 0) + Buffer.byteLength(line) > MAX_BYTES) {
           setStage('rotate');
+          // Flush first: a failure here must not cost the previous log as well.
+          if (stat && this.unflushed) await this.flushLog(current);
           await assertNoLinks(previous);
           await fs.unlink(previous).catch((error: NodeJS.ErrnoException) => {
             if (error.code !== 'ENOENT') throw error;
@@ -213,8 +226,14 @@ export class PersistenceDiagnostics {
         try {
           setStage('write');
           await handle.writeFile(line, 'utf8');
-          setStage('sync');
-          await handle.sync();
+          // Later records are dropped while a write is stalled, including the one that would
+          // have flushed this checkpoint.
+          if (deferFlush && !timedOut) this.unflushed = true;
+          else {
+            setStage('sync');
+            await handle.sync();
+            this.unflushed = false;
+          }
           stored = true;
         } catch (error) {
           failureStage = writeStage;
@@ -257,6 +276,7 @@ export class PersistenceDiagnostics {
         }),
       ]);
       if (!stored && !this.storageFailed) {
+        timedOut = true;
         this.stalledWrite = writeToken;
         this.stalls = Math.min(Number.MAX_SAFE_INTEGER, this.stalls + 1);
         this.lastFailure = { reason: 'timeout', stage: writeStage };
@@ -264,6 +284,16 @@ export class PersistenceDiagnostics {
       return stored;
     } finally {
       clearTimeout(timeout);
+    }
+  }
+
+  private async flushLog(file: string): Promise<void> {
+    const handle = await fs.open(file, 'a', 0o600);
+    try {
+      await handle.sync();
+      this.unflushed = false;
+    } finally {
+      await handle.close();
     }
   }
 

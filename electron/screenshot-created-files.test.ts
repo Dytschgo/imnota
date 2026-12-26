@@ -12,7 +12,8 @@ import { atomicWrite } from './files.js';
 import { registerScreenshotIpc } from './ipc-screenshots.js';
 import type { IpcRouter } from './ipc-router.js';
 import type { IpcHost } from './main.js';
-import { importScreenshot } from './screenshot-import.js';
+import { importScreenshot, type ScreenshotImportHost } from './screenshot-import.js';
+import { importTransactions } from '../src/test/import-transactions.js';
 
 vi.mock('electron', () => ({
   app: {},
@@ -70,7 +71,8 @@ async function fixture() {
       JSON.parse(await fs.readFile(path.join(projectPath, 'project.json'), 'utf8')),
     uniqueStoredName: async () => 'new.png',
     nextScreenshotPosition: () => 1,
-  } satisfies Pick<IpcHost, 'atomicWrite' | 'readProject' | 'uniqueStoredName' | 'nextScreenshotPosition'>;
+    ...importTransactions(),
+  } satisfies ScreenshotImportHost & Pick<IpcHost, 'atomicWrite' | 'readProject'>;
   const expectUnchanged = async () => {
     for (const folder of ['screenshots', 'annotations', 'descriptions']) {
       const suffix = folder === 'annotations' ? '.json' : folder === 'descriptions' ? '.md' : '';

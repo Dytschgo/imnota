@@ -67,7 +67,9 @@ export function quoteTerminalPath(filePath: string, style: TerminalPathStyle): s
 export function terminalHandoffSummary(markdown: string, hasImage = true): string[] {
   const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
   const title = lines.find((line) => /^# /.test(line))?.slice(2) ?? 'Imnota bundle';
-  const position = lines.find((line) => /^Bundle \d+ of \d+$/.test(line.trim()))?.trim();
+  // Only split bundles have a position. User Markdown may contain a matching line.
+  const header = lines[2]?.trim();
+  const position = header && /^Bundle \d+ of \d+$/.test(header) ? header : undefined;
   const pictures = lines
     .filter((line) => /^## (Picture|Drawing) \d+ — /.test(line))
     .map((line) => line.slice(line.indexOf(' — ') + 3).trim());

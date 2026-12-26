@@ -3,7 +3,7 @@ import { nativeClipboard, platformClipboardHtml } from './native-clipboard.js';
 import { readWindowsClipboardFilesForSmoke } from './smoke-clipboard.js';
 import { exerciseDotNetBitmapClipboardSmoke, exerciseOleClipboardSmoke } from './ole-clipboard-smoke.js';
 import { exerciseChromiumClipboardSmoke } from './chromium-clipboard-smoke.js';
-import { waitForStableCanvasSample } from './stable-canvas.js';
+import { sampleCanvasGeometry, waitForStableCanvasSample, type CanvasGeometry } from './stable-canvas.js';
 import { withRestoredCanvasSmokeState } from './canvas-basics-smoke-state.js';
 import { onboardingHandoffRoot } from './onboarding-handoff.js';
 import { constants as fsConstants } from 'node:fs';
@@ -123,11 +123,6 @@ interface FixtureSource {
   path: string;
   width: number;
   height: number;
-}
-
-interface CanvasGeometry {
-  stage: { x: number; y: number; width: number; height: number };
-  image: { x: number; y: number; width: number; height: number; scale: number };
 }
 
 interface PromptCardState {
@@ -877,38 +872,6 @@ async function exerciseThumbnailMemoryFixtures(
       memoryProfile: measured.memoryProfile,
     });
   }
-}
-
-async function sampleCanvasGeometry(
-  driver: NativeUiDriver,
-  expectedScreenshot?: { id: string; width: number; height: number },
-): Promise<CanvasGeometry | null> {
-  const expectedSelector = expectedScreenshot
-    ? `.shot-item.active [data-testid="screenshot-${expectedScreenshot.id}"]`
-    : null;
-  return driver.evaluate<CanvasGeometry | null>(`(() => {
-    const wrap = document.querySelector('[data-testid="annotation-canvas"], .canvas-wrap');
-    const stage = document.querySelector('.konvajs-content');
-    if (!wrap || !stage) return null;
-    const expectedSelector = ${JSON.stringify(expectedSelector)};
-    if (expectedSelector && !document.querySelector(expectedSelector)) return null;
-    const bounds = stage.getBoundingClientRect();
-    const scale = Number(wrap.dataset.imageScale);
-    const x = bounds.x + Number(wrap.dataset.imageX) + Number(wrap.dataset.sourceX ?? 0) * scale;
-    const y = bounds.y + Number(wrap.dataset.imageY) + Number(wrap.dataset.sourceY ?? 0) * scale;
-    const meta = document.querySelector('.canvas-meta > span:first-child')?.textContent ?? '';
-    const dimensions = meta.match(/(\\d+)\\s*[×x]\\s*(\\d+)/);
-    if (!dimensions || !Number.isFinite(scale) || scale <= 0 || bounds.width <= 0 || bounds.height <= 0)
-      return null;
-    const expectedWidth = ${expectedScreenshot?.width ?? 'null'};
-    const expectedHeight = ${expectedScreenshot?.height ?? 'null'};
-    if (expectedWidth !== null && (Number(dimensions[1]) !== expectedWidth || Number(dimensions[2]) !== expectedHeight))
-      return null;
-    return {
-      stage: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
-      image: { x, y, width: Number(wrap.dataset.sourceWidth ?? dimensions[1]) * scale, height: Number(wrap.dataset.sourceHeight ?? dimensions[2]) * scale, scale }
-    };
-  })()`);
 }
 
 async function canvasGeometry(driver: NativeUiDriver): Promise<CanvasGeometry> {
@@ -2650,7 +2613,12 @@ async function exercisePromptWorkflow(
   const image = await nativeClipboard.readImage();
   if (
     options.expectedExcludedPicture !== undefined &&
-    !text.includes(`Picture ${options.expectedExcludedPicture} was intentionally excluded`)
+    !text
+      .split(/\r?\n/)
+      .find((line) => line.startsWith('Excluded: '))
+      ?.slice('Excluded: '.length)
+      .split(', ')
+      .includes(`Picture ${options.expectedExcludedPicture}`)
   )
     throw new Error('Prompt Markdown lost the eye-row exclusion or pre-filter Picture number.');
   const canvasDimensions = cards[copiedIndex].text.match(/Canvas\s+(\d+)\s*[×x]\s*(\d+)/i);

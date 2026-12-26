@@ -402,6 +402,131 @@ describe('local persistence diagnostics', () => {
     expect(trace.health().lastFailure?.errorCode).toBe('EIO');
   });
 
+  /** Record how many log lines each physical flush covers. */
+  function observeFlushes() {
+    const flushed: string[] = [];
+    const open = fs.open.bind(fs);
+    vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
+      const handle = await open(...args);
+      const sync = handle.sync.bind(handle);
+      vi.spyOn(handle, 'sync').mockImplementation(async () => {
+        await sync();
+        flushed.push(await fs.readFile(String(args[0]), 'utf8'));
+      });
+      return handle;
+    });
+    return flushed;
+  }
+  const phases = (source: string) =>
+    source
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { category: string; action: string; phase: string })
+      .map(({ category, action, phase }) => `${category}:${action}:${phase}`);
+
+  it('flushes write checkpoints once, with the final record of their operation', async () => {
+    const { directory, trace } = await fixture();
+    const flushed = observeFlushes();
+    let duringSave = '';
+    await trace.run('projects:save', async () => {
+      for (const name of ['a', 'b', 'c'])
+        await trace.filesystem('write', path.join(directory, name), async () => undefined);
+      // Appended at once: an application crash here still leaves every checkpoint in the log.
+      duringSave = await fs.readFile(await currentLog(directory), 'utf8');
+    });
+    expect(phases(duringSave)).toHaveLength(7);
+    expect(flushed).toHaveLength(2);
+    expect(phases(flushed[0])).toEqual(['operation:projects:save:begin']);
+    expect(phases(flushed[1])).toHaveLength(8);
+    expect(phases(flushed[1]).at(-1)).toBe('operation:projects:save:complete');
+  });
+
+  it('flushes failures and the start of every removal immediately', async () => {
+    const { directory, trace } = await fixture();
+    const flushed = observeFlushes();
+    await trace.run('projects:save', async () => {
+      for (const action of ['trash', 'unlink', 'remove-directory'] as const)
+        await trace.filesystem(action, path.join(directory, action), async () => {
+          expect(phases(flushed.at(-1)!).at(-1)).toBe(`filesystem:${action}:begin`);
+        });
+      await trace
+        .filesystem('write', path.join(directory, 'failed'), async () => {
+          throw new Error('write failed');
+        })
+        .catch(() => undefined);
+      expect(phases(flushed.at(-1)!).at(-1)).toBe('filesystem:write:failed');
+    });
+  });
+
+  it('flushes a checkpoint recorded outside an operation, which has no final record', async () => {
+    const { directory, trace } = await fixture();
+    const flushed = observeFlushes();
+    await trace.filesystem('write', path.join(directory, 'a'), async () => undefined);
+    expect(flushed).toHaveLength(2);
+  });
+
+  it('flushes deferred checkpoints before their log is rotated away', async () => {
+    const { directory, trace } = await fixture();
+    const flushed = observeFlushes();
+    await trace.run('projects:save', async () => {
+      await trace.filesystem('write', path.join(directory, 'a'), async () => undefined);
+      const log = await currentLog(directory);
+      await fs.appendFile(log, 'x'.repeat(1_048_576 - (await fs.stat(log)).size));
+      const before = flushed.length;
+      await trace.filesystem('write', path.join(directory, 'b'), async () => undefined);
+      expect(flushed).toHaveLength(before + 1);
+      expect(flushed.at(-1)).toHaveLength(1_048_576);
+    });
+  });
+
+  it('keeps the previous log when the current one cannot be flushed for rotation', async () => {
+    const { directory, trace } = await fixture();
+    await trace.run('projects:save', async () => {
+      const log = await currentLog(directory);
+      const previous = log.replace('.jsonl', '.previous.jsonl');
+      await fs.writeFile(previous, 'earlier evidence');
+      await trace.filesystem('write', path.join(directory, 'a'), async () => undefined);
+      await fs.appendFile(log, 'x'.repeat(1_048_576 - (await fs.stat(log)).size));
+      const open = fs.open.bind(fs);
+      vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
+        const handle = await open(...args);
+        vi.spyOn(handle, 'sync').mockRejectedValue(Object.assign(new Error('flush'), { code: 'EIO' }));
+        return handle;
+      });
+      await trace.filesystem('write', path.join(directory, 'b'), async () => undefined);
+      expect(trace.health()).toMatchObject({ state: 'failed', lastFailure: { stage: 'rotate' } });
+      expect(await fs.readFile(previous, 'utf8')).toBe('earlier evidence');
+    });
+  });
+
+  it('flushes a stalled checkpoint itself, because the final record of its operation was dropped', async () => {
+    const { directory, trace } = await fixture();
+    const flushed = observeFlushes();
+    const openDirectory = trace.openDirectory.bind(trace);
+    let release!: () => void;
+    const stalled = new Promise<void>((resolve) => (release = resolve));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await trace.run('projects:save', async () => {
+        vi.spyOn(trace, 'openDirectory').mockImplementationOnce(async () => {
+          await stalled;
+          return openDirectory();
+        });
+        const write = trace.filesystem('write', path.join(directory, 'a'), async () => undefined);
+        await vi.advanceTimersByTimeAsync(1500);
+        await write;
+      });
+      expect(trace.health()).toMatchObject({ state: 'stalled', dropped: 2 });
+      // Clearing the shared stall marker must not make the checkpoint wait for a lost record.
+      trace.retryStorage();
+    } finally {
+      release();
+      vi.useRealTimers();
+    }
+    await vi.waitFor(() => expect(trace.health()).toMatchObject({ state: 'ready', pending: 0 }));
+    expect(phases(flushed.at(-1)!).at(-1)).toBe('filesystem:write:begin');
+  });
+
   it('stops waiting on stalled diagnostics without changing save results', async () => {
     const { trace } = await fixture();
     vi.useFakeTimers();

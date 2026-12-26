@@ -18,6 +18,8 @@ if (
 // Use IMNOTA_FULL_PLATFORM_TESTS=1 when investigating a broad platform regression.
 export default mergeConfig(base, {
   test: {
+    // The default macOS suite skips physical flushes (src/test/setup.ts). This one never does.
+    env: { IMNOTA_REAL_FLUSH: '1' },
     exclude: process.env.IMNOTA_FULL_PLATFORM_TESTS === '1' ? [] : policy.linuxQualityOnly,
   },
 });

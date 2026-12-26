@@ -589,13 +589,14 @@ describe('prompt export names', () => {
   });
 
   it('budgets duplicated set and file names against the actual exports path', () => {
-    const exportsDirectory = path.resolve('C:/workspace/project/collections/001/exports');
+    const exportsDirectory = path.resolve('/workspace/project/collections/001/exports');
     const bounded = budgetPromptCollectionName(exportsDirectory, 'A'.repeat(120), '260907-184205', 150);
+    expect(bounded).toMatch(/^A+$/);
     const setName = `${bounded} - 260907-184205`;
     expect(path.join(exportsDirectory, setName, `${setName} - overview.md`).length).toBeLessThanOrEqual(150);
     expect(() =>
       budgetPromptCollectionName(
-        path.resolve(`C:/${'nested/'.repeat(40)}exports`),
+        path.resolve(`/${'nested/'.repeat(40)}exports`),
         'Collection',
         '260907-184205',
         120,
