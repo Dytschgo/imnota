@@ -2,7 +2,8 @@
   position: relative;
   flex: 1 1 360px;
   align-content: center;
-  gap: 4px;
+  /* Tight spacing keeps as many tools visible as before the color targets grew. */
+  gap: 2px;
   max-width: 100%;
 }
 
@@ -12,8 +13,9 @@
   flex-wrap: nowrap;
 }
 
-.annotation-toolbar > .toolbar-divider {
+.annotation-toolbar .toolbar-divider {
   flex: none;
+  margin: 0;
 }
 
 .annotation-toolbar .icon-button {
