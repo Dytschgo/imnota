@@ -49,7 +49,7 @@ export function mountOwnerConsole(root = document) {
   }
 
   function setBusy(busy, label, generation) {
-    if (generation !== undefined && !isCurrent(generation)) return;
+    if (!isCurrent(generation)) return;
     dashboard.setAttribute('aria-busy', String(busy));
     refreshButton.disabled = busy;
     loadMore.disabled = busy;
@@ -324,18 +324,16 @@ export function mountOwnerConsole(root = document) {
     row.append(
       rowCell(open),
       rowCell(badge(share.status, share.expiresSoon)),
-      rowCell(root.createTextNode(date(share.createdAt)), 'numeric-cell'),
-      rowCell(root.createTextNode(date(share.expiresAt)), 'numeric-cell'),
-      rowCell(root.createTextNode(bytes(share.storedBytes)), 'numeric-cell'),
-      rowCell(root.createTextNode(number(share.artifactCount)), 'numeric-cell'),
+      rowCell(date(share.createdAt), 'numeric-cell'),
+      rowCell(date(share.expiresAt), 'numeric-cell'),
+      rowCell(bytes(share.storedBytes), 'numeric-cell'),
+      rowCell(number(share.artifactCount), 'numeric-cell'),
       rowCell(
-        root.createTextNode(
-          number(
-            share.usage.pageViews +
-              share.usage.markdownRequests +
-              share.usage.pngRequests +
-              share.usage.zipRequests,
-          ),
+        number(
+          share.usage.pageViews +
+            share.usage.markdownRequests +
+            share.usage.pngRequests +
+            share.usage.zipRequests,
         ),
         'numeric-cell',
       ),
@@ -398,40 +396,14 @@ export function mountOwnerConsole(root = document) {
     detailDialog.showModal();
   }
 
-  function closeDetail() {
-    closeDialog(detailDialog);
-  }
-
-  async function loadOverviewPanel(generation) {
+  async function loadPanel(generation, path, render, onError) {
     try {
-      const overview = await api('/api/owner/overview');
-      if (isCurrent(generation)) renderOverview(overview);
+      const body = await api(path);
+      if (isCurrent(generation)) render(body);
     } catch (error) {
       if (!isCurrent(generation)) return;
       if (error.status === 401) return showLogin('Your owner session expired. Sign in again to continue.');
-      renderOverviewUnavailable(error.message);
-    }
-  }
-
-  async function loadSharesPanel(generation) {
-    try {
-      const body = await api(`/api/owner/shares?status=${encodeURIComponent(activeFilter)}&limit=50`);
-      if (isCurrent(generation)) renderShares(body, false);
-    } catch (error) {
-      if (!isCurrent(generation)) return;
-      if (error.status === 401) return showLogin('Your owner session expired. Sign in again to continue.');
-      dashboardError.textContent = `Shares could not be refreshed: ${error.message}`;
-    }
-  }
-
-  async function loadPairingsPanel(generation) {
-    try {
-      const body = await api('/api/owner/pairings');
-      if (isCurrent(generation)) renderPairings(body);
-    } catch (error) {
-      if (!isCurrent(generation)) return;
-      if (error.status === 401) return showLogin('Your owner session expired. Sign in again to continue.');
-      dashboardError.textContent = `Pairing records could not be refreshed: ${error.message}`;
+      onError(error.message);
     }
   }
 
@@ -441,12 +413,25 @@ export function mountOwnerConsole(root = document) {
     dashboardError.textContent = '';
     setBusy(true, 'Refreshing metadata…', generation);
     try {
-      const loads = [loadOverviewPanel(generation)];
+      const loads = [loadPanel(generation, '/api/owner/overview', renderOverview, renderOverviewUnavailable)];
       if (includeLists || !root.querySelector('[data-view="shares"]').hidden) {
-        loads.push(loadSharesPanel(generation));
+        loads.push(
+          loadPanel(
+            generation,
+            `/api/owner/shares?status=${encodeURIComponent(activeFilter)}&limit=50`,
+            (body) => renderShares(body, false),
+            (message) => {
+              dashboardError.textContent = `Shares could not be refreshed: ${message}`;
+            },
+          ),
+        );
       }
       if (includeLists || !root.querySelector('[data-view="pairing"]').hidden) {
-        loads.push(loadPairingsPanel(generation));
+        loads.push(
+          loadPanel(generation, '/api/owner/pairings', renderPairings, (message) => {
+            dashboardError.textContent = `Pairing records could not be refreshed: ${message}`;
+          }),
+        );
       }
       await Promise.all(loads);
     } finally {
@@ -470,11 +455,11 @@ export function mountOwnerConsole(root = document) {
   function renderPairing(pairing) {
     const row = root.createElement('tr');
     row.append(
-      rowCell(root.createTextNode(pairing.reference)),
+      rowCell(pairing.reference),
       rowCell(badge(pairing.status)),
-      rowCell(root.createTextNode(date(pairing.createdAt)), 'numeric-cell'),
-      rowCell(root.createTextNode(date(pairing.expiresAt)), 'numeric-cell'),
-      rowCell(root.createTextNode(pairing.usedAt ? date(pairing.usedAt) : 'Not consumed'), 'numeric-cell'),
+      rowCell(date(pairing.createdAt), 'numeric-cell'),
+      rowCell(date(pairing.expiresAt), 'numeric-cell'),
+      rowCell(pairing.usedAt ? date(pairing.usedAt) : 'Not consumed', 'numeric-cell'),
     );
     return row;
   }
@@ -524,9 +509,7 @@ export function mountOwnerConsole(root = document) {
   function activateView(view) {
     if (signingOut) return;
     for (const element of root.querySelectorAll('[data-view]')) {
-      const selected = element.dataset.view === view;
-      element.hidden = !selected;
-      element.classList.toggle('is-active', selected);
+      element.hidden = element.dataset.view !== view;
     }
     for (const trigger of root.querySelectorAll('[data-view-trigger]')) {
       const selected = trigger.dataset.viewTrigger === view;
@@ -602,7 +585,7 @@ export function mountOwnerConsole(root = document) {
     });
   }
   loadMore.addEventListener('click', () => void loadMoreShares());
-  root.querySelector('[data-close-detail]').addEventListener('click', closeDetail);
+  root.querySelector('[data-close-detail]').addEventListener('click', () => closeDialog(detailDialog));
   detailDialog.addEventListener('close', () => returnFocus?.focus());
   revokeForm.addEventListener('submit', async (event) => {
     if (revocationPending) {
@@ -642,7 +625,7 @@ export function mountOwnerConsole(root = document) {
   });
 
   void establishSession();
-  return { showLogin, refresh };
+  return { showLogin };
 }
 
 mountOwnerConsole();

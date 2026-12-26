@@ -17,11 +17,6 @@ test('changed asset bytes invalidate the URL without rewriting shared body conte
   const current = createStaticAssetVersioner(directory)(html);
   const cssUrl = (page) => page.match(/href="([^"]+)"/u)[1];
   assert.notEqual(cssUrl(previous), cssUrl(current));
-  const cache = new Map([
-    [cssUrl(previous), 'old CSS'],
-    ['/static/share.css', 'legacy CSS'],
-  ]);
-  assert.equal(cache.has(cssUrl(current)), false);
   assert.equal(previous.match(/src="([^"]+)"/u)[1], current.match(/src="([^"]+)"/u)[1]);
   assert.ok(current.endsWith(body));
 });

@@ -120,14 +120,6 @@ input:focus-visible {
   width: 22px;
   height: 22px;
 }
-.wordmark .wordmark-name,
-.rail-brand .wordmark-name {
-  color: var(--ink);
-  font-size: inherit;
-  font-weight: inherit;
-  letter-spacing: inherit;
-  text-transform: none;
-}
 .wordmark span:not(.wordmark-name),
 .rail-brand span:not(.wordmark-name) {
   color: var(--ink-muted);
@@ -193,7 +185,6 @@ form > button:hover {
 }
 .rail-brand {
   padding: 0 10px;
-  color: var(--ink);
   text-decoration: none;
 }
 .console-nav {
@@ -388,8 +379,7 @@ form > button:hover {
   border-bottom: 0;
   padding-bottom: 0;
 }
-.readout-label,
-.readout-note {
+.readout-label {
   color: var(--ink-secondary);
   font-size: 13px;
 }
@@ -812,14 +802,5 @@ dialog::backdrop {
   }
   .storage-list {
     grid-template-columns: 1fr;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    scroll-behavior: auto !important;
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
   }
 }

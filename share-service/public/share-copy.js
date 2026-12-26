@@ -52,12 +52,11 @@ function contentType(response) {
 
 function declaredLength(response, maximumBytes) {
   const header = response.headers.get('content-length');
-  if (!header) return undefined;
+  if (!header) return;
   if (!/^\d+$/u.test(header)) throw new Error('The artifact has an invalid length.');
   const length = Number(header);
   if (!Number.isSafeInteger(length) || length > maximumBytes)
     throw new Error('The artifact is too large to copy.');
-  return length;
 }
 
 async function boundedChunks(response, maximumBytes) {
@@ -184,17 +183,9 @@ export function writeShareClipboard({ markdownPath, pngPath, clipboard, Clipboar
   // Clipboard APIs may reject before inspecting representations. Handle those Promise rejections
   // while keeping the original rejecting Promises available to ClipboardItem.
   for (const representation of representations) representation.catch(() => scope.abort());
-  let item;
-  try {
-    item = new ResolvedClipboardItem(parts);
-  } catch (error) {
-    scope.abort();
-    scope.finish();
-    throw error;
-  }
   let write;
   try {
-    write = resolvedClipboard.write([item]);
+    write = resolvedClipboard.write([new ResolvedClipboardItem(parts)]);
   } catch (error) {
     scope.abort();
     scope.finish();

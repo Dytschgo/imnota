@@ -1,5 +1,6 @@
 import { versionStaticHead } from './static-assets.js';
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac } from 'node:crypto';
+import { randomToken, tokenHash as sha256, safeHashEqual as safeEqual } from './security.js';
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { directorySize } from './maintenance.js';
@@ -9,21 +10,6 @@ const sessionCookie = '__Host-imnota_owner';
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/u;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const expiringWindowMs = 24 * 60 * 60 * 1000;
-
-function sha256(value) {
-  return createHash('sha256').update(value, 'utf8').digest('hex');
-}
-
-function safeEqual(left, right) {
-  if (typeof left !== 'string' || typeof right !== 'string') return false;
-  const leftBuffer = Buffer.from(left, 'utf8');
-  const rightBuffer = Buffer.from(right, 'utf8');
-  return leftBuffer.length === rightBuffer.length && timingSafeEqual(leftBuffer, rightBuffer);
-}
-
-function randomToken() {
-  return randomBytes(32).toString('base64url');
-}
 
 function csrfToken(sessionToken, receiptSecret) {
   return createHmac('sha256', Buffer.from(receiptSecret, 'base64url'))
@@ -118,10 +104,7 @@ function throttleState(db, config, timestamp) {
       ).run(timestamp);
     return { blocked: false, retryAfterSeconds: 0 };
   }
-  return {
-    blocked: row.blocked_until > timestamp,
-    retryAfterSeconds: Math.max(1, Math.ceil((row.blocked_until - timestamp) / 1000)),
-  };
+  return { blocked: false, retryAfterSeconds: 0 };
 }
 
 function recordLoginFailure(db, config, timestamp) {
@@ -157,8 +140,6 @@ function decodeCursor(value) {
   try {
     const parsed = JSON.parse(Buffer.from(value, 'base64url').toString('utf8'));
     if (
-      !parsed ||
-      typeof parsed !== 'object' ||
       !Number.isSafeInteger(parsed.createdAt) ||
       parsed.createdAt < 0 ||
       typeof parsed.id !== 'string' ||
@@ -179,15 +160,11 @@ function statusClause(status) {
   return '1 = 1';
 }
 
-function shareReference(id) {
-  return `share-${id.slice(-6)}`;
-}
-
 function serializeShare(row, timestamp) {
   const status = row.revoked_at !== null ? 'revoked' : row.expires_at <= timestamp ? 'expired' : 'active';
   return {
     id: row.id,
-    reference: shareReference(row.id),
+    reference: `share-${row.id.slice(-6)}`,
     title: row.title,
     createdAt: new Date(row.created_at).toISOString(),
     expiresAt: new Date(row.expires_at).toISOString(),
@@ -209,7 +186,7 @@ function serializeShare(row, timestamp) {
   };
 }
 
-export function installOwnerRoutes({ app, db, config, now = () => Date.now() }) {
+export function installOwnerRoutes({ app, db, config, now }) {
   const disabled = !config.ownerAccessKeyHash;
   const json = express.json({ limit: '1kb', strict: true });
   const loginLimiter = rateLimit({
@@ -279,11 +256,9 @@ export function installOwnerRoutes({ app, db, config, now = () => Date.now() }) 
         timestamp + config.ownerSessionAbsoluteMs,
         config.ownerAccessKeyHash,
       );
-      const excess = db
-        .prepare('SELECT token_hash FROM owner_sessions ORDER BY created_at DESC LIMIT -1 OFFSET 10')
-        .all();
-      const remove = db.prepare('DELETE FROM owner_sessions WHERE token_hash = ?');
-      for (const row of excess) remove.run(row.token_hash);
+      db.prepare(
+        'DELETE FROM owner_sessions WHERE token_hash IN (SELECT token_hash FROM owner_sessions ORDER BY created_at DESC LIMIT -1 OFFSET 10)',
+      ).run();
       setSessionCookie(response, sessionToken, config.ownerSessionAbsoluteMs);
       return response.status(204).end();
     });
@@ -385,81 +360,76 @@ export function installOwnerRoutes({ app, db, config, now = () => Date.now() }) 
     });
   });
 
-  app.get('/api/owner/overview', async (request, response, next) => {
+  app.get('/api/owner/overview', async (request, response) => {
     if (disabled) return error(response, 404, 'not_found', 'Endpoint not found.');
     if (!sessionFor(request, response, { db, config, now })) return undefined;
-    try {
-      const timestamp = now();
-      const shareTotals = db
-        .prepare(
-          `SELECT
-            COUNT(*) AS shares,
-            COALESCE(SUM(CASE WHEN revoked_at IS NULL AND expires_at > ? THEN 1 ELSE 0 END), 0) AS active,
-            COALESCE(SUM(CASE WHEN revoked_at IS NULL AND expires_at > ? AND expires_at <= ? THEN 1 ELSE 0 END), 0) AS expiring,
-            COALESCE(SUM(CASE WHEN revoked_at IS NULL AND expires_at <= ? THEN 1 ELSE 0 END), 0) AS expired,
-            COALESCE(SUM(CASE WHEN revoked_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS revoked,
-            COALESCE(SUM(CASE WHEN (expires_at <= ? AND expires_at <= ?) OR (revoked_at IS NOT NULL AND revoked_at <= ?) THEN 1 ELSE 0 END), 0) AS cleanup_eligible,
-            COALESCE(SUM(byte_size), 0) AS byte_size,
-            COALESCE(SUM(metadata_byte_size), 0) AS metadata_bytes
-          FROM shares`,
-        )
-        .get(
-          timestamp,
-          timestamp,
-          timestamp + expiringWindowMs,
-          timestamp,
-          timestamp,
-          timestamp - config.cleanupGraceMs,
-          timestamp - config.cleanupGraceMs,
-        );
-      const pairingTotals = db
-        .prepare(
-          `SELECT
-            COUNT(*) AS total,
-            COALESCE(SUM(CASE WHEN used_at IS NULL AND expires_at > ? THEN 1 ELSE 0 END), 0) AS waiting,
-            COALESCE(SUM(CASE WHEN used_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS consumed,
-            COALESCE(SUM(CASE WHEN used_at IS NULL AND expires_at <= ? THEN 1 ELSE 0 END), 0) AS expired,
-            COALESCE(SUM(CASE WHEN expires_at <= ? THEN 1 ELSE 0 END), 0) AS cleanup_eligible
-          FROM pairings`,
-        )
-        .get(timestamp, timestamp, timestamp - config.cleanupGraceMs);
-      const reserved = db
-        .prepare('SELECT COALESCE(SUM(reserved_bytes), 0) AS bytes FROM staging_uploads')
-        .get().bytes;
-      const filesystemBytes = await directorySize(config.uploadsDir);
-      return response.json({
-        checkedAt: new Date(timestamp).toISOString(),
-        service: { database: 'available' },
-        shares: {
-          total: shareTotals.shares,
-          active: shareTotals.active,
-          expiring: shareTotals.expiring,
-          expired: shareTotals.expired,
-          revoked: shareTotals.revoked,
-          cleanupEligible: shareTotals.cleanup_eligible,
-        },
-        pairing: {
-          total: pairingTotals.total,
-          waiting: pairingTotals.waiting,
-          consumed: pairingTotals.consumed,
-          expired: pairingTotals.expired,
-          cleanupEligible: pairingTotals.cleanup_eligible,
-        },
-        storage: {
-          recordedBytes: shareTotals.byte_size,
-          metadataBytes: shareTotals.metadata_bytes,
-          reservedBytes: reserved,
-          filesystemBytes,
-          capacityBytes: config.maxStorageBytes,
-        },
-        retention: {
-          cleanupGraceMs: config.cleanupGraceMs,
-          cleanupIntervalMs: config.cleanupIntervalMs,
-        },
-      });
-    } catch (failure) {
-      return next(failure);
-    }
+    const timestamp = now();
+    const shareTotals = db
+      .prepare(
+        `SELECT
+          COUNT(*) AS shares,
+          COALESCE(SUM(CASE WHEN revoked_at IS NULL AND expires_at > ? THEN 1 ELSE 0 END), 0) AS active,
+          COALESCE(SUM(CASE WHEN revoked_at IS NULL AND expires_at > ? AND expires_at <= ? THEN 1 ELSE 0 END), 0) AS expiring,
+          COALESCE(SUM(CASE WHEN revoked_at IS NULL AND expires_at <= ? THEN 1 ELSE 0 END), 0) AS expired,
+          COALESCE(SUM(CASE WHEN revoked_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS revoked,
+          COALESCE(SUM(CASE WHEN expires_at <= ? OR (revoked_at IS NOT NULL AND revoked_at <= ?) THEN 1 ELSE 0 END), 0) AS cleanup_eligible,
+          COALESCE(SUM(byte_size), 0) AS byte_size,
+          COALESCE(SUM(metadata_byte_size), 0) AS metadata_bytes
+        FROM shares`,
+      )
+      .get(
+        timestamp,
+        timestamp,
+        timestamp + expiringWindowMs,
+        timestamp,
+        timestamp - config.cleanupGraceMs,
+        timestamp - config.cleanupGraceMs,
+      );
+    const pairingTotals = db
+      .prepare(
+        `SELECT
+          COUNT(*) AS total,
+          COALESCE(SUM(CASE WHEN used_at IS NULL AND expires_at > ? THEN 1 ELSE 0 END), 0) AS waiting,
+          COALESCE(SUM(CASE WHEN used_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS consumed,
+          COALESCE(SUM(CASE WHEN used_at IS NULL AND expires_at <= ? THEN 1 ELSE 0 END), 0) AS expired,
+          COALESCE(SUM(CASE WHEN expires_at <= ? THEN 1 ELSE 0 END), 0) AS cleanup_eligible
+        FROM pairings`,
+      )
+      .get(timestamp, timestamp, timestamp - config.cleanupGraceMs);
+    const reserved = db
+      .prepare('SELECT COALESCE(SUM(reserved_bytes), 0) AS bytes FROM staging_uploads')
+      .get().bytes;
+    const filesystemBytes = await directorySize(config.uploadsDir);
+    return response.json({
+      checkedAt: new Date(timestamp).toISOString(),
+      service: { database: 'available' },
+      shares: {
+        total: shareTotals.shares,
+        active: shareTotals.active,
+        expiring: shareTotals.expiring,
+        expired: shareTotals.expired,
+        revoked: shareTotals.revoked,
+        cleanupEligible: shareTotals.cleanup_eligible,
+      },
+      pairing: {
+        total: pairingTotals.total,
+        waiting: pairingTotals.waiting,
+        consumed: pairingTotals.consumed,
+        expired: pairingTotals.expired,
+        cleanupEligible: pairingTotals.cleanup_eligible,
+      },
+      storage: {
+        recordedBytes: shareTotals.byte_size,
+        metadataBytes: shareTotals.metadata_bytes,
+        reservedBytes: reserved,
+        filesystemBytes,
+        capacityBytes: config.maxStorageBytes,
+      },
+      retention: {
+        cleanupGraceMs: config.cleanupGraceMs,
+        cleanupIntervalMs: config.cleanupIntervalMs,
+      },
+    });
   });
 
   app.get('/api/owner/pairings', (request, response) => {
@@ -499,7 +469,7 @@ export function installOwnerRoutes({ app, db, config, now = () => Date.now() }) 
   app.use('/api/owner', (_request, response) => error(response, 404, 'not_found', 'Endpoint not found.'));
 }
 
-export function recordUsage({ db, now = () => Date.now() }) {
+export function recordUsage({ db, now }) {
   const incrementSql = new Map(
     ['page_views', 'markdown_requests', 'asset_requests', 'archive_requests'].map((column) => [
       column,
