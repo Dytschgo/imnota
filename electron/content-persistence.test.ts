@@ -21,7 +21,13 @@ import { recoverContentTrashTransactions } from './content-trash.js';
 import { BackupService } from './backup-service.js';
 import { DEFAULT_BACKUP_PREFERENCES } from '../src/shared/backups.js';
 import { atomicWrite } from './files.js';
-import { recoverScreenshotTransactions, replayScreenshotTransaction } from './screenshot-transactions.js';
+import {
+  commitScreenshotTransaction,
+  recoverScreenshotTransactions,
+  replayScreenshotTransaction,
+  screenshotTransactionBaseline,
+  stageScreenshotTransaction,
+} from './screenshot-transactions.js';
 
 const temporary: string[] = [];
 const changedDrawingImage = {
@@ -1187,6 +1193,54 @@ describe('a drawing save that stopped partway', () => {
     await expect(f.load()).resolves.toMatchObject({ source: f.before.source.toString('utf8') });
     expect(await journalContents(f.projectPath)).toContain(changedDrawingSource);
     await expect(recoverScreenshotTransactions(f.projectPath)).resolves.toEqual([]);
+  });
+
+  it.each(['first', 'last'])('undoes two stopped saves in turn when the older sorts %s', async (position) => {
+    const f = await stoppedDrawingSave(1);
+    const root = path.join(f.projectPath, '.imnota-transactions');
+    const [older] = await fs.readdir(root);
+    const project = JSON.parse(await fs.readFile(f.metadata, 'utf8'));
+    project.contentItems[0].updatedAt = '2026-09-09T00:00:00.000Z';
+    const write = async (target: string, after: string) => ({
+      relativePath: path.relative(f.projectPath, target).split(path.sep).join('/'),
+      after: Buffer.from(after),
+      expectedBefore: screenshotTransactionBaseline(await fs.readFile(target)),
+    });
+    const { token: newer } = await stageScreenshotTransaction(f.projectPath, {
+      kind: 'content-save',
+      writes: [
+        await write(f.source, 'newer source'),
+        await write(f.image, 'newer image'),
+        await write(f.metadata, JSON.stringify(project)),
+      ],
+    });
+    let stopped = false;
+    await expect(
+      commitScreenshotTransaction(f.projectPath, newer, {
+        write: async (target, bytes) => {
+          stopped ||= target === f.image;
+          if (stopped) throw new Error('process stopped');
+          await atomicWrite(target, bytes);
+        },
+        unlink: (target) => fs.unlink(target),
+        removeDirectory: async () => undefined,
+      }),
+    ).rejects.toMatchObject({ code: 'rollback-failed' });
+    // Journal names are random, so give each save a fixed place in the listing.
+    const names = ['0', 'f'].map((digit) => `txn-${digit.repeat(8)}-0000-4000-8000-000000000000`);
+    if (position === 'last') names.reverse();
+    for (const [index, token] of [older, newer].entries()) {
+      const manifestPath = path.join(root, token, 'manifest.json');
+      const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+      const createdAt = `2026-09-0${index + 1}T00:00:00.000Z`;
+      await fs.writeFile(manifestPath, JSON.stringify({ ...manifest, token: names[index], createdAt }));
+      await fs.rename(path.join(root, token), path.join(root, names[index]));
+    }
+    await f.rename();
+    const results = await recoverScreenshotTransactions(f.projectPath);
+    expect(results.map(({ status }) => status)).toEqual(['superseded', 'superseded']);
+    expect(await fs.readFile(f.source)).toEqual(f.before.source);
+    expect(await fs.readFile(f.image)).toEqual(f.before.image);
   });
 
   it('keeps a title given to the drawing and still restores a pair that fits it', async () => {
