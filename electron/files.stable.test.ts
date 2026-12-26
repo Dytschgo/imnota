@@ -1,6 +1,8 @@
 // @vitest-environment node
 import fs from 'node:fs/promises';
-import type { BigIntStats, Stats } from 'node:fs';
+import { constants, type BigIntStats, type Stats } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -48,6 +50,17 @@ function observeHandle(change?: (stat: Stats | BigIntStats, call: number) => voi
 }
 
 describe('stable regular file boundaries', () => {
+  it.skipIf(process.platform === 'win32')('rejects a real FIFO without a blocking open', async () => {
+    await fs.unlink(target);
+    await promisify(execFile)('mkfifo', [target]);
+    const open = fs.open.bind(fs);
+    vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
+      if (args[0] === target) expect(Number(args[1]) & constants.O_NONBLOCK).not.toBe(0);
+      return open(...args);
+    });
+    await expect(readStableRegularFile(target, 100)).rejects.toBeInstanceOf(FileReadLimitError);
+  });
+
   it.each(['ino', 'dev'] as const)('rejects exact %s replacement at the final boundary', async (field) => {
     const own = 9851624189743415n;
     const foreign = own + 1n;

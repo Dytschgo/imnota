@@ -138,7 +138,6 @@ async function* projectSearchDocuments(
 export class WorkspaceContentSearch {
   private workspace = '';
   private generation = 0;
-  private request = 0;
   private index?: SearchIndex;
   private scan?: Promise<void>;
   private readonly dependencies: SearchDependencies;
@@ -162,10 +161,9 @@ export class WorkspaceContentSearch {
       this.workspace = workspace;
       this.invalidate();
     }
-    const request = ++this.request;
     const generation = this.generation;
     const checkCurrent = () => {
-      if (generation !== this.generation || workspace !== this.workspace || request !== this.request)
+      if (generation !== this.generation || workspace !== this.workspace)
         throw new Error('Search changed while loading. Retry to search the current workspace.');
     };
     if (!input.query.trim()) return { results: [], warnings: [], totalMatches: 0 };

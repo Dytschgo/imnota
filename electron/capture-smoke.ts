@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { ProjectData } from '../src/shared/types.js';
 import type { CaptureDisplay, CaptureRectangle } from '../src/shared/capture.js';
+import { WINDOW_CAPTURE_UNAVAILABLE_MESSAGE } from '../src/shared/capture.js';
 import { nativeClipboard } from './native-clipboard.js';
 import {
   captureRectangleDrag,
@@ -732,16 +733,11 @@ export async function exerciseRegionCapture(
   );
   if (!defaultRegion) throw new Error('Capture overlay did not default to Region mode.');
   await overlay.click({ selector: '[data-mode="window"]' });
-  await overlay.evaluate(`new Promise((resolve, reject) => {
-    const started = Date.now();
-    const instruction = document.querySelector('.capture-instruction');
-    const check = () => {
-      if (instruction?.textContent !== 'Drag to select a region') return resolve(true);
-      if (Date.now() - started > 5000) return reject(new Error('Window mode did not receive the native window list.'));
-      requestAnimationFrame(check);
-    };
-    check();
-  })`);
+  await overlay.waitFor({
+    selector: '.capture-instruction',
+    text: WINDOW_CAPTURE_UNAVAILABLE_MESSAGE,
+    exact: true,
+  });
   await overlay.click({ selector: '[data-mode="region"]' });
   await selectRegion(overlay);
   await overlay.click({ selector: '[data-action="copy"]' });

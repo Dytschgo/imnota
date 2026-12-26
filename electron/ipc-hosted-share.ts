@@ -26,6 +26,7 @@ export function registerHostedShareIpc(router: IpcRouter, host: IpcHost): void {
       dataBase64: image.toPNG().toString('base64'),
     };
   };
+  const queuedCreates = new Map<string, Set<{ cancelled: boolean }>>();
   let planGeneration = 0;
   let prepared:
     | { id: string; sessionId: string; numbers: string; parts: Awaited<ReturnType<typeof planHostedShares>> }
@@ -79,7 +80,16 @@ export function registerHostedShareIpc(router: IpcRouter, host: IpcHost): void {
       .parse(args);
     // One upload at a time: a repeated or retried request waits for the earlier attempt
     // to settle instead of racing it against the same pending receipt.
+    const queued = { cancelled: false };
+    const requests = queuedCreates.get(input.requestId) ?? new Set();
+    requests.add(queued);
+    queuedCreates.set(input.requestId, requests);
+    const checkCancelled = () => {
+      if (queued.cancelled)
+        throw new NativeWorkflowError('session-cancelled', 'Hosted share upload cancelled.', true);
+    };
     return network(async () => {
+      checkCancelled();
       if (input.planId !== undefined || input.partIndex !== undefined) {
         if (
           !prepared ||
@@ -104,11 +114,16 @@ export function registerHostedShareIpc(router: IpcRouter, host: IpcHost): void {
           normalizePng,
         ),
       );
+      checkCancelled();
       return host.hostedShareClient!.create(input, artifacts);
+    }).finally(() => {
+      requests.delete(queued);
+      if (!requests.size) queuedCreates.delete(input.requestId);
     });
   });
   handleWorkflow('workflow:hosted-share:cancel', async (_event, ...args) => {
     const [input] = z.tuple([z.object({ requestId: z.string().uuid() }).strict()]).parse(args);
+    for (const queued of queuedCreates.get(input.requestId) ?? []) queued.cancelled = true;
     await host.hostedShareClient!.cancel(input.requestId);
   });
   handleWorkflow('workflow:hosted-share:list', async (_event, ...args) => {

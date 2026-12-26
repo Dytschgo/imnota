@@ -110,3 +110,39 @@ it('rejects duplicate grants, unreadable grants and a single oversized image bef
     })),
   ).rejects.toThrow(/10 MiB/);
 });
+
+const imageReader = {
+  read: async (_session: string, bundleNumber: number) => ({
+    bundleNumber,
+    markdown: '# Tiny',
+    markdownFilename: 'p.md',
+    pngFilename: 'p.png',
+    imageDataUrl: 'data:image/png;base64,eA==',
+  }),
+};
+it('splits tiny image payloads on aggregate pixels alone', async () => {
+  const parts = await planHostedShares(imageReader, 'session', [1, 2, 3, 4, 5], () => ({
+    width: 4000,
+    height: 4000,
+    dataBase64: 'eA==',
+  }));
+  expect(parts.map((part) => part.images.length)).toEqual([4, 1]);
+});
+it('splits small-area images on upload bytes before the JSON limit', async () => {
+  const parts = await planHostedShares(imageReader, 'session', [1, 2, 3], () => ({
+    width: 1,
+    height: 1,
+    dataBase64: Buffer.alloc(8.5 * 1024 * 1024).toString('base64'),
+  }));
+  expect(parts.map((part) => part.images.length)).toEqual([2, 1]);
+});
+it('truncates a split title at the first character that cannot fit', async () => {
+  const reader = textReader('# ' + 'x'.repeat(185) + '🙂abc');
+  const parts = await planHostedShares(
+    reader,
+    'session',
+    Array.from({ length: 21 }, (_, i) => i + 1),
+    vi.fn(),
+  );
+  expect(parts[0].title).toBe('x'.repeat(185) + ' · Part 1 of 2');
+});

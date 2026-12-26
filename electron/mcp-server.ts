@@ -634,7 +634,8 @@ export function createMcpTools(
 ): McpTool[] {
   const limits: McpBundleLimits = { ...MCP_BUNDLE_LIMITS, ...limitOverrides };
   const searchIndex = new WorkspaceContentSearch();
-  const search = context.search ?? ((input: ContentSearchRequest) => searchIndex.search(input));
+  const search =
+    context.search ?? ((input: ContentSearchRequest) => searchIndex.search({ ...input, refresh: true }));
   const workspaceOrThrow = () => {
     if (!context.enabled()) throw new Error('Local agent access is off.');
     const workspace = context.workspacePath();
@@ -1273,6 +1274,7 @@ export class LocalMcpServer {
     if (!server) return;
     await new Promise<void>((resolve, reject) => {
       server.close((error) => (error ? reject(error) : resolve()));
+      server.closeAllConnections();
     });
   }
 

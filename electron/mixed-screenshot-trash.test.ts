@@ -48,7 +48,7 @@ describe('screenshot trash in a mixed collection', () => {
       originalHeight: 1,
       includeInExport: true,
     };
-    project.contentItems = [text];
+    project.contentItems = [text, { ...text, id: 'text_b', position: 2, markdownFilename: 'text_b.md' }];
     project.screenshots = [screenshot];
     await fs.mkdir(path.join(projectPath, 'collections/001-collection/screenshots'), { recursive: true });
     await fs.mkdir(path.join(projectPath, 'collections/001-collection/annotations'), { recursive: true });
@@ -63,11 +63,19 @@ describe('screenshot trash in a mixed collection', () => {
     );
     expect(orderedCollectionItems(deleted.project, '001-collection').map((item) => item.id)).toEqual([
       'text_a',
+      'text_b',
+    ]);
+    expect(orderedCollectionItems(deleted.project, '001-collection').map((item) => item.position)).toEqual([
+      0, 1,
     ]);
     const restored = await undoScreenshotDelete(projectPath, deleted.project, deleted.undoToken);
     expect(orderedCollectionItems(restored.project, '001-collection').map((item) => item.id)).toEqual([
       'text_a',
       'shot_a',
+      'text_b',
+    ]);
+    expect(orderedCollectionItems(restored.project, '001-collection').map((item) => item.position)).toEqual([
+      0, 1, 2,
     ]);
   });
 });

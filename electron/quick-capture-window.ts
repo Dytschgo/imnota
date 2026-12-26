@@ -71,6 +71,12 @@ function decodePng(png: Buffer) {
   };
 }
 
+/**
+ * Chromium shares page zoom between windows of one session and origin. Capture windows
+ * map CSS pixels to screen coordinates, so Interface scale must never reach them.
+ */
+export const CAPTURE_SESSION_PARTITION = 'imnota-capture';
+
 export function quickCaptureBounds(
   workArea: Electron.Rectangle,
   corner: QuickCaptureCorner,
@@ -150,6 +156,7 @@ export class QuickCaptureWindow {
         backgroundColor: '#191c24',
         title: 'Imnota quick captures',
         webPreferences: {
+          partition: CAPTURE_SESSION_PARTITION,
           preload: this.dependencies.preload,
           contextIsolation: true,
           sandbox: true,

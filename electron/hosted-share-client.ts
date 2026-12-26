@@ -1,5 +1,5 @@
 import { HOSTED_MARKDOWN_BYTES, HOSTED_UPLOAD_BYTES } from '../src/shared/hosted-share-limits.js';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type {
@@ -9,6 +9,7 @@ import type {
   HostedShareUpload,
 } from '../src/shared/workflow-bridge.js';
 import { NativeWorkflowError } from './workflow-errors.js';
+import { atomicWrite } from './files.js';
 import { hasPngSignature } from '../src/shared/png.js';
 
 const PRODUCTION_ORIGIN = 'https://app.imnota.xyz';
@@ -663,10 +664,22 @@ export class HostedShareClient {
     for (const pending of Object.values(all)) {
       if (this.active.has(pending.requestId)) continue;
       if (Date.parse(pending.deadlineAt) <= Date.now()) {
-        await this.clearPending(pending.requestId);
-        const message =
-          'A previous share upload was not resolved within 24 hours. Its local recovery capability was cleared.';
-        warnings.push(recoveryWarning(pending.requestId, 'deadline-expired', message));
+        try {
+          await this.clearPending(pending.requestId);
+          const message =
+            'A previous share upload was not resolved within 24 hours. Its local recovery capability was cleared.';
+          warnings.push(recoveryWarning(pending.requestId, 'deadline-expired', message));
+        } catch (error) {
+          warnings.push(
+            recoveryWarning(
+              pending.requestId,
+              'clear-failure',
+              error instanceof Error
+                ? error.message
+                : 'A previous share recovery capability could not be cleared.',
+            ),
+          );
+        }
         continue;
       }
       try {
@@ -980,8 +993,10 @@ export class HostedShareClient {
 
   private async save(record: StoredShare): Promise<void> {
     await this.enqueueState(async () => {
-      const records = (await this.read()).filter((item) => item.id !== record.id);
-      records.unshift(record);
+      const previous = await this.read();
+      const existing = previous.find((item) => item.id === record.id);
+      const records = previous.filter((item) => item.id !== record.id);
+      records.unshift(existing?.revokedAt ? { ...record, revokedAt: existing.revokedAt } : record);
       await this.atomicWrite(this.file(), JSON.stringify(records, null, 2));
     });
   }
@@ -996,13 +1011,18 @@ export class HostedShareClient {
   }
 
   private async atomicWrite(target: string, content: string): Promise<void> {
-    const temp = `${target}.${randomUUID()}.tmp`;
     try {
       await fs.mkdir(this.userDataPath, { recursive: true });
-      await fs.writeFile(temp, content, { mode: 0o600 });
-      await fs.rename(temp, target);
+      const directory = await fs.realpath(this.userDataPath);
+      await atomicWrite(
+        path.join(directory, path.basename(target)),
+        content,
+        undefined,
+        undefined,
+        undefined,
+        0o600,
+      );
     } catch {
-      await fs.rm(temp, { force: true }).catch(() => undefined);
       throw persistenceFailure('save');
     }
   }

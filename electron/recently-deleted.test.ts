@@ -133,6 +133,58 @@ async function exists(target: string): Promise<boolean> {
 const expired = () => Date.now() + DELETED_ITEM_RETENTION_MS + 60_000;
 
 describe('recently deleted', () => {
+  it.each(['# Context note', '# Put back and edited'])(
+    'preserves a file put back after a settled content delete: %s',
+    async (body) => {
+      const { projectPath } = await fixture();
+      const token = await deleteText(projectPath);
+      const target = path.join(projectPath, 'collections', COLLECTION, 'text/text_a.md');
+      await fs.writeFile(target, body);
+      const metadata = await fs.readFile(path.join(projectPath, 'project.json'));
+      await expect(recoverContentTrashTransactions(projectPath)).resolves.toMatchObject([
+        { undoToken: token, status: 'deletion-committed', undoAvailable: true },
+      ]);
+      expect(await fs.readFile(target, 'utf8')).toBe(body);
+      expect(await fs.readFile(path.join(projectPath, 'project.json'))).toEqual(metadata);
+    },
+  );
+
+  it('opens after Undo confirmation fails and later metadata changes while preserving recovery bytes', async () => {
+    const { projectPath } = await fixture();
+    const token = await deleteScreenshot(projectPath, 'shot_a');
+    await expect(
+      undoScreenshotDelete(projectPath, await readProject(projectPath), token, undefined, async () => {
+        const changed = await readProject(projectPath);
+        changed.name = 'Later saved name';
+        await fs.writeFile(path.join(projectPath, 'project.json'), JSON.stringify(changed));
+        throw new Error('controlled confirmation failure');
+      }),
+    ).rejects.toThrow();
+    const directory = journal(projectPath, token);
+    const before = await Promise.all(
+      (await fs.readdir(directory))
+        .sort()
+        .map(async (name) => [name, await fs.readFile(path.join(directory, name))]),
+    );
+    const metadata = await fs.readFile(path.join(projectPath, 'project.json'));
+    await expect(recoverScreenshotTrashTransactions(projectPath)).resolves.toMatchObject([
+      {
+        undoToken: token,
+        cleanup: 'pending',
+        undoAvailable: false,
+        warning: expect.stringMatching(/preserved/),
+      },
+    ]);
+    expect(await fs.readFile(path.join(projectPath, 'project.json'))).toEqual(metadata);
+    expect(
+      await Promise.all(
+        (await fs.readdir(directory))
+          .sort()
+          .map(async (name) => [name, await fs.readFile(path.join(directory, name))]),
+      ),
+    ).toEqual(before);
+  });
+
   it.each(['screenshot', 'text'] as const)(
     'keeps a %s restorable when the system trash rejects every file',
     async (kind) => {

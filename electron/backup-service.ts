@@ -87,7 +87,7 @@ const restoreJournalSchema = z
     projectDirectory: filenameSchema,
     snapshotId: backupSnapshotIdSchema,
     sourceProjectId: z.string().min(1).max(500),
-    phase: z.enum(['staged', 'original-moved', 'restored']),
+    phase: z.enum(['staged', 'original-moved', 'restored', 'rolled-back']),
   })
   .strict();
 type RestoreJournal = z.infer<typeof restoreJournalSchema>;
@@ -718,7 +718,7 @@ export class BackupService {
       warnings.push(`Snapshot created, but automatic retention is disabled for it: ${message(error)}`);
     }
     try {
-      await this.applyRetention(project.id, retainedSnapshotIds);
+      await this.applyRetention(project.id, [id, ...retainedSnapshotIds]);
     } catch (error) {
       warnings.push(`Snapshot created, but retention cleanup is pending: ${message(error)}`);
     }
@@ -1040,11 +1040,22 @@ export class BackupService {
       if (stat && !stat.isDirectory()) throw new Error(`Restore ${label} path is not a directory.`);
 
     if (targetStat && rollbackStat) {
-      const located = await this.locate(journal.snapshotId);
       if ((await this.projectIdAt(locations.rollback)) !== journal.sourceProjectId)
         throw new Error('Interrupted restore has ambiguous project contents; no cleanup was attempted.');
-      await this.validateRestoredProject(locations.target, located.inspection);
+      if ((await this.projectIdAt(locations.target)) !== journal.sourceProjectId)
+        throw new Error('Interrupted restore target identity changed; no cleanup was attempted.');
       const owner = path.join(locations.target, RESTORE_OWNER_FILE);
+      if (await lstatOptional(owner)) {
+        await regularFile(owner);
+        const marker = JSON.parse(await fs.readFile(owner, 'utf8')) as Record<string, unknown>;
+        if (marker.version !== 1 || marker.token !== journal.token)
+          throw new Error('Restore target ownership changed; no cleanup was attempted.');
+      }
+      if (journal.phase !== 'restored') {
+        const located = await this.locate(journal.snapshotId);
+        await this.validateRestoredProject(locations.target, located.inspection);
+        await this.writeRestoreJournal(workspace, { ...journal, phase: 'restored' });
+      }
       if (await lstatOptional(owner)) await fs.unlink(owner);
       if (stageStat) await this.removeRestoreOwnedDirectory(workspace, locations.stage, journal.token);
       await fs.unlink(journalPath);
@@ -1059,6 +1070,7 @@ export class BackupService {
       if ((await this.projectIdAt(locations.rollback)) !== journal.sourceProjectId)
         throw new Error('Restore rollback identity is invalid; no paths were changed.');
       await this.rename(locations.rollback, locations.target);
+      await this.writeRestoreJournal(workspace, { ...journal, phase: 'rolled-back' });
       if (stageStat) await this.removeRestoreOwnedDirectory(workspace, locations.stage, journal.token);
       await fs.unlink(journalPath);
       return {
@@ -1070,9 +1082,25 @@ export class BackupService {
     if (targetStat && !rollbackStat && stageStat) {
       if ((await this.projectIdAt(locations.target)) !== journal.sourceProjectId)
         throw new Error('Restore target identity changed; no cleanup was attempted.');
+      await this.writeRestoreJournal(workspace, { ...journal, phase: 'rolled-back' });
       await this.removeRestoreOwnedDirectory(workspace, locations.stage, journal.token);
       await fs.unlink(journalPath);
       return { status: 'rolled-back', message: `Uncommitted restore staging was safely removed.` };
+    }
+
+    if (
+      targetStat &&
+      !rollbackStat &&
+      !stageStat &&
+      (journal.phase === 'rolled-back' || journal.phase === 'staged')
+    ) {
+      if (
+        (await this.projectIdAt(locations.target)) !== journal.sourceProjectId ||
+        (await lstatOptional(path.join(locations.target, RESTORE_OWNER_FILE)))
+      )
+        throw new Error('Restore target identity changed; no cleanup was attempted.');
+      await fs.unlink(journalPath);
+      return { status: 'rolled-back', message: 'Uncommitted restore journal was safely removed.' };
     }
 
     throw new Error('Interrupted restore paths are incomplete or ambiguous; no cleanup was attempted.');
@@ -1092,7 +1120,8 @@ export class BackupService {
         messages.push(`Restore recovery needs attention for ${entry.name}: ${message(error)}`);
       }
     }
-    this.recoveryMessages.push(...messages);
+    for (const notice of messages)
+      if (!this.recoveryMessages.includes(notice)) this.recoveryMessages.push(notice);
     return messages;
   }
 
@@ -1231,7 +1260,7 @@ export class BackupService {
       await fs.unlink(locations.journal);
       const warnings = [...(safety.warnings ?? [])];
       try {
-        await this.applyRetention(current.id, []);
+        await this.applyRetention(current.id, [safety.snapshotId]);
       } catch (error) {
         warnings.push(`Restore completed, but retention cleanup is pending: ${message(error)}`);
       }

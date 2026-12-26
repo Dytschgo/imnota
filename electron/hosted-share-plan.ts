@@ -130,12 +130,12 @@ export async function planHostedShares(
     parts.forEach((part, index) => {
       // Leave room for the suffix without splitting a UTF-16 surrogate pair.
       const suffix = ` · Part ${index + 1} of ${parts.length}`;
-      part.title =
-        Array.from(title).reduce(
-          (title, character) =>
-            title.length + character.length <= 200 - suffix.length ? title + character : title,
-          '',
-        ) + suffix;
+      let prefix = '';
+      for (const character of title) {
+        if (prefix.length + character.length > 200 - suffix.length) break;
+        prefix += character;
+      }
+      part.title = prefix + suffix;
     });
   return parts;
 }

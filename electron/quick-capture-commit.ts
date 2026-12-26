@@ -1,6 +1,7 @@
 import type { Annotation, ProjectData, ProjectSnapshot } from '../src/shared/types.js';
 import type { QuickCaptureDestination } from '../src/shared/quick-capture.js';
 import type { PendingQuickCapture } from './quick-capture-store.js';
+import { NativeWorkflowError } from './workflow-errors.js';
 import type { ScreenshotSource } from '../src/shared/source-context.js';
 
 export interface QuickCaptureCommitHost {
@@ -40,7 +41,12 @@ export async function commitQuickCapture(
       (collection) => collection.id === destination.collectionId && !collection.archived,
     )
   )
-    throw new Error('That project or collection is no longer active. The capture is kept.');
+    throw new NativeWorkflowError(
+      'capture-failed',
+      'That project or collection is no longer active. The capture is kept.',
+      false,
+      { reason: 'destination-inactive' },
+    );
   host.assertAdmission();
   await host.insert(projectPath, destination.collectionId, item.originalPng, host.assertAdmission, {
     id: item.id,

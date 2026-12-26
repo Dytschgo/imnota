@@ -38,6 +38,7 @@ async function fixture(
     }),
     saveProject: async (_target, next) => {
       await fs.writeFile(projectFile, JSON.stringify(next));
+      manager.recordSelfProjectWrite(projectFile, JSON.stringify(next));
       return { projectPath, project: next, thumbnails: {}, recoveryFound: false };
     },
     emit: (event) => events.push(event),
@@ -221,6 +222,39 @@ describe('project file watch and compare-and-swap', () => {
       manager.stopAll();
     },
   );
+
+  it('refuses outside bytes after a normal metadata write and keeps the own-write marker', async () => {
+    const projectPath = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'imnota-watch-')));
+    temporary.push(projectPath);
+    const project = emptyProject('Before', '');
+    const projectFile = path.join(projectPath, 'project.json');
+    await fs.writeFile(projectFile, JSON.stringify(project));
+    const own = JSON.stringify({ ...project, name: 'Saved rename' });
+    const external = JSON.stringify({ ...project, description: 'Outside edit' });
+    const manager = new ProjectWatchManager({
+      createWatch: () => ({ close: vi.fn(), on: vi.fn() }),
+      loadSnapshot: async () => ({
+        projectPath,
+        project: JSON.parse(await fs.readFile(projectFile, 'utf8')),
+        thumbnails: {},
+        recoveryFound: false,
+      }),
+      saveProject: async () => {
+        await fs.writeFile(projectFile, own);
+        manager.recordSelfProjectWrite(projectFile, own);
+        await fs.writeFile(projectFile, external);
+        return { projectPath, project, thumbnails: {}, recoveryFound: false };
+      },
+      emit: vi.fn(),
+    });
+    const grant = await manager.start(projectPath);
+    await expect(
+      manager.compareAndSwap(grant.watchId, grant.projectRevision, { ...project, name: 'Saved rename' }),
+    ).rejects.toMatchObject({ code: 'project-changed' });
+    expect(manager.hasSelfProjectRevision(projectPath, projectRevisionForSource(external))).toBe(false);
+    expect(await fs.readFile(projectFile, 'utf8')).toBe(external);
+    manager.stopAll();
+  });
 
   it('rejects stale CAS and returns a fresh revision after a successful save', async () => {
     const { manager, projectPath, projectFile, project } = await fixture();

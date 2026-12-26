@@ -4,7 +4,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { onboardingHandoffRoot, OnboardingHandoffWorkflow, promptHandoffRoot } from './onboarding-handoff.js';
+import {
+  onboardingHandoffRoot,
+  OnboardingHandoffWorkflow,
+  promptHandoffRoot,
+  TemporaryFileHandoffStore,
+} from './onboarding-handoff.js';
 
 const roots: string[] = [];
 
@@ -292,4 +297,20 @@ it('attaches errno when temporary handoff writes fail and cleanup runs', async (
   } finally {
     spy.mockRestore();
   }
+});
+
+it('retries handoff root setup after failure and recreates a removed root', async () => {
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), 'imnota-handoff-retry-'));
+  roots.push(base);
+  const root = path.join(base, 'handoffs');
+  await fs.writeFile(root, 'block setup');
+  const store = new TemporaryFileHandoffStore(root);
+  const input = { markdown: '# Retry', imageDataUrl, markdownFilename: 'p.md', pngFilename: 'p.png' };
+  await expect(store.prepare(input)).rejects.toThrow();
+  await fs.unlink(root);
+  const first = await store.prepare(input);
+  await fs.rm(root, { recursive: true });
+  const second = await store.prepare(input);
+  expect(second.sessionId).not.toBe(first.sessionId);
+  expect(await fs.readFile(second.markdownPath, 'utf8')).toBe(input.markdown);
 });

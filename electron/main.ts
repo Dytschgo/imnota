@@ -24,7 +24,7 @@ import {
 import { PersistenceDiagnostics, tracesPersistenceChannel } from './persistence-diagnostics.js';
 import { inspectProjectFiles } from './project-integrity.js';
 import { captureTrayTemplate } from './app-tray.js';
-import { QuickCaptureWindow } from './quick-capture-window.js';
+import { CAPTURE_SESSION_PARTITION, QuickCaptureWindow } from './quick-capture-window.js';
 import { guardPendingCaptureQuit } from './quick-capture-quit.js';
 import { commitQuickCapture } from './quick-capture-commit.js';
 import { listWorkspaceProjects } from './project-list.js';
@@ -270,6 +270,7 @@ let localMcpServer: LocalMcpServer | undefined;
 let settings: WorkspaceSettings = { ...DEFAULT_WORKSPACE_SETTINGS };
 /** `settings.json` keys from other builds, written back unchanged with every save. */
 let retainedApplicationSettings: Record<string, unknown> = {};
+let settingsReadError = false;
 let preferenceSettingsResult: PreferenceSettingsResult = resolvePreferenceSettings(undefined, false);
 let captureOverlay: {
   overlays: Array<{
@@ -494,10 +495,18 @@ app.on('child-process-gone', (_event, details) => {
   });
 });
 
+function applyInterfaceScale(): void {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.setZoomFactor(settings.interfaceScale);
+}
+
 async function persistApplicationSettings(
   nextSettings: WorkspaceSettings,
   nextPreferences = preferenceSettingsResult.settings,
 ): Promise<void> {
+  if (settingsReadError)
+    throw new Error(
+      'Settings could not be read. Your existing settings are preserved. Restart Imnota after restoring access before saving changes.',
+    );
   await persistSettings(nextSettings, nextPreferences, {
     filePath: settingsFile(),
     retained: retainedApplicationSettings,
@@ -505,7 +514,9 @@ async function persistApplicationSettings(
     write: atomicWrite,
     publish: (next, preferences) => {
       if (next.workspacePath !== settings.workspacePath) contentSearch.invalidate();
+      const scaleChanged = next.interfaceScale !== settings.interfaceScale;
       settings = next;
+      if (scaleChanged) applyInterfaceScale();
       preferenceSettingsResult = { ...preferenceSettingsResult, settings: preferences };
     },
     savePreference: (enabled, persist) =>
@@ -828,32 +839,64 @@ async function openWithRecovery(projectPath: string, forcedChoice?: 'restore'): 
   if (!snapshot.recoveryFound) return inspectSnapshot(snapshot);
   const recoverySource = await readOptionalFile(recoveryPath);
   if (!recoverySource) throw new Error('Recovery data disappeared while the project was opened.');
-  const recovery = z
-    .object({
-      project: z.unknown(),
-      annotations: z.record(z.string(), z.array(annotationSchema)),
-      notes: z.record(z.string(), notesSchema).optional(),
-    })
-    .parse(JSON.parse(recoverySource.toString('utf8')));
-  const recoveryProject = parseProjectFile(recovery.project);
-  if (recoveryProject.id !== snapshot.project.id)
-    throw new Error('Recovery belongs to a different project. Your files were not changed.');
   const expectedProjectRevision = snapshot.projectRevision;
   if (!expectedProjectRevision) throw new Error('Recovery snapshot has no project revision.');
   const projectSource = await fs.readFile(path.join(projectPath, 'project.json'));
   if (projectRevisionForSource(projectSource) !== expectedProjectRevision)
     throw new Error('The project changed while recovery was prepared. Reopen it and try again.');
-  const recoveredProject = validateProject({
-    ...normalizeRecoveredProject(snapshot.project, recoveryProject, recovery.notes),
-    updatedAt: nextProjectMutationTimestamp(snapshot.project.updatedAt),
-  });
-  const preparedRestore = await prepareRecoveryRestoreTransaction(projectPath, {
-    currentProject: snapshot.project,
-    recoveredProject,
-    projectSource,
-    recoverySource,
-    annotations: recovery.annotations,
-  });
+  let preparedRestore: Awaited<ReturnType<typeof prepareRecoveryRestoreTransaction>>;
+  try {
+    const recovery = z
+      .object({
+        project: z.unknown(),
+        annotations: z.record(z.string(), z.array(annotationSchema)),
+        notes: z.record(z.string(), notesSchema).optional(),
+      })
+      .parse(JSON.parse(recoverySource.toString('utf8')));
+    const recoveryProject = parseProjectFile(recovery.project);
+    if (recoveryProject.id !== snapshot.project.id)
+      throw new Error('Recovery belongs to a different project. Your files were not changed.');
+    const recoveredProject = validateProject({
+      ...normalizeRecoveredProject(snapshot.project, recoveryProject, recovery.notes),
+      updatedAt: nextProjectMutationTimestamp(snapshot.project.updatedAt),
+    });
+    preparedRestore = await prepareRecoveryRestoreTransaction(projectPath, {
+      currentProject: snapshot.project,
+      recoveredProject,
+      projectSource,
+      recoverySource,
+      annotations: recovery.annotations,
+    });
+  } catch (error) {
+    if (forcedChoice === 'restore') throw error;
+    const choice = await dialog.showMessageBox(mainWindow!, {
+      type: 'warning',
+      title: 'Recovery could not be prepared',
+      message: 'The interrupted edits could not be restored.',
+      detail:
+        'Keep the last saved project and preserve the recovery bytes in a separate file, or cancel without changing any files.',
+      buttons: ['Keep saved project', 'Cancel'],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (choice.response !== 0) throw new Error('Opening cancelled. Recovery data is unchanged.');
+    const backup = `.imnota-recovery-damaged-${crypto.randomUUID()}.json`;
+    await writeNewFiles(projectPath, [{ name: backup, content: recoverySource }]);
+    const currentRecovery = await readOptionalFile(recoveryPath);
+    if (
+      !(await fs.readFile(path.join(projectPath, 'project.json'))).equals(projectSource) ||
+      !currentRecovery?.equals(recoverySource)
+    )
+      throw new Error(
+        'The project or recovery changed while awaiting confirmation. Reopen it and try again.',
+      );
+    await unlinkTracked(recoveryPath);
+    return inspectSnapshot(
+      decorateSnapshot(await makeSnapshot(projectPath), [
+        `Recovery could not be restored. Its bytes are preserved in ${backup}.`,
+      ]),
+    );
+  }
   const choice =
     forcedChoice === 'restore'
       ? { response: 0 }
@@ -1020,9 +1063,9 @@ async function copyTextToClipboard(text: string): Promise<void> {
 
 function cropPngForOcr(png: Uint8Array, crop: OcrCropRect): Uint8Array {
   const image = nativeImage.createFromBuffer(Buffer.from(png.buffer, png.byteOffset, png.byteLength));
-  if (image.isEmpty()) return png;
+  if (image.isEmpty()) throw new Error('OCR source image could not be decoded.');
   const cropped = image.crop(crop);
-  if (cropped.isEmpty()) return png;
+  if (cropped.isEmpty()) throw new Error('OCR crop could not be prepared.');
   return cropped.toPNG();
 }
 
@@ -1088,9 +1131,17 @@ function captureService(): CaptureService {
           .getAllDisplays()
           .sort((left, right) => left.id - right.id)
           .map((display, displayIndex) => {
-            const color = syntheticCaptureColor(displayIndex);
             const bitmap = Buffer.alloc(width * height * 4);
-            bitmap.fill(Buffer.from([color.blue, color.green, color.red, color.alpha]));
+            for (let y = 0; y < height; y += 1) {
+              for (let x = 0; x < width; x += 1) {
+                const color = syntheticCaptureColor(displayIndex, x, y);
+                const offset = (y * width + x) * 4;
+                bitmap[offset] = color.blue;
+                bitmap[offset + 1] = color.green;
+                bitmap[offset + 2] = color.red;
+                bitmap[offset + 3] = color.alpha;
+              }
+            }
             return {
               display_id: String(display.id),
               thumbnail: nativeImage.createFromBitmap(bitmap, { width, height }),
@@ -1186,6 +1237,7 @@ async function openCaptureDelayHud(displayBounds: CaptureRectangle): Promise<Bro
       hasShadow: true,
       backgroundColor: '#00000000',
       webPreferences: {
+        partition: CAPTURE_SESSION_PARTITION,
         preload: path.join(__dirname, 'capture-overlay-preload.cjs'),
         contextIsolation: true,
         nodeIntegration: false,
@@ -1327,6 +1379,7 @@ async function chooseCaptureRegion(
         skipTaskbar: true,
         alwaysOnTop: true,
         webPreferences: {
+          partition: CAPTURE_SESSION_PARTITION,
           preload: path.join(__dirname, 'capture-overlay-preload.cjs'),
           contextIsolation: true,
           nodeIntegration: false,
@@ -1367,7 +1420,11 @@ async function chooseCaptureRegion(
       'The screen selection windows could not be created.',
     );
   }
-  const failForDisplayChange = () => failCaptureOverlay('display-changed');
+  let displayChanged = false;
+  const failForDisplayChange = () => {
+    displayChanged = true;
+    failCaptureOverlay('display-changed');
+  };
   const failForDisplayMetricsChange = (
     _event: Electron.Event,
     _display: Electron.Display,
@@ -1401,6 +1458,7 @@ async function chooseCaptureRegion(
       ),
     );
   } catch {
+    if (displayChanged) return session.result;
     failCaptureOverlay();
     throw new CaptureServiceError('sources-unavailable', 'The screen selection window could not be opened.');
   }
@@ -2287,6 +2345,8 @@ async function createWindow(): Promise<BrowserWindow> {
     if (url.startsWith('https://')) void shell.openExternal(url);
     return { action: 'deny' };
   });
+  // Chromium restores its own zoom for the page on every load.
+  createdWindow.webContents.on('did-navigate', applyInterfaceScale);
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   const appEntry = path.join(__dirname, '../../dist/index.html');
   const trustedAppUrl = devUrl ? new URL(devUrl).href : pathToFileURL(appEntry).href;
@@ -2313,10 +2373,15 @@ if (singleInstanceLocked && primaryInstance)
 
 app.whenReady().then(async () => {
   if (!primaryInstance) return;
-  // Independent: the startup trace does not read settings, and neither operation throws.
+  // The startup trace does not depend on the settings read.
   const [, stored] = await Promise.all([
     diagnostics.record({ category: 'lifecycle', action: 'startup', phase: 'observed' }),
-    process.env.IMNOTA_SMOKE === '1' ? null : fs.readFile(settingsFile(), 'utf8').catch(() => null),
+    process.env.IMNOTA_SMOKE === '1'
+      ? null
+      : fs.readFile(settingsFile(), 'utf8').catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') settingsReadError = true;
+          return null;
+        }),
   ]);
   if (stored) {
     let persisted: unknown = {};
@@ -2336,16 +2401,17 @@ app.whenReady().then(async () => {
       preferenceSettingsResult = resolvePreferenceSettings({}, true);
     }
   }
-  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
-    callback({
-      responseHeaders: {
-        ...details.responseHeaders,
-        'Content-Security-Policy': [
-          `default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'${process.env.VITE_DEV_SERVER_URL ? " 'unsafe-inline'" : ''}; connect-src 'self' http://127.0.0.1:5173 ws://127.0.0.1:5173; font-src 'self' data:;`,
-        ],
-      },
+  for (const appSession of [session.defaultSession, session.fromPartition(CAPTURE_SESSION_PARTITION)])
+    appSession.webRequest.onHeadersReceived((details, callback) => {
+      callback({
+        responseHeaders: {
+          ...details.responseHeaders,
+          'Content-Security-Policy': [
+            `default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'${process.env.VITE_DEV_SERVER_URL ? " 'unsafe-inline'" : ''}; connect-src 'self' http://127.0.0.1:5173 ws://127.0.0.1:5173; font-src 'self' data:;`,
+          ],
+        },
+      });
     });
-  });
   localMcpServer = new LocalMcpServer(
     {
       enabled: () => preferenceSettingsResult.settings.agentAccess.enabled,
@@ -2412,6 +2478,11 @@ app.whenReady().then(async () => {
   await createWindow();
   startupWindowCreated = true;
   createAppTray();
+  if (settingsReadError)
+    dialog.showErrorBox(
+      'Settings could not be read',
+      'Your existing settings are preserved. Restore access to settings.json and restart Imnota before saving changes.',
+    );
   if (agentAccessStartupError) dialog.showErrorBox('Local agent access is off', agentAccessStartupError);
   if (process.env.IMNOTA_SMOKE === '1') {
     // Loaded only for isolated smoke runs; packaged verification drives the shipped harness.
