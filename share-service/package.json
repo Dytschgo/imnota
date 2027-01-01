@@ -23,7 +23,7 @@
     "helmet": "^8.1.0",
     "markdown-it": "^15.0.3",
     "pngjs": "7.0.0",
-    "sanitize-html": "^2.18.2"
+    "sanitize-html": "^2.19.0"
   },
   "overrides": {
     "archiver": {
